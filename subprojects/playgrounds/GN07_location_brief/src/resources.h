@@ -15,7 +15,6 @@
 
 namespace gn07 {
 
-std::string read_text_file(const std::string& path);
 
 archetype read_archetype(std::string_view text, std::string source_name, const script_env& env);
 world_fragment read_world_fragment(std::string_view text, std::string source_name);

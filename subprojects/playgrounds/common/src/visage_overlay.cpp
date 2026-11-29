@@ -1,54 +1,34 @@
 #include "devils_engine/playground/visage_overlay.h"
+#include "devils_engine/playground/render_resources.h"
 
 #include <algorithm>
 #include <cmath>
 #include <utility>
-#include <vector>
 
 #include <devils_engine/utils/core.h>
-#include <devils_engine/utils/fileio.h>
 #include <devils_engine/visage/font.h>
-#include <devils_engine/visage/font_atlas_packer.h>
+#include <devils_engine/visage/font_resource.h>
 #include <devils_engine/visage/system.h>
 
 namespace devils_engine::playground {
 
 struct visage_overlay::impl {
-  std::unique_ptr<visage::font_t> font;
-  std::vector<uint8_t> atlas;
-  uint32_t atlas_width = 0;
-  uint32_t atlas_height = 0;
+  demiurg::resource_handle font;
   std::unique_ptr<visage::system> ui;
   double smoothed_frame_ms = 0.0;
   size_t detail_count = 0;
 };
 
 visage_overlay::visage_overlay(
-  std::string font_path,
-  std::string script_path,
+  render_resources& resources,
+  painter::assets_base& assets,
+  const std::string_view script_id,
   overlay_description description)
   : state_(std::make_unique<impl>()) {
-  visage::font_atlas_packer packer;
-  packer.setup_font(std::move(font_path));
-
-  visage::font_atlas_packer::config font_config{};
-  font_config.max_corner_angle = 3.0;
-  font_config.minimum_scale = 32.0;
-  font_config.pixel_range = 4.0;
-  font_config.mitter_limit = 1.0;
-  font_config.color_channels = 4;
-  font_config.thread_count = 2;
-  font_config.save_png = false;
-  auto [fonts, image] = packer.load_fonts(font_config);
-  if (fonts.empty() || image.bytes.empty() || image.width == 0 || image.height == 0) {
-    utils::error{}("playground Visage overlay could not build its font atlas");
-  }
-
-  state_->font = std::move(fonts.front());
-  state_->atlas = std::move(image.bytes);
-  state_->atlas_width = image.width;
-  state_->atlas_height = image.height;
-  state_->ui = std::make_unique<visage::system>(state_->font.get());
+  state_->font = resources.load_overlay_font(assets);
+  auto* font = state_->font.get<visage::font_resource>();
+  font->font()->set_texture_id(font->gpu_index);
+  state_->ui = std::make_unique<visage::system>(font->font());
 
   auto& env = state_->ui->script_env();
   env["playground_title"] = std::move(description.title);
@@ -57,18 +37,15 @@ visage_overlay::visage_overlay(
   env["playground_details"] = state_->ui->script_state().create_table();
   env["playground_detail_count"] = 0;
 
-  const auto source = file_io::read_text(script_path);
-  if (!source) {
-    utils::error{}("playground Visage overlay could not read '{}': {}", script_path, file_io::describe(source.error()));
-  }
+  const auto& source = resources.text(script_id);
   auto result = state_->ui->script_state().safe_script(
-    *source,
+    source,
     env,
     sol::script_pass_on_error,
-    "@" + script_path);
+    "@" + std::string(script_id));
   if (!result.valid()) {
     const sol::error err = result;
-    utils::error{}("playground Visage overlay could not load '{}': {}", script_path, err.what());
+    utils::error{}("playground Visage overlay could not load '{}': {}", script_id, err.what());
   }
   const sol::object entry = result.return_count() > 0
                               ? result.get<sol::object>()
@@ -80,16 +57,12 @@ visage_overlay::~visage_overlay() noexcept = default;
 visage_overlay::visage_overlay(visage_overlay&&) noexcept = default;
 visage_overlay& visage_overlay::operator=(visage_overlay&&) noexcept = default;
 
-rgba_image_view visage_overlay::font_atlas() const noexcept {
-  return {state_->atlas, state_->atlas_width, state_->atlas_height};
-}
-
 const visage::font_t& visage_overlay::font_metrics() const noexcept {
-  return *state_->font;
+  return *state_->font.get<visage::font_resource>()->font();
 }
 
-void visage_overlay::set_font_texture(const uint32_t texture_slot) {
-  state_->font->set_texture_id(texture_slot);
+uint32_t visage_overlay::font_texture() const noexcept {
+  return state_->font.get<visage::font_resource>()->gpu_index;
 }
 
 void visage_overlay::set_detail_lines(const std::span<const std::string> lines) {

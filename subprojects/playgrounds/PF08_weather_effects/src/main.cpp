@@ -14,7 +14,7 @@
 #include <vector>
 
 #include "devils_engine/utils/core.h"
-#include "devils_engine/utils/fileio.h"
+#include "devils_engine/playground/render_resources.h"
 
 #include "celestial.h"
 #include "fixture.h"
@@ -1099,9 +1099,8 @@ void verify_calendar(checker& check, const pf08::celestial_system& system) {
                std::format("остаточная ошибка {:.3f} сут", system.binary_beat_error_days()));
 }
 
-void verify_weather(checker& check) {
-  const std::string path = std::string(PF08_RESOURCE_ROOT) + "/weather/presets.tavl";
-  const std::string text = file_io::read_text(path).value_or(std::string{});
+void verify_weather(checker& check, playground::render_resources& resources) {
+  const auto& text = resources.text("weather/presets");
   pf08::weather_preset_list presets;
   std::string diagnostics;
   const bool parsed = !text.empty() && pf08::parse_weather_presets(text, presets, diagnostics);
@@ -1405,7 +1404,7 @@ void verify_lightning(checker& check) {
                     "гром отделён от visual event физической задержкой звука");
 }
 
-int run_verification(const pf08::celestial_system& system) {
+int run_verification(const pf08::celestial_system& system, playground::render_resources& resources) {
   std::cout << "\n== проверки ==\n";
 
   checker check;
@@ -1419,7 +1418,7 @@ int run_verification(const pf08::celestial_system& system) {
   verify_illuminance_identity(check, system);
   verify_eclipse_energy(check, system);
   verify_calendar(check, system);
-  verify_weather(check);
+  verify_weather(check, resources);
   verify_lightning(check);
   verify_event_calendar(check, system);
 
@@ -1433,7 +1432,10 @@ int main(int argc, char** argv) {
   options selected;
   if (!parse_options(argc, argv, selected)) return 0;
 
-  const std::string text = file_io::read_text(selected.config_path).value_or(std::string{});
+  playground::render_resources resources(PF08_RESOURCE_ROOT, PLAYGROUND_COMMON_RESOURCE_ROOT, {"celestial", "weather"});
+  const std::string text = selected.config_path == std::string(PF08_RESOURCE_ROOT) + "/celestial/system.tavl"
+    ? resources.text("celestial/system:1")
+    : playground::read_text_input(selected.config_path).value_or(std::string{});
   if (text.empty()) {
     utils::warn("PF08 could not read celestial config '{}'", selected.config_path);
     return 2;
@@ -1458,12 +1460,12 @@ int main(int argc, char** argv) {
   selected.view.start_time_days = selected.time_days;
 
   switch (selected.requested) {
-    case action::render: return pf08::run_sky_view(system, selected.view);
+    case action::render: return pf08::run_sky_view(system, selected.view, resources);
     case action::report: print_state(system, system.evaluate(selected.time_days)); return 0;
     case action::events:
       scan_events(system, selected.time_days, selected.span_days, selected.step_minutes, selected.survey);
       return 0;
-    case action::verify: return run_verification(system);
+    case action::verify: return run_verification(system, resources);
     case action::survey: pf08::run_survey(system, selected.survey); return 0;
   }
   return 0;

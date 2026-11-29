@@ -1,0 +1,32 @@
+{
+  name = pf11_model
+  startup = true
+  passes = [
+    {
+      name = model_scene
+      render_target = model_target
+      subpasses = [
+        { albedo_res = (undefined, clear), depth = (undefined, clear) },
+        { albedo_res = (color_attachment, store), depth = (depth_attachment, store) },
+        { albedo_res = (transfer_src, store), depth = (depth_attachment, store) }
+      ]
+      steps = [draw_model]
+    },
+    {
+      name = capture
+      counter = frame_capture
+      subpasses = [{ albedo_res = (transfer_src, store), frame_readback = (transfer_dst, store) }]
+      steps = [copy_frame_to_readback]
+    },
+    {
+      name = model_present
+      wait_for = [swapchain_image]
+      subpasses = [
+        { albedo_res = (transfer_src, store), swapchain_image = (transfer_dst, store) },
+        { albedo_res = (color_attachment, store), swapchain_image = (present, store) }
+      ]
+      steps = [present_model]
+    }
+  ]
+  present_source = swapchain_image
+}

@@ -31,6 +31,7 @@
 #include "devils_engine/painter/system_info.h"
 #include "devils_engine/painter/vulkan_header.h"
 #include "devils_engine/playground/frame_pacer.h"
+#include "devils_engine/playground/render_resources.h"
 #include "devils_engine/playground/free_camera.h"
 #include "devils_engine/utils/core.h"
 #include "devils_engine/utils/fileio.h"
@@ -1206,6 +1207,7 @@ int main(int argc, char** argv) {
   const auto queues = painter::device_queues::get(device, queue_plan);
 
   {
+    playground::render_resources resources(std::string(PF03_RESOURCE_ROOT) + "/");
     painter::graphics_base base(instance, device, physical.handle, painter::presentation_engine_type::main);
     base.create_allocator();
     base.create_command_pool(queues.graphics);
@@ -1213,7 +1215,6 @@ int main(int argc, char** argv) {
     const std::string resource_root = std::string(PF03_RESOURCE_ROOT) + "/";
     const std::string cache_path = utils::cache_folder() + "pf03_post_processing.pipeline_cache";
     base.get_or_create_pipeline_cache(cache_path);
-    base.set_shader_source_filesystem(resource_root + "shaders/");
     // ОБА графа резидентны: иначе ресурсы второго не создаются, и переключение упирается в предупреждение
     // движка «graph is not resident». Резидентность — это заявка на память, и объявлять её должен автор.
     base.set_startup_graph(startup_graph);
@@ -1221,7 +1222,7 @@ int main(int argc, char** argv) {
     base.add_resident_graph("pf03_forward");
     base.add_resident_graph("pf03_forward_plain");
 
-    auto render_config = painter::build_render_config(resource_root + "render_config/");
+    auto render_config = resources.prepare(base);
 
     // Число проб SSAO — specialization-константа шага, поэтому переопределяется в РАСПАРСЕННОМ конфиге до
     // сборки графа: так тир качества меняется пересборкой pipeline, а не правкой файла на диске (приём из PF02).

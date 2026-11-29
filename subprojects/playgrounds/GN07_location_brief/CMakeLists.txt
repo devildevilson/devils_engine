@@ -18,6 +18,7 @@ target_compile_definitions(GN07_location_brief PRIVATE
   GN07_RESOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/resources")
 
 target_link_libraries(GN07_location_brief PRIVATE
+  devils_engine::playground_resources
   devils_engine::utils
   devils_engine::options
   devils_script

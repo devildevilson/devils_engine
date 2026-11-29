@@ -1,0 +1,1 @@
+{ name = model_target, resources = [albedo_res = color_attachment, depth = depth_attachment] }

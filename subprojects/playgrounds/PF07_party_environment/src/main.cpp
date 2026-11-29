@@ -14,7 +14,7 @@
 #include <vector>
 
 #include "devils_engine/utils/core.h"
-#include "devils_engine/utils/fileio.h"
+#include "devils_engine/playground/render_resources.h"
 
 #include "celestial.h"
 #include "survey.h"
@@ -840,7 +840,10 @@ int main(int argc, char** argv) {
   options selected;
   if (!parse_options(argc, argv, selected)) return 0;
 
-  const std::string text = file_io::read_text(selected.config_path).value_or(std::string{});
+  playground::render_resources resources(PF07_RESOURCE_ROOT, PLAYGROUND_COMMON_RESOURCE_ROOT, {"celestial"});
+  const std::string text = selected.config_path == std::string(PF07_RESOURCE_ROOT) + "/celestial/system.tavl"
+    ? resources.text("celestial/system:1")
+    : playground::read_text_input(selected.config_path).value_or(std::string{});
   if (text.empty()) {
     utils::warn("PF07 could not read celestial config '{}'", selected.config_path);
     return 2;
@@ -865,7 +868,7 @@ int main(int argc, char** argv) {
   selected.view.start_time_days = selected.time_days;
 
   switch (selected.requested) {
-    case action::render: return pf07::run_sky_view(system, selected.view);
+    case action::render: return pf07::run_sky_view(system, selected.view, resources);
     case action::report: print_state(system, system.evaluate(selected.time_days)); return 0;
     case action::events:
       scan_events(system, selected.time_days, selected.span_days, selected.step_minutes, selected.survey);

@@ -1,0 +1,10 @@
+{
+  name = draw_model
+  material = model_material
+  geometry = model_geometry
+  draw_group = model_draw_group
+  sets = [model_data, model_textures]
+  command = "draw"
+}
+{ name = copy_frame_to_readback, command = "copy albedo_res frame_readback" }
+{ name = present_model, command = "blit albedo_res swapchain_image" }

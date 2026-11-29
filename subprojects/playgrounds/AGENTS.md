@@ -20,6 +20,10 @@
   Tuple/override helpers проверяют полное число и arity; help выполняется до resources.
 - GN01/GN02/GN03/GN04/GN05/GN06 используют `generator_resources`: session владеет modules
   и registry; держать её живой дольше pipelines/entries, порядок modules задаёт consumer.
+- Оконные площадки берут render config, GLSL, Lua и шрифты по ID из `render_resources`.
+  Локальный модуль идёт первым и может переопределить ресурсы общего. Сессия живёт
+  дольше графа и оверлея. Для входных TAVL без рендера есть `playground_resources`.
+  Сохранения, дампы, pipeline cache и результаты генерации обслуживают их владельцы.
 - Общие execution algorithms принадлежат libs/originator, publication/streaming runtime —
   будущему владельцу residency, а не произвольной площадке. Shell/capture/CLI — common.
 - GN03/GN09 используют `playground_streaming` (headless streaming/memory) и

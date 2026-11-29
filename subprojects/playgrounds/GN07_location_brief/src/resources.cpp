@@ -2,8 +2,6 @@
 
 #include <algorithm>
 #include <format>
-#include <fstream>
-#include <sstream>
 #include <stdexcept>
 
 #include "tavl_reader.h"
@@ -223,16 +221,6 @@ void prepare_parser(tavl::parser& parser, const std::string_view text) {
 }
 
 } // namespace
-
-std::string read_text_file(const std::string& path) {
-  std::ifstream file(path, std::ios::binary);
-  if (!file) {
-    throw std::runtime_error(std::format("cannot open '{}'", path));
-  }
-  std::ostringstream out;
-  out << file.rdbuf();
-  return out.str();
-}
 
 archetype read_archetype(const std::string_view text, std::string source_name, const script_env& env) {
   tavl::parser parser;

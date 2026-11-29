@@ -29,6 +29,7 @@
 #include "devils_engine/painter/system_info.h"
 #include "devils_engine/painter/vulkan_header.h"
 #include "devils_engine/playground/frame_pacer.h"
+#include "devils_engine/playground/render_resources.h"
 #include "devils_engine/playground/free_camera.h"
 #include "devils_engine/playground/visage_overlay.h"
 #include "devils_engine/utils/core.h"
@@ -578,18 +579,17 @@ int run_viewer(const uint64_t initial_seed, SceneFactory&& make_scene,
   const auto queues = painter::device_queues::get(device, queue_plan);
 
   {
+    playground::render_resources resources(std::string(GN06_RESOURCE_ROOT) + "/viewer/", PLAYGROUND_COMMON_RESOURCE_ROOT);
     painter::graphics_base base(instance, device, physical.handle, painter::presentation_engine_type::main);
     base.create_allocator();
     base.create_command_pool(queues.graphics);
     base.create_descriptor_pool();
-    const std::string resource_root = std::string(GN06_RESOURCE_ROOT) + "/viewer/";
     const std::string cache_path = utils::cache_folder() + "gn06_zones_viewer.pipeline_cache";
     std::error_code cache_error;
     std::filesystem::create_directories(std::filesystem::path(cache_path).parent_path(), cache_error);
     base.get_or_create_pipeline_cache(cache_path);
-    base.set_shader_source_filesystem(resource_root + "shaders/");
     base.set_startup_graph("gn06_zones");
-    auto render_config = painter::build_render_config(resource_root + "render_config/");
+    auto render_config = resources.prepare(base);
     if (base.commit_parsed_resources(render_config) != 0)
       utils::error{}("GN06 viewer could not load its display graph");
     base.set_surface(surface, pending_width, pending_height);
@@ -605,21 +605,14 @@ int run_viewer(const uint64_t initial_seed, SceneFactory&& make_scene,
     assets.create_command_buffer(queues.transfer, queues.graphics);
     assets.set_graphics_base(&base);
     assets.create_default_texture();
-    const std::string common = std::string(PLAYGROUND_COMMON_RESOURCE_ROOT) + "/";
-    playground::visage_overlay overlay(common + "fonts/crimson.roman.ttf", common + "ui/lab_overlay.lua",
+    playground::visage_overlay overlay(resources, assets, "ui/lab_overlay",
       playground::overlay_description{mode == "site" ? "GN06 site areas" : "GN06 motif zones",
         mode == "site" ? "functional + technical areas | convex geometry" :
                          "legacy rectangular blocks + passages",
         mode == "site" ?
           "WASD pan | wheel zoom | LMB select | N/B seed | Tab parts | R route | F fit | Esc quit" :
           "WASD pan | wheel zoom | LMB select | N/B seed | Tab parts | F fit | Esc quit"});
-    const auto atlas = overlay.font_atlas();
-    const auto font_texture = assets.register_texture_storage("playground.crimson_roman");
-    assets.create_texture_storage(font_texture,
-      painter::texture_create_info{{atlas.width, atlas.height, 1}, VK_FORMAT_R8G8B8A8_UNORM});
-    assets.populate_texture_storage(font_texture, atlas.bytes);
-    assets.mark_ready_texture_slot(font_texture);
-    overlay.set_font_texture(font_texture);
+    const auto font_texture = overlay.font_texture();
     bind_ui_textures(base, assets);
 
     input::events::clear_bindings();

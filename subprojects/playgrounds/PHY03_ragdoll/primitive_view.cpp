@@ -8,6 +8,7 @@
 #include "devils_engine/painter/system_info.h"
 #include "devils_engine/painter/vulkan_header.h"
 #include "devils_engine/playground/free_camera.h"
+#include "devils_engine/playground/render_resources.h"
 #include "devils_engine/utils/error.h"
 
 namespace devils_engine::phy03::primitive_view {
@@ -45,6 +46,7 @@ struct vulkan_handles {
 
 struct renderer::state {
   vulkan_handles gpu;
+  playground::render_resources resources{PHY03_RESOURCE_ROOT};
   std::unique_ptr<painter::graphics_base> render;
   painter::graphics_ctx context;
   uint32_t width = 0;
@@ -74,11 +76,9 @@ renderer::renderer(GLFWwindow* window, const std::string& title, const bool vali
   render.create_allocator();
   render.create_command_pool(gpu.device.queues.graphics);
   render.create_descriptor_pool();
-  const std::string resource_root = PHY03_RESOURCE_ROOT;
-  render.set_shader_source_filesystem(resource_root + "/shaders/");
   render.set_startup_graph("phy03_room");
-  auto config = painter::build_render_config(resource_root + "/render_config/");
-  if (render.commit_parsed_resources(config) != 0) utils::error{}("{}: could not commit render graph '{}'", title, resource_root);
+  auto config = data->resources.prepare(render);
+  if (render.commit_parsed_resources(config) != 0) utils::error{}("{}: could not commit render graph '{}'", title, PHY03_RESOURCE_ROOT);
   render.set_present_mode(painter::physical_device_present_mode::values::mailbox,
                           painter::physical_device_present_mode::values::immediate);
   render.set_surface(gpu.surface, width, height);

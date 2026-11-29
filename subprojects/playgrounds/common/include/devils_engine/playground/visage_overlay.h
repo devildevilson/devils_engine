@@ -15,18 +15,18 @@ struct font_t;
 struct input_snapshot_t;
 }
 
+namespace devils_engine::painter {
+struct assets_base;
+}
+
 namespace devils_engine::playground {
+
+class render_resources;
 
 struct overlay_description {
   std::string title;
   std::string scene;
   std::string controls;
-};
-
-struct rgba_image_view {
-  std::span<const uint8_t> bytes;
-  uint32_t width = 0;
-  uint32_t height = 0;
 };
 
 // Small Visage shell shared by graphical playgrounds. The default update overload remains non-interactive;
@@ -36,18 +36,17 @@ class visage_overlay {
 public:
   static constexpr size_t max_detail_lines = 14;
 
-  visage_overlay(std::string font_path, std::string script_path, overlay_description description);
+  visage_overlay(render_resources& resources, painter::assets_base& assets, std::string_view script_id,
+                 overlay_description description);
   ~visage_overlay() noexcept;
   visage_overlay(visage_overlay&&) noexcept;
   visage_overlay& operator=(visage_overlay&&) noexcept;
   visage_overlay(const visage_overlay&) = delete;
   visage_overlay& operator=(const visage_overlay&) = delete;
 
-  rgba_image_view font_atlas() const noexcept;
-  // CPU metrics belong to the same atlas returned above. World-space MSDF fixtures can therefore
-  // reuse Crimson without building a second atlas or depending on Nuklear's private vertex stream.
+  // World-space MSDF fixtures share the overlay's resource and texture slot.
   const visage::font_t& font_metrics() const noexcept;
-  void set_font_texture(uint32_t texture_slot);
+  uint32_t font_texture() const noexcept;
   // Optional lab-owned diagnostic rows rendered below the common scene/controls/frame meter.
   // At most max_detail_lines rows; hosts paginate longer lists. Strings are copied into
   // the overlay's Lua environment and may be replaced every frame.

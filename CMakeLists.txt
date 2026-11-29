@@ -234,7 +234,6 @@ FetchContent_Declare(
   GIT_REPOSITORY https://github.com/greg7mdp/gtl.git
   #GIT_TAG        v1.2.0
   GIT_TAG        e302ad9e3b6810bcc1ba2419eb5aaf5f32056823
-  GIT_PROGRESS   TRUE
   OVERRIDE_FIND_PACKAGE
 )
 
@@ -242,7 +241,6 @@ FetchContent_Declare(
   spdlog
   GIT_REPOSITORY https://github.com/gabime/spdlog.git
   GIT_TAG        v1.x
-  GIT_PROGRESS   TRUE
   OVERRIDE_FIND_PACKAGE
 )
 
@@ -252,21 +250,18 @@ FetchContent_Declare(
   miniz
   GIT_REPOSITORY https://github.com/richgel999/miniz.git
   GIT_TAG        3.1.2
-  GIT_PROGRESS   TRUE
 )
 
 FetchContent_Declare(
   atomic_queue
   GIT_REPOSITORY https://github.com/max0x7ba/atomic_queue.git
   GIT_TAG        v1.9.2
-  GIT_PROGRESS   TRUE
 )
 
 FetchContent_Declare(
   nuklear
   GIT_REPOSITORY https://github.com/Immediate-Mode-UI/Nuklear.git
   GIT_TAG        v4.13.3
-  GIT_PROGRESS   TRUE
   SOURCE_SUBDIR somePathThatNeverExistsAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAa
 )
 
@@ -274,7 +269,6 @@ FetchContent_Declare(
   msdfgen
   GIT_REPOSITORY https://github.com/Chlumsky/msdfgen.git
   GIT_TAG        v1.13
-  GIT_PROGRESS   TRUE
   OVERRIDE_FIND_PACKAGE
 )
 
@@ -283,7 +277,6 @@ FetchContent_Declare(
   GIT_REPOSITORY https://github.com/Chlumsky/msdf-atlas-gen.git
   GIT_TAG        v1.4
   GIT_SUBMODULES ""
-  GIT_PROGRESS   TRUE
   OVERRIDE_FIND_PACKAGE
 )
 
@@ -291,7 +284,6 @@ FetchContent_Declare(
   dr_libs
   GIT_REPOSITORY https://github.com/mackron/dr_libs.git
   GIT_TAG        dfe8377631000664666519fdb83da193fd8037f4
-  GIT_PROGRESS   TRUE
   SOURCE_SUBDIR somePathThatNeverExistsAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAa
   GIT_SUBMODULES ""
 )
@@ -308,7 +300,6 @@ FetchContent_Declare(
   reflect
   GIT_REPOSITORY https://github.com/qlibs/reflect.git
   GIT_TAG        v1.2.6
-  GIT_PROGRESS   TRUE
   SOURCE_SUBDIR somePathThatNeverExistsAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAa
 )
 
@@ -316,7 +307,6 @@ FetchContent_Declare(
   sol2
   GIT_REPOSITORY https://github.com/ThePhD/sol2.git
   GIT_TAG        v3.5.0
-  GIT_PROGRESS   TRUE
   OVERRIDE_FIND_PACKAGE
 )
 
@@ -324,7 +314,6 @@ FetchContent_Declare(
   Vulkan-Headers
   GIT_REPOSITORY https://github.com/KhronosGroup/Vulkan-Headers.git
   GIT_TAG        v1.4.362
-  GIT_PROGRESS   TRUE
   OVERRIDE_FIND_PACKAGE
 )
 
@@ -332,7 +321,6 @@ FetchContent_Declare(
   VulkanMemoryAllocator
   GIT_REPOSITORY https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator.git
   GIT_TAG        v3.4.0
-  GIT_PROGRESS   TRUE
   OVERRIDE_FIND_PACKAGE
 )
 
@@ -349,7 +337,6 @@ FetchContent_Declare(
   glm
   GIT_REPOSITORY https://github.com/g-truc/glm.git
   GIT_TAG        1.0.3
-  GIT_PROGRESS   TRUE
   OVERRIDE_FIND_PACKAGE
 )
 
@@ -357,7 +344,6 @@ FetchContent_Declare(
   doctest
   GIT_REPOSITORY https://github.com/doctest/doctest.git
   GIT_TAG        v2.5.3
-  GIT_PROGRESS   TRUE
   OVERRIDE_FIND_PACKAGE
 )
 
@@ -377,7 +363,6 @@ FetchContent_Declare(
   cpuinfo
   GIT_REPOSITORY https://github.com/pytorch/cpuinfo.git
   GIT_TAG        66ee79c038d70dad9f08705b2c9b3e58f6d8f512
-  GIT_PROGRESS   TRUE
   OVERRIDE_FIND_PACKAGE
 )
 
@@ -385,7 +370,6 @@ FetchContent_Declare(
   miniaudio
   GIT_REPOSITORY https://github.com/mackron/miniaudio.git
   GIT_TAG        0.11.25
-  GIT_PROGRESS   TRUE
   OVERRIDE_FIND_PACKAGE
 )
 
@@ -393,7 +377,6 @@ FetchContent_Declare(
   rapidhash
   GIT_REPOSITORY https://github.com/Nicoshev/rapidhash.git
   GIT_TAG        rapidhash_v3
-  GIT_PROGRESS   TRUE
   OVERRIDE_FIND_PACKAGE
 )
 
@@ -426,6 +409,13 @@ FetchContent_Declare(
   GIT_REPOSITORY https://github.com/JCash/voronoi.git
   GIT_TAG        v0.10.2
   SYSTEM
+  OVERRIDE_FIND_PACKAGE
+)
+
+FetchContent_Declare(
+  cgltf
+  GIT_REPOSITORY https://github.com/jkuhlmann/cgltf.git
+  GIT_TAG        v1.15
   OVERRIDE_FIND_PACKAGE
 )
 
@@ -544,6 +534,14 @@ endfunction()
 ]==])
 
 FetchContent_MakeAvailable(gtl spdlog miniz atomic_queue nuklear msdfgen msdf-atlas-gen dr_libs stb sol2 Vulkan-Headers VulkanMemoryAllocator VulkanMemoryAllocator-Hpp glm doctest CLI11 cpuinfo miniaudio rapidhash tavl devils_script reflect FastNoise2 voronoi JoltPhysics)
+FetchContent_MakeAvailable(cgltf)
+
+# cgltf v1.15 ships a single-header implementation without its own CMake target.
+set(_devils_cgltf_source "${CMAKE_CURRENT_BINARY_DIR}/generated/cgltf_impl.c")
+file(GENERATE OUTPUT "${_devils_cgltf_source}" CONTENT "#define CGLTF_IMPLEMENTATION\n#include <cgltf.h>\n")
+add_library(devils_cgltf STATIC "${_devils_cgltf_source}")
+target_include_directories(devils_cgltf SYSTEM PUBLIC "${cgltf_SOURCE_DIR}")
+add_library(devils_engine::cgltf ALIAS devils_cgltf)
 
 macro(install)
 endmacro()

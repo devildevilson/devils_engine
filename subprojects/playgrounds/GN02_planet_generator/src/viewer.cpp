@@ -27,6 +27,7 @@
 #include "devils_engine/painter/system_info.h"
 #include "devils_engine/painter/vulkan_header.h"
 #include "devils_engine/playground/frame_pacer.h"
+#include "devils_engine/playground/render_resources.h"
 #include "devils_engine/playground/free_camera.h"
 #include "devils_engine/playground/visage_overlay.h"
 #include "devils_engine/visage/font.h"
@@ -471,6 +472,7 @@ int run_viewer(const viewer_options& options, std::vector<tunable_value> tunable
   const auto queues = painter::device_queues::get(device, queue_plan);
 
   {
+    playground::render_resources resources(std::string(GN02_RESOURCE_ROOT) + "/", PLAYGROUND_COMMON_RESOURCE_ROOT);
     painter::graphics_base base(instance, device, physical.handle, painter::presentation_engine_type::main);
     base.create_allocator();
     base.create_command_pool(queues.graphics);
@@ -479,9 +481,8 @@ int run_viewer(const viewer_options& options, std::vector<tunable_value> tunable
     const std::string resource_root = std::string(GN02_RESOURCE_ROOT) + "/";
     const std::string cache_path = utils::cache_folder() + "gn02_planet_generator.pipeline_cache";
     base.get_or_create_pipeline_cache(cache_path);
-    base.set_shader_source_filesystem(resource_root + "shaders/");
     base.set_startup_graph("gn02_planet");
-    auto render_config = painter::build_render_config(resource_root + "render_config/");
+    auto render_config = resources.prepare(base);
     if (base.commit_parsed_resources(render_config) != 0) {
       utils::error{}("GN02 could not commit the render graph from '{}'", resource_root);
     }
@@ -509,23 +510,15 @@ int run_viewer(const viewer_options& options, std::vector<tunable_value> tunable
     assets.set_graphics_base(&base);
     assets.create_default_texture();
 
-    const std::string common_resources = std::string(PLAYGROUND_COMMON_RESOURCE_ROOT) + "/";
     playground::visage_overlay overlay(
-      common_resources + "fonts/crimson.roman.ttf", common_resources + "ui/lab_overlay.lua",
+      resources, assets, "ui/lab_overlay",
       // Текст оверлея латиницей: атлас шрифта площадок покрывает ASCII, и кириллица в нём просто
       // не отрисовывается — пустая панель вместо подписей. Русский остаётся в отчёте и в конфигах.
       playground::overlay_description{
         "GN02 planet generator",
         "fibonacci cell lattice + CSR adjacency, nine steps from tectonics to named places",
         "WASD orbit | wheel zoom | R spin | H relief | U overlay | B border smoothing | Esc quit"});
-    const auto atlas = overlay.font_atlas();
-    const auto font_texture = assets.register_texture_storage("playground.crimson_roman");
-    assets.create_texture_storage(font_texture,
-                                  painter::texture_create_info{{atlas.width, atlas.height, 1},
-                                                               VK_FORMAT_R8G8B8A8_UNORM});
-    assets.populate_texture_storage(font_texture, atlas.bytes);
-    assets.mark_ready_texture_slot(font_texture);
-    overlay.set_font_texture(font_texture);
+    const auto font_texture = overlay.font_texture();
     bind_texture_descriptor(base, assets);
 
     // Сетка поверхности загружается один раз: она зависит только от положений клеток, а те

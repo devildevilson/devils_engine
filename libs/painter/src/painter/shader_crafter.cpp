@@ -9,6 +9,7 @@
 
 #include <shaderc/shaderc.hpp>
 
+#include "devils_engine/demiurg/resource_path.h"
 #include "devils_engine/demiurg/resource_system.h"
 #include "devils_engine/painter/bindings_shared_include_text.h"
 #include "devils_engine/utils/core.h"
@@ -42,6 +43,7 @@ shaderc_include_result* make_empty_include_result() {
 // невелики, а общий на два случая владелец жизни строки был бы сложнее, чем эта копия.
 bool resolve_include_text(const demiurg::resource_system* sys,
                           const std::string& include_root,
+                          const std::string_view source_name,
                           const std::string_view& file_name,
                           std::string& out) {
   if (file_name == utils_shared_include_name || file_name == legacy_bindings_shared_include_name) {
@@ -65,6 +67,17 @@ bool resolve_include_text(const demiurg::resource_system* sys,
     return false;
   }
 
+  if (auto* source = sys->get<glsl_source_file>(file_name)) {
+    out = source->memory;
+    return true;
+  }
+  const auto relative = file_name.starts_with('/') ? std::string(file_name) : "./" + std::string(file_name);
+  const auto id = demiurg::absolute_resource_path(source_name, relative);
+  if (auto* source = sys->get<glsl_source_file>(id)) {
+    out = source->memory;
+    return true;
+  }
+
   std::vector<glsl_source_file*> files;
   files.reserve(2);
   if (sys->find<glsl_source_file>(file_name, files) != 1) {
@@ -76,12 +89,11 @@ bool resolve_include_text(const demiurg::resource_system* sys,
 
 class simple_shader_includer : public shaderc::CompileOptions::IncluderInterface {
 public:
-  // include_root != пусто => файлы ищутся ещё и на диске относительно этого корня. Нужно лабораториям,
-  // которые читают шейдеры прямо из дерева исходников (без demiurg-реестра): без этого общий файл с
-  // объявлениями записей невозможен, а дублировать layout по пяти шейдерам — гарантированный баг,
-  // потому что рассинхрон виден только по кривой картинке.
-  simple_shader_includer(const demiurg::resource_system* sys, std::string include_root)
-    : _sys(sys), _include_root(std::move(include_root)) {}
+  // Файловые потребители задают include_root. В реестре относительные include используют
+  // каталог исходного шейдера в качестве корня, в том числе при проверке дискового кэша.
+  simple_shader_includer(const demiurg::resource_system* sys, std::string include_root,
+                         const std::string_view source_name)
+    : _sys(sys), _include_root(std::move(include_root)), _source_name(source_name) {}
 
   shaderc_include_result* GetInclude(
     const char* requested_source, // запрашиваемый файл
@@ -94,7 +106,7 @@ public:
     auto* result = make_empty_include_result();
 
     std::string text;
-    if (!resolve_include_text(_sys, _include_root, file_name, text)) {
+    if (!resolve_include_text(_sys, _include_root, _source_name, file_name, text)) {
       // чтобы вылетела ошибка типа не найден файл source_name должен быть пустым
       return result;
     }
@@ -123,6 +135,7 @@ public:
 private:
   const demiurg::resource_system* _sys;
   std::string _include_root;
+  std::string_view _source_name;
   std::deque<std::string> _contents;
   std::vector<shader_dependency> _dependencies;
 };
@@ -280,7 +293,7 @@ std::vector<uint32_t> shader_crafter::compile(shader_compiler& compiler,
         bool current = true;
         std::string text;
         for (const auto& dependency : entry.dependencies) {
-          if (!resolve_include_text(_sys, _include_root, dependency.name, text) ||
+          if (!resolve_include_text(_sys, _include_root, source_name, dependency.name, text) ||
               utils::murmur_hash64A(text) != dependency.content_hash) {
             current = false;
             break;
@@ -315,7 +328,7 @@ std::vector<uint32_t> shader_crafter::compile(shader_compiler& compiler,
     options.SetGenerateDebugInfo();
   }
 
-  auto includer = std::make_unique<simple_shader_includer>(_sys, _include_root);
+  auto includer = std::make_unique<simple_shader_includer>(_sys, _include_root, source_name);
   // Указатель берётся ДО передачи владения: список подставленных файлов нужен уже после компиляции,
   // а сам includer к тому моменту принадлежит опциям.
   const auto* resolved = includer.get();

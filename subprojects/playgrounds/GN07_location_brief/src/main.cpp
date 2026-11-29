@@ -1,8 +1,10 @@
 #include "devils_engine/playground/cli.h"
+#include "devils_engine/playground/resource_session.h"
 #include <algorithm>
 #include <charconv>
 #include <cstdint>
 #include <exception>
+#include <filesystem>
 #include <fstream>
 #include <format>
 #include <functional>
@@ -23,6 +25,20 @@
 namespace {
 
 using namespace gn07;
+namespace playground = devils_engine::playground;
+
+std::string load_input(playground::resource_session& resources, const std::string& path,
+                       const std::string_view directory) {
+  const auto absolute = std::filesystem::absolute(path).lexically_normal();
+  auto relative = absolute.lexically_relative(GN07_RESOURCE_ROOT);
+  if (relative.extension() == ".tavl" &&
+      devils_engine::demiurg::resource_system::in_directory(relative.generic_string(), directory)) {
+    return resources.text(relative.replace_extension().generic_string());
+  }
+  auto text = playground::read_text_input(path);
+  if (!text) throw std::runtime_error(std::format("cannot open '{}'", path));
+  return std::move(*text);
+}
 
 struct options {
   std::string brief_path = std::string(GN07_RESOURCE_ROOT) + "/gn07/briefs/first_mine.tavl";
@@ -393,11 +409,16 @@ int main(const int argc, char** argv) {
   options opt;
   if (auto code = parse_options(argc, argv, opt)) return *code;
   try {
+    playground::resource_session resources(GN07_RESOURCE_ROOT);
+    resources.register_text("world");
+    resources.register_text("briefs");
+    resources.register_text("archetypes");
+    resources.parse({GN07_RESOURCE_ROOT});
     const script_env env;
     setup st;
-    const std::string world_text = read_text_file(opt.world_path);
+    const std::string world_text = load_input(resources, opt.world_path, "gn07/world");
     st.world = read_world_fragment(world_text, opt.world_path);
-    const std::string brief_text = read_text_file(opt.brief_path);
+    const std::string brief_text = load_input(resources, opt.brief_path, "gn07/briefs");
     st.task = read_brief(brief_text, opt.brief_path);
     const world_node* node = st.world.find(st.task.location);
     if (node == nullptr || node->archetype.empty()) {
@@ -405,7 +426,7 @@ int main(const int argc, char** argv) {
         st.task.name, st.task.location));
     }
     const std::string archetype_path = std::format("{}/gn07/archetypes/{}.tavl", GN07_RESOURCE_ROOT, node->archetype);
-    const std::string archetype_text = read_text_file(archetype_path);
+    const auto& archetype_text = resources.text(std::format("gn07/archetypes/{}", node->archetype));
     st.arch = read_archetype(archetype_text, archetype_path, env);
     validate_brief(st.task, st.world, st.arch);
     st.input = derive_location_input(st.world, st.task, st.arch);

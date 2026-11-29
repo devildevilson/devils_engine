@@ -14,6 +14,8 @@
 #include "surface_memory.h"
 #include "weather.h"
 
+namespace devils_engine::playground { class render_resources; }
+
 namespace devils_engine::pf08 {
 
 struct view_options {
@@ -184,7 +186,7 @@ struct view_options {
   output_settings output;
 };
 
-int run_sky_view(const celestial_system& system, const view_options& options);
+int run_sky_view(const celestial_system& system, const view_options& options, playground::render_resources& resources);
 
 } // namespace devils_engine::pf08
 

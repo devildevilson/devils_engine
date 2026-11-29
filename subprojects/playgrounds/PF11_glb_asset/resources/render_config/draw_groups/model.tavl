@@ -1,0 +1,1 @@
+{ name = model_draw_group, layout = v4, budget = one, draw_capacity = one, type = host_visible }

@@ -32,6 +32,7 @@
 #include "devils_engine/painter/system_info.h"
 #include "devils_engine/painter/vulkan_header.h"
 #include "devils_engine/playground/frame_pacer.h"
+#include "devils_engine/playground/render_resources.h"
 #include "devils_engine/playground/free_camera.h"
 #include "devils_engine/playground/visage_overlay.h"
 #include "devils_engine/utf/utf.hpp"
@@ -986,16 +987,15 @@ int main(int argc, char** argv) {
   const auto queues = painter::device_queues::get(device, queue_plan);
 
   {
+    playground::render_resources resources(std::string(PF05_RESOURCE_ROOT) + "/", PLAYGROUND_COMMON_RESOURCE_ROOT);
     painter::graphics_base base(instance, device, physical.handle, painter::presentation_engine_type::main);
     base.create_allocator();
     base.create_command_pool(queues.graphics);
     base.create_descriptor_pool();
-    const std::string resource_root = std::string(PF05_RESOURCE_ROOT) + "/";
     const std::string cache_path = utils::cache_folder() + "pf05_scene_effects.pipeline_cache";
     base.get_or_create_pipeline_cache(cache_path);
-    base.set_shader_source_filesystem(resource_root + "shaders/");
     base.set_startup_graph("pf05_scene_effects");
-    auto render_config = painter::build_render_config(resource_root + "render_config/");
+    auto render_config = resources.prepare(base);
     if (base.commit_parsed_resources(render_config) != 0) {
       utils::error{}("PF05 could not commit render graph");
     }
@@ -1051,22 +1051,13 @@ int main(int argc, char** argv) {
       std::span<const uint8_t>{});
     assets.mark_ready_buffer_slot(glyph_mesh);
 
-    const std::string common_resources = std::string(PLAYGROUND_COMMON_RESOURCE_ROOT) + "/";
     playground::visage_overlay overlay(
-      common_resources + "fonts/crimson.roman.ttf",
-      common_resources + "ui/lab_overlay.lua",
+      resources, assets, "ui/lab_overlay",
       playground::overlay_description{
         "PF05 — Scene effects",
         "Crimson atlas, decals, GPU particles and runtime cel shading",
         "WASD/QE + mouse · U world UI · I cursor/select · G cel · B bands · O outline · Esc"});
-    const auto atlas = overlay.font_atlas();
-    const auto font_texture = assets.register_texture_storage("playground.crimson_roman");
-    assets.create_texture_storage(
-      font_texture,
-      painter::texture_create_info{{atlas.width, atlas.height, 1}, VK_FORMAT_R8G8B8A8_UNORM});
-    assets.populate_texture_storage(font_texture, atlas.bytes);
-    assets.mark_ready_texture_slot(font_texture);
-    overlay.set_font_texture(font_texture);
+    const auto font_texture = overlay.font_texture();
     constexpr uint32_t detail_width = 64;
     constexpr uint32_t detail_height = 64;
     const auto weathered_pixels = make_weathered_stone_texture(detail_width, detail_height);
@@ -1449,7 +1440,7 @@ int main(int argc, char** argv) {
       }
       write_world_ui_buffers(base, world_ui);
       const std::array<std::string, 14> details{
-        std::format("Atlas: {}x{}, {} glyph metrics", atlas.width, atlas.height, font.glyphs.size()),
+        std::format("Atlas: {}x{}, {} glyph metrics", font.width, font.height, font.glyphs.size()),
         std::format("Fixed: height {:.2f}, limit 4.80, consumed {}/{} characters",
           fixed_text.resolved_height, fixed_text.consumed_characters, fixed_text.source_characters),
         std::format("Fit: length {:.2f} -> derived height {:.3f}", curve.length, curve_text.resolved_height),

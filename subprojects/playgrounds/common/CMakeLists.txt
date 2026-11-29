@@ -12,15 +12,22 @@ target_include_directories(devils_playground_generator INTERFACE include)
 target_link_libraries(devils_playground_generator INTERFACE devils_engine::originator_config)
 add_library(devils_engine::playground_generator ALIAS devils_playground_generator)
 
+add_library(devils_playground_resources STATIC src/resource_session.cpp)
+target_include_directories(devils_playground_resources PUBLIC include)
+target_link_libraries(devils_playground_resources PUBLIC devils_engine::demiurg PRIVATE devils_engine::utils)
+add_library(devils_engine::playground_resources ALIAS devils_playground_resources)
+
 add_library(devils_playground_common STATIC
   src/frame_pacer.cpp
   src/free_camera.cpp
+  src/render_resources.cpp
   src/visage_overlay.cpp
 )
 
 target_include_directories(devils_playground_common PUBLIC include)
-target_link_libraries(devils_playground_common PUBLIC glm::glm devils_engine::visage devils_engine::utils)
-target_link_libraries(devils_playground_common PRIVATE devils_engine::bindings)
+target_link_libraries(devils_playground_common
+  PUBLIC glm::glm devils_engine::visage devils_engine::utils devils_engine::playground_resources
+  PRIVATE devils_engine::bindings devils_engine::painter)
 add_library(devils_engine::playground_common ALIAS devils_playground_common)
 
 # Экспериментальный runtime резидентности, общий для GN03/GN09. Он владеет worker lifetime,
@@ -71,6 +78,11 @@ if (DEVILS_ENGINE_BUILD_TESTS AND Python3_Interpreter_FOUND)
 endif()
 
 if(DEVILS_ENGINE_BUILD_TESTS)
+  add_executable(playground_resource_session_contract tests/resource_session_contract.cpp)
+  target_link_libraries(playground_resource_session_contract PRIVATE devils_engine::playground_resources miniz)
+  devils_add_test(NAME playground_resource_session_contract COMMAND playground_resource_session_contract)
+  set_tests_properties(playground_resource_session_contract PROPERTIES LABELS devils_engine)
+
   add_executable(playground_generator_resources_contract tests/generator_resources_contract.cpp)
   target_link_libraries(playground_generator_resources_contract PRIVATE devils_engine::playground_generator)
   devils_add_test(NAME playground_generator_resources_contract

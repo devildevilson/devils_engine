@@ -10,6 +10,7 @@
 
 #include "devils_engine/demiurg/module_system.h"
 #include "devils_engine/demiurg/resource_system.h"
+#include "devils_engine/demiurg/synchronous_loader.h"
 #include "devils_engine/painter/glsl_source_file.h"
 #include "devils_engine/painter/gpu_timing.h"
 #include "devils_engine/painter/graphics_base.h"
@@ -648,4 +649,45 @@ TEST_CASE("shader compiler serves SPIR-V from the disk cache without starting gl
   }
 
   std::filesystem::remove_all(directory);
+}
+
+TEST_CASE("shader compiler resolves registry includes and tracks their cache dependencies [painter]") {
+  namespace fs = std::filesystem;
+  const auto root = fs::temp_directory_path() / "devils_shader_registry_include_test";
+  fs::remove_all(root);
+  fs::create_directories(root / "module/shaders");
+  std::ofstream(root / "module/shaders/shared_bit.glsl") << "float shared_value() { return 0.25; }\n";
+
+  demiurg::module_system modules(root.generic_string());
+  modules.load_modules({{"module", "", ""}});
+  demiurg::resource_system resources;
+  resources.register_type<painter::glsl_source_file>("shaders", "glsl");
+  resources.parse_resources(&modules);
+  demiurg::synchronous_loader loader;
+  REQUIRE(loader.load_directory(resources, "shaders") == 1);
+
+  const std::string source = "#version 450\n"
+    "#include \"shared_bit.glsl\"\n"
+    "layout(location = 0) out vec4 colour;\n"
+    "void main() { colour = vec4(shared_value(), 0.0, 0.0, 1.0); }\n";
+  painter::shader_crafter crafter(&resources);
+  crafter.set_shader_type(shaderc_fragment_shader);
+  crafter.set_shader_entry_point("main");
+  painter::shader_compiler compiler;
+  compiler.set_cache_directory((root / "cache").generic_string());
+
+  const auto first = crafter.compile(compiler, "shaders/test.frag", source);
+  INFO(crafter.err_msg());
+  REQUIRE_FALSE(first.empty());
+  CHECK(crafter.compile(compiler, "shaders/test.frag", source) == first);
+  CHECK(compiler.cache_hits() == 1);
+
+  resources.require<painter::glsl_source_file>("shaders/shared_bit", "test include").memory =
+    "float shared_value() { return 0.75; }\n";
+  const auto changed = crafter.compile(compiler, "shaders/test.frag", source);
+  REQUIRE_FALSE(changed.empty());
+  CHECK(changed != first);
+  CHECK(compiler.compilations() == 2);
+  CHECK(compiler.cache_hits() == 1);
+  fs::remove_all(root);
 }

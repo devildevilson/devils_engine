@@ -1,0 +1,6 @@
+{
+  name = model_material
+  shaders = { vertex = "model.vert.glsl", fragment = "model.frag.glsl" }
+  depth = { test = true, write = true, compare = greater }
+  raster = { cull = none, front_face = ccw, polygon = fill, line_width = 1.0 }
+}

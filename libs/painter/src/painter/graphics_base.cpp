@@ -903,6 +903,10 @@ void graphics_base::recreate_screensize_resources(const uint32_t, const uint32_t
     auto& cont = DS_ASSERT_ARRAY_GET(resource_containers, indices[i]);
     const uint32_t host_res = cont.host_access;
 
+    if (cont.mem_ptr != nullptr) {
+      alc.unmapMemory(cont.alloc);
+      cont.mem_ptr = nullptr;
+    }
     if (cont.is_image()) {
       alc.destroyImage(std::bit_cast<VkImage>(cont.handle), cont.alloc);
     } else {

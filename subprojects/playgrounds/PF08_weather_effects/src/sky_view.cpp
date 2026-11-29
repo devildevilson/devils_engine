@@ -36,6 +36,7 @@
 #include "devils_engine/painter/system_info.h"
 #include "devils_engine/painter/vulkan_header.h"
 #include "devils_engine/playground/frame_pacer.h"
+#include "devils_engine/playground/render_resources.h"
 #include "devils_engine/playground/free_camera.h"
 #include "devils_engine/playground/visage_overlay.h"
 #include "devils_engine/utils/core.h"
@@ -518,12 +519,13 @@ struct pass_timing_accumulator {
 
 } // namespace
 
-int run_sky_view(const celestial_system& system, const view_options& raw_options) {
+int run_sky_view(const celestial_system& system, const view_options& raw_options,
+                 playground::render_resources& resources) {
   view_options options = raw_options;
 
   if (!options.preset.empty()) {
-    const std::string presets_path = std::string(PF08_RESOURCE_ROOT) + "/celestial/presets.tavl";
-    const std::string text = file_io::read_text(presets_path).value_or(std::string{});
+    constexpr std::string_view presets_path = "celestial/presets:1";
+    const auto& text = resources.text(presets_path);
     if (text.empty()) utils::error{}("PF08 could not read presets '{}'", presets_path);
 
     view_preset_list list;
@@ -557,8 +559,8 @@ int run_sky_view(const celestial_system& system, const view_options& raw_options
     if (!found) utils::error{}("PF08 preset '{}' is not declared in presets.tavl", options.preset);
   }
 
-  const std::string weather_path = std::string(PF08_RESOURCE_ROOT) + "/weather/presets.tavl";
-  const std::string weather_text = file_io::read_text(weather_path).value_or(std::string{});
+  constexpr std::string_view weather_path = "weather/presets";
+  const auto& weather_text = resources.text(weather_path);
   if (weather_text.empty()) utils::error{}("PF08 could not read weather presets '{}'", weather_path);
 
   weather_preset_list weather_presets;
@@ -795,12 +797,10 @@ int run_sky_view(const celestial_system& system, const view_options& raw_options
     base.create_command_pool(queues.graphics);
     base.create_descriptor_pool();
 
-    const std::string resource_root = std::string(PF08_RESOURCE_ROOT) + "/";
     const std::string cache_path = utils::cache_folder() + "pf08_weather_sky.pipeline_cache";
     base.get_or_create_pipeline_cache(cache_path);
-    base.set_shader_source_filesystem(resource_root + "shaders/");
     base.set_startup_graph("pf08_weather_sky");
-    auto render_config = painter::build_render_config(resource_root + "render_config/");
+    auto render_config = resources.prepare(base);
     if (base.commit_parsed_resources(render_config) != 0) utils::error{}("PF08 could not commit render graph");
     base.set_surface(surface, options.width, options.height);
     base.resize_viewport(options.width, options.height);
@@ -927,21 +927,12 @@ int run_sky_view(const celestial_system& system, const view_options& raw_options
       shadow_atlas_height = atlas_height;
     }
 
-    const std::string common_resources = std::string(PLAYGROUND_COMMON_RESOURCE_ROOT) + "/";
     playground::visage_overlay overlay(
-      common_resources + "fonts/crimson.roman.ttf", resource_root + "ui/pf08_controls.lua",
+      resources, assets, "ui/pf08_controls",
       playground::overlay_description{
         "PF08 — Weather effects",
         "Slice 2: homogeneous local medium integrated in a shadowed froxel volume",
         "WASD/QE look · Space pause · T weather · [ ] time speed · - = exposure"});
-    const auto atlas = overlay.font_atlas();
-    const auto font_texture = assets.register_texture_storage("playground.crimson_roman");
-    assets.create_texture_storage(font_texture,
-                                  painter::texture_create_info{{atlas.width, atlas.height, 1},
-                                                               VK_FORMAT_R8G8B8A8_UNORM});
-    assets.populate_texture_storage(font_texture, atlas.bytes);
-    assets.mark_ready_texture_slot(font_texture);
-    overlay.set_font_texture(font_texture);
     bind_texture_descriptor(base, assets, "ui_textures");
 
     input::events::clear_bindings();
@@ -1012,8 +1003,8 @@ int run_sky_view(const celestial_system& system, const view_options& raw_options
 
     colour_script script;
     {
-      const std::string script_path = std::string(PF08_RESOURCE_ROOT) + "/celestial/colour_script.tavl";
-      const std::string text = file_io::read_text(script_path).value_or(std::string{});
+      constexpr std::string_view script_path = "celestial/colour_script:1";
+      const auto& text = resources.text(script_path);
       if (text.empty()) utils::error{}("PF08 could not read colour script '{}'", script_path);
 
       std::string diagnostics;

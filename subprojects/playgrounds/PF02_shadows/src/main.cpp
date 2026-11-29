@@ -31,6 +31,7 @@
 #include "devils_engine/painter/system_info.h"
 #include "devils_engine/painter/vulkan_header.h"
 #include "devils_engine/playground/frame_pacer.h"
+#include "devils_engine/playground/render_resources.h"
 #include "devils_engine/playground/free_camera.h"
 #include "devils_engine/playground/visage_overlay.h"
 #include "devils_engine/utils/core.h"
@@ -926,6 +927,7 @@ int main(int argc, char** argv) {
   const auto queues = painter::device_queues::get(device, queue_plan);
 
   {
+    playground::render_resources resources(std::string(PF02_RESOURCE_ROOT) + "/", PLAYGROUND_COMMON_RESOURCE_ROOT);
     painter::graphics_base base(instance, device, physical.handle, painter::presentation_engine_type::main);
     base.create_allocator();
     base.create_command_pool(queues.graphics);
@@ -933,10 +935,9 @@ int main(int argc, char** argv) {
     const std::string resource_root = std::string(PF02_RESOURCE_ROOT) + "/";
     const std::string cache_path = utils::cache_folder() + "pf02_shadows.pipeline_cache";
     base.get_or_create_pipeline_cache(cache_path);
-    base.set_shader_source_filesystem(resource_root + "shaders/");
     base.set_startup_graph("pf02_shadows");
 
-    auto render_config = painter::build_render_config(resource_root + "render_config/");
+    auto render_config = resources.prepare(base);
     const auto override_step_constant = [&](const std::string_view& name, const std::string& value) {
       const auto slot = render_config.find_execution_step("draw_scene");
       if (slot == painter::invalid_resource_slot) {
@@ -1001,20 +1002,12 @@ int main(int argc, char** argv) {
     assets.set_graphics_base(&base);
     assets.create_default_texture();
 
-    const std::string common_resources = std::string(PLAYGROUND_COMMON_RESOURCE_ROOT) + "/";
     playground::visage_overlay overlay(
-      common_resources + "fonts/crimson.roman.ttf",
-      common_resources + "ui/lab_overlay.lua",
+      resources, assets, "ui/lab_overlay",
       playground::overlay_description{
         "PF02 — shadow maps + atlas",
         "4-cascade directional atlas + 2×2 spot atlas → runtime shadow filters",
         "WASD/QE + mouse · Shift boost · bias keys below · Esc exit"});
-    const auto atlas = overlay.font_atlas();
-    const auto font_texture = assets.register_texture_storage("playground.crimson_roman");
-    assets.create_texture_storage(font_texture, painter::texture_create_info{{atlas.width, atlas.height, 1}, VK_FORMAT_R8G8B8A8_UNORM});
-    assets.populate_texture_storage(font_texture, atlas.bytes);
-    assets.mark_ready_texture_slot(font_texture);
-    overlay.set_font_texture(font_texture);
     bind_texture_descriptor(base, assets, "ui_textures");
 
     const auto stage = make_stage();

@@ -28,6 +28,14 @@
 является лабораторной оболочкой, а не особенностью renderer feature. Feature manifests, shaders и
 project look остаются у своих лабораторий.
 
+## Ресурсы площадок
+
+`render_resources` загружает граф, шейдеры и Lua из реестра `demiurg`. Локальный модуль
+идёт перед общим, поэтому площадка может переопределить ресурс с тем же ID. Сессия
+держит модули и реестр до уничтожения графа и UI. `visage_overlay` получает Lua по ID и
+использует `font_resource` для подготовки атласа и внешнего GPU-перехода. Слоты и дескрипторы
+остаются у владельца рендера.
+
 ## Headless targets
 
 - `devils_engine::playground_cli`: CLI11 v2.7.2, pinned commit в корневом CMake, и
@@ -36,8 +44,12 @@ project look остаются у своих лабораторий.
 - `devils_engine::playground_generator`: `generator_resources.h`, владелец modules + resource
   registry с безопасным порядком destruction. Consumer сам выбирает modules/generator IDs,
   overrides, tool registration, pipeline либо chain.
+- `devils_engine::playground_resources`: `resource_session.h`, упорядоченные модули и реестр для
+  TAVL и других текстовых входов площадки. Путь к отдельному файлу из CLI читается через
+  файловый источник `demiurg`. `playground_resource_session_contract` проверяет приоритет
+  локального архива над общим модулем, чтение после discovery и ID секции TAVL.
 
-Эти interface targets не зависят от `playground_common`, visage или Vulkan. GN01 и GN05 —
+Эти targets не зависят от `playground_common`, visage или Vulkan. GN01 и GN05 —
 первые два consumer. CLI schema остаётся в executable; общий механизм не задаёт игру, семантику
 seed или выбор CPU/device. Для нового option добавлять описание в CLI11, не отдельную строку
 ручного help. Тест executable boundary — `common/tests/cli_contract.py`, CTest

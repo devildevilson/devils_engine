@@ -22,7 +22,9 @@ Rendering и GPU assets, цель `devils_engine::painter`. Начинать с 
   запись (`usage::is_write`). Копия картинка ↔ буфер сверяет размер элемента, а не VkFormat. Буфер
   `size = viewport` не делит контейнер. AVIF/PNG/PPM — `image_file.h`, только клиентские цели.
 - Compute context — отдельный windowless path; не тянуть window/scene host в compute consumers.
-- Shader include resolution и prepare идут через demiurg; Vulkan/VMA targets объявлять явно.
+- Shader include resolution и prepare идут через demiurg. Относительный GLSL include
+  разрешается от каталога исходного шейдера. Дисковый кэш проверяет include тем же способом.
+  Vulkan/VMA targets объявлять явно.
 - Копии shader/frame setup из PF/GN переносить только с сохранением graph schema и visual baseline.
   Frozen PF07/PF08 frames не переснимать без задачи на их обновление.
 

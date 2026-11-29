@@ -1459,7 +1459,7 @@ void graphics_draw_indexed::process(graphics_ctx* ctx, VkCommandBuffer buf) cons
       task.bindVertexBuffers(vertex_bind, vk::Buffer(inst_buf.buf), offset);
 
       const size_t ind_offset = indi_buf.subbuf.offset + pair.indirect_offset;
-      task.drawIndirect(indi_buf.buf, ind_offset, 1, 32);
+      task.drawIndexedIndirect(indi_buf.buf, ind_offset, 1, 32);
     }
   } else {
     const auto& inst_buf = DS_ASSERT_ARRAY_GET(ctx->resources, draw_group.instances_buffer);

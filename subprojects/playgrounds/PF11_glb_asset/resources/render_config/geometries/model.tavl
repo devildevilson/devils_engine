@@ -1,0 +1,1 @@
+{ name = model_geometry, vertex_layout = v4, index_type = u32, topology = triangle_list, restart = false }
