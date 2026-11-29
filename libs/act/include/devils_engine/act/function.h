@@ -263,10 +263,9 @@ struct script_function final : public function<RetT> {
     }
     vm->clear();
     vm->userptr = const_cast<exec_context*>(&ctx); // native ds-блоки читают контекст вызова через userptr
-    // Детерминированный RNG скрипта — собственный prng_state ds, ПОСЕЯННЫЙ из immutable act-входов.
-    // random/chance-блоки конфиг-скриптов получают детерминизм по (seed, entity, tick) без
-    // act::rng_source в сигнатурах; per-callsite state и container::prng_state ds домешивает сам.
-    vm->prng_state = utils::mix(ctx.rng_seed, ctx.rng_entity, ctx.rng_tick);
+    // DS mixes the frame seed, entity stream, script and call site into each roll.
+    vm->prng_state = utils::mix(ctx.rng_seed, ctx.rng_tick);
+    vm->random_stream = ctx.rng_entity;
     if (program->max_lists != 0) {
       vm->create_lists(program);
     }
@@ -300,7 +299,8 @@ struct script_function final : public function<RetT> {
       return;
     }
     vm->clear();
-    vm->prng_state = utils::mix(ctx.rng_seed, ctx.rng_entity, ctx.rng_tick); // как в invoke: describe видит те же random-ветки
+    vm->prng_state = utils::mix(ctx.rng_seed, ctx.rng_tick);
+    vm->random_stream = ctx.rng_entity; // describe видит те же random-ветки, что и invoke
     if (seed != nullptr) {
       seed(ctx, vm);
     }

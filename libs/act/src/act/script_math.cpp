@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
-#include <limits>
 #include <stdexcept>
 
 #include <devils_script/common.h>
@@ -12,7 +11,7 @@
 
 #include "devils_engine/utils/deterministic_math.h"
 
-// Тела функций — копия devils_script v1.4.1 src/system_builtins.cpp (internal::raw*), кроме
+// Тела функций сверены с devils_script v2.1.0 src/system_builtins.cpp (internal::raw*), кроме
 // трансцендентных: они идут через utils::deterministic. Порядок регистрации тот же, что у init_math:
 // от него зависит выбор перегрузки (целые раньше вещественных).
 
@@ -54,10 +53,10 @@ script_int_t rawmaxi(const script_int_t a, const script_int_t b) noexcept { retu
 script_int_t rawmini(const script_int_t a, const script_int_t b) noexcept { return std::min(a, b); }
 script_int_t rawabsi(const script_int_t a) noexcept { return a < 0 ? script_int_t(0u - script_uint_t(a)) : a; }
 script_float_t rawmax(const script_float_t a, const script_float_t b) noexcept {
-  return std::isnan(a) || std::isnan(b) ? std::numeric_limits<script_float_t>::quiet_NaN() : std::max(a, b);
+  return script_math::max(a, b);
 }
 script_float_t rawmin(const script_float_t a, const script_float_t b) noexcept {
-  return std::isnan(a) || std::isnan(b) ? std::numeric_limits<script_float_t>::quiet_NaN() : std::min(a, b);
+  return script_math::min(a, b);
 }
 script_float_t rawabs(const script_float_t a) noexcept { return std::abs(a); }
 script_float_t rawceil(const script_float_t a) noexcept { return std::ceil(a); }
@@ -88,16 +87,13 @@ bool operator_and(const bool a, const bool b) noexcept { return a && b; }
 script_float_t rawsign(const script_float_t v) noexcept { return v > 0.0 ? 1.0 : (v < 0.0 ? -1.0 : 0.0); }
 script_float_t rawfma(const script_float_t a, const script_float_t b, const script_float_t c) noexcept { return a * b + c; }
 script_float_t rawfract(const script_float_t a) noexcept { return a - rawfloor(a); }
-script_float_t rawmix(const script_float_t a, const script_float_t b, const script_float_t t) noexcept { return a * (1.0 - t) + b * t; }
+script_float_t rawmix(const script_float_t a, const script_float_t b, const script_float_t t) noexcept { return script_math::mix(a, b, t); }
 script_float_t rawsclamp(const script_float_t t, const script_float_t lo, const script_float_t hi) {
   if (hi < lo) throw std::runtime_error(std::format("'clamp' lower bound {} is greater than upper bound {}", lo, hi));
   return std::clamp(t, lo, hi);
 }
 script_float_t rawsmoothstep(const script_float_t e0, const script_float_t e1, const script_float_t x) noexcept {
-  if (x <= e0) return 0.0;
-  if (x >= e1) return 1.0;
-  const script_float_t t = rawsclamp((x - e0) / (e1 - e0), 0.0, 1.0);
-  return t * t * (3.0 - 2.0 * t);
+  return script_math::smoothstep(e0, e1, x);
 }
 script_float_t rawstep(const script_float_t edge, const script_float_t x) noexcept { return x < edge ? 0.0 : 1.0; }
 script_float_t rawrndmix1(const script_float_t a) noexcept {
@@ -116,66 +112,66 @@ void init_deterministic_math(devils_script::system& sys) {
   constexpr devils_script::system::operator_props sum{11, cd::math_ftype::binary, cd::associativity::left};
   constexpr devils_script::system::operator_props compare{8, cd::math_ftype::binary, cd::associativity::left};
 
-  sys.register_operator<&rawposi>("unary_plus", prefix);
-  sys.register_operator<&rawnegi>("unary_minus", prefix);
-  sys.register_operator<&rawpos>("unary_plus", prefix);
-  sys.register_operator<&rawneg>("unary_minus", prefix);
-  sys.register_operator<&rawnot>("not", prefix);
-  sys.register_operator<&rawinc>("++", prefix);
-  sys.register_operator<&rawdec>("--", prefix);
-  sys.register_operator<&rawmuli>("*", product);
-  sys.register_operator<&rawmul>("*", product);
+  sys.register_batch_operator<&rawposi>("unary_plus", prefix);
+  sys.register_batch_operator<&rawnegi>("unary_minus", prefix);
+  sys.register_batch_operator<&rawpos>("unary_plus", prefix);
+  sys.register_batch_operator<&rawneg>("unary_minus", prefix);
+  sys.register_batch_operator<&rawnot>("not", prefix);
+  sys.register_batch_operator<&rawinc>("++", prefix);
+  sys.register_batch_operator<&rawdec>("--", prefix);
+  sys.register_batch_operator<&rawmuli>("*", product);
+  sys.register_batch_operator<&rawmul>("*", product);
   // `/` без целой перегрузки, как у ds: деление целых почти никогда не то, что имели в виду.
-  sys.register_operator<&rawdiv>("/", product);
-  sys.register_operator<&rawmodi>("%", product);
-  sys.register_operator<&rawmod>("%", product);
-  sys.register_operator<&rawaddi>("+", sum);
-  sys.register_operator<&rawsubi>("-", sum);
-  sys.register_operator<&rawadd>("+", sum);
-  sys.register_operator<&rawsub>("-", sum);
-  sys.register_operator<&rawmoreeqi>(">=", compare);
-  sys.register_operator<&rawlesseqi>("<=", compare);
-  sys.register_operator<&rawmorei>(">", compare);
-  sys.register_operator<&rawlessi>("<", compare);
-  sys.register_operator<&rawmoreeq>(">=", compare);
-  sys.register_operator<&rawlesseq>("<=", compare);
-  sys.register_operator<&rawmore>(">", compare);
-  sys.register_operator<&rawless>("<", compare);
-  sys.register_operator<&operator_and>("and", {3, cd::math_ftype::binary, cd::associativity::left});
-  sys.register_operator<&operator_or>("or", {2, cd::math_ftype::binary, cd::associativity::left});
+  sys.register_batch_operator<&rawdiv>("/", product);
+  sys.register_batch_operator<&rawmodi>("%", product);
+  sys.register_batch_operator<&rawmod>("%", product);
+  sys.register_batch_operator<&rawaddi>("+", sum);
+  sys.register_batch_operator<&rawsubi>("-", sum);
+  sys.register_batch_operator<&rawadd>("+", sum);
+  sys.register_batch_operator<&rawsub>("-", sum);
+  sys.register_batch_operator<&rawmoreeqi>(">=", compare);
+  sys.register_batch_operator<&rawlesseqi>("<=", compare);
+  sys.register_batch_operator<&rawmorei>(">", compare);
+  sys.register_batch_operator<&rawlessi>("<", compare);
+  sys.register_batch_operator<&rawmoreeq>(">=", compare);
+  sys.register_batch_operator<&rawlesseq>("<=", compare);
+  sys.register_batch_operator<&rawmore>(">", compare);
+  sys.register_batch_operator<&rawless>("<", compare);
+  sys.register_batch_operator<&operator_and>("and", {3, cd::math_ftype::binary, cd::associativity::left});
+  sys.register_batch_operator<&operator_or>("or", {2, cd::math_ftype::binary, cd::associativity::left});
 
   // Целые раньше вещественных, как у ds: целый max не должен проходить через double.
-  sys.register_function<&rawmaxi>("max");
-  sys.register_function<&rawmini>("min");
-  sys.register_function<&rawabsi>("abs");
-  sys.register_function<&rawmax>("max");
-  sys.register_function<&rawmin>("min");
-  sys.register_function<&rawabs>("abs");
-  sys.register_function<&rawceil>("ceil");
-  sys.register_function<&rawfloor>("floor");
-  sys.register_function<&rawround>("round");
-  sys.register_function<&rawtrunc>("trunc");
-  sys.register_function<&rawexp>("exp");
-  sys.register_function<&rawsqrt>("sqrt");
-  sys.register_function<&rawinversesqrt>("inversesqrt");
-  sys.register_function<&rawsin>("sin");
-  sys.register_function<&rawcos>("cos");
-  sys.register_function<&rawasin>("asin");
-  sys.register_function<&rawacos>("acos");
-  sys.register_function<&rawtan>("tan");
-  sys.register_function<&rawatan>("atan");
-  sys.register_function<&rawinv>("inv");
-  sys.register_function<&rawtoint>("to_int");
+  sys.register_batch_function<&rawmaxi>("max");
+  sys.register_batch_function<&rawmini>("min");
+  sys.register_batch_function<&rawabsi>("abs");
+  sys.register_batch_function<&rawmax>("max");
+  sys.register_batch_function<&rawmin>("min");
+  sys.register_batch_function<&rawabs>("abs");
+  sys.register_batch_function<&rawceil>("ceil");
+  sys.register_batch_function<&rawfloor>("floor");
+  sys.register_batch_function<&rawround>("round");
+  sys.register_batch_function<&rawtrunc>("trunc");
+  sys.register_batch_function<&rawexp>("exp");
+  sys.register_batch_function<&rawsqrt>("sqrt");
+  sys.register_batch_function<&rawinversesqrt>("inversesqrt");
+  sys.register_batch_function<&rawsin>("sin");
+  sys.register_batch_function<&rawcos>("cos");
+  sys.register_batch_function<&rawasin>("asin");
+  sys.register_batch_function<&rawacos>("acos");
+  sys.register_batch_function<&rawtan>("tan");
+  sys.register_batch_function<&rawatan>("atan");
+  sys.register_batch_function<&rawinv>("inv");
+  sys.register_batch_function<&rawtoint>("to_int");
 
-  sys.register_function<&rawsign>("sign");
-  sys.register_function<&rawfma>("fma");
-  sys.register_function<&rawfract>("fract");
-  sys.register_function<&rawmix>("mix");
-  sys.register_function<&rawsclamp>("clamp");
-  sys.register_function<&rawsmoothstep>("smoothstep");
-  sys.register_function<&rawstep>("step");
+  sys.register_batch_function<&rawsign>("sign");
+  sys.register_batch_function<&rawfma>("fma");
+  sys.register_batch_function<&rawfract>("fract");
+  sys.register_batch_function<&rawmix>("mix");
+  sys.register_batch_function<&rawsclamp>("clamp");
+  sys.register_batch_function<&rawsmoothstep>("smoothstep");
+  sys.register_batch_function<&rawstep>("step");
 
-  sys.register_function<&rawrndmix1>("rndmix1");
-  sys.register_function<&rawrndmix>("rndmix");
+  sys.register_batch_function<&rawrndmix1>("rndmix1");
+  sys.register_batch_function<&rawrndmix>("rndmix");
 }
 } // namespace devils_engine::act

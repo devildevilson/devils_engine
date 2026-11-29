@@ -55,7 +55,9 @@ TEST_CASE("act script_function seeds the ds prng from deterministic context inpu
   // испорчен между вызовами: invoke сеет его заново из immutable act-входов.
   const act::real_t first = fn.invoke(exec);
   scratch.vm.prng_state = 0xdeadbeefULL;
+  scratch.vm.random_stream = 0xfeedfaceULL;
   CHECK(fn.invoke(exec) == first);
+  CHECK(scratch.vm.random_stream == exec.rng_entity);
 
   // Разные тики дают разные потоки: на 16 тиках выпадает больше одного исхода.
   bool varies = false;

@@ -203,6 +203,9 @@ utils::mix(rng_seed, rng_entity, rng_tick, purpose)
 Это делает результат независимым от порядка и количества вызовов случайности:
 добавление одного draw/predicate не сдвигает остальные случайные значения.
 
+Для `chance` и `random` DS 2.0 получает `mix(rng_seed, rng_tick)` как зерно кадра, а `rng_entity`
+как `random_stream`. `invoke` и `describe` используют один поток для одной сущности в том же кадре.
+
 `execution_scratch` объединяет reusable `devils_script::context` и `call_context`. Scalar-аргументы
 `call_context` занимают фиксированные 8 inline slots — столько же, сколько стандартный стек аргументов
 ds; списки сохраняют динамическую capacity между вызовами. Глобального/TLS pool нет: подсистема

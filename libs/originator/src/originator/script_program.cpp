@@ -2,7 +2,6 @@
 #include "devils_engine/act/script_math.h"
 #include "devils_engine/utils/type_traits.h"
 #include "devils_engine/originator/script_program.h"
-#include "devils_engine/originator/script_column.h"
 
 #include <algorithm>
 #include <array>
@@ -26,7 +25,7 @@
 // другой индекс только у other полей. Адреса записи программе не доступны.
 // Saved slots и lists сбрасываются перед каждым элементом/кандидатом. Сам context
 // живёт на chunk; перенос состояния между элементами сделал бы результат зависимым
-// от partitioning. Column subset чистый; VM-only конструкции сохраняют свой путь.
+// от partitioning. Пакет состоит из независимых контекстов одной скомпилированной программы.
 //
 // ТИПЫ ПРОВЕРЯЮТСЯ НА РАЗБОРЕ, а не на исполнении (система собирается с небезопасными опкодами):
 // платить за проверку типа стека на каждом из миллионов элементов незачем, а программа, не сошедшаяся
@@ -50,7 +49,7 @@ struct script_execution {
 };
 struct script_element {
   const script_execution* execution = nullptr;
-  bool valid() const noexcept { return execution && execution->accessors; }
+  bool valid() const noexcept { return execution != nullptr; }
 };
 
 double read_result_component(const script_element element) { return element.execution->component; }
@@ -66,7 +65,7 @@ template<size_t index>
 double read_parameter(const script_element element) { return element.execution->parameters[index]; }
 template<size_t... indices>
 void register_parameters(ds::system& system, std::span<const std::string> names, std::index_sequence<indices...>) {
-  ((indices < names.size() ? void(system.register_function<&read_parameter<indices>>("param_" + names[indices])) : void()), ...);
+  ((indices < names.size() ? system.register_batch_function<&read_parameter<indices>>("param_" + names[indices]) : void()), ...);
 }
 
 template <size_t index, uint32_t component = 0>
@@ -76,17 +75,17 @@ double read_input(const script_element element) {
 
 template <size_t... indices>
 void register_readers(ds::system& system, const std::span<const std::string>& names, std::index_sequence<indices...>) {
-  ((indices < names.size() ? void(system.register_function<&read_input<indices>>(names[indices])) : void()), ...);
+  ((indices < names.size() ? system.register_batch_function<&read_input<indices>>(names[indices]) : void()), ...);
 }
 template<size_t index>
 void register_components(ds::system& system, const std::span<const std::string> names,
                          const std::span<const field_type> types) {
   if (index >= names.size() || types.empty() || types[index].components <= 1) return;
   const auto& name = names[index];
-  system.register_function<&read_input<index, 0>>(name + "_x");
-  if (types[index].components > 1) system.register_function<&read_input<index, 1>>(name + "_y");
-  if (types[index].components > 2) system.register_function<&read_input<index, 2>>(name + "_z");
-  if (types[index].components > 3) system.register_function<&read_input<index, 3>>(name + "_w");
+  system.register_batch_function<&read_input<index, 0>>(name + "_x");
+  if (types[index].components > 1) system.register_batch_function<&read_input<index, 1>>(name + "_y");
+  if (types[index].components > 2) system.register_batch_function<&read_input<index, 2>>(name + "_z");
+  if (types[index].components > 3) system.register_batch_function<&read_input<index, 3>>(name + "_w");
 }
 
 template<size_t... indices>
@@ -110,8 +109,7 @@ struct script_program::implementation {
   std::vector<std::string> input_names;
   std::vector<field_type> input_types;
   std::vector<std::string> parameter_names;
-  std::unique_ptr<column_program> column;
-  std::vector<std::pair<size_t, uint32_t>> column_bindings;
+  bool batch = false;
   std::vector<std::string> argument_names;
   std::vector<script_argument> arguments;
   result_kind kind = result_kind::number;
@@ -184,9 +182,9 @@ std::unique_ptr<script_program> script_program::compile(const std::string_view& 
   try {
     impl.system.init_basic_functions();
     act::init_deterministic_math(impl.system); // не init_math: libm у платформ расходится
-    impl.system.register_function<&read_result_component>("result_component");
-    impl.system.register_function<&read_element_index>("element_index");
-    impl.system.register_function<&read_other_index>("other_index");
+    impl.system.register_batch_function<&read_result_component>("result_component");
+    impl.system.register_batch_function<&read_element_index>("element_index");
+    impl.system.register_batch_function<&read_other_index>("other_index");
     detail::add_generation_math(impl.system);
     register_parameters(impl.system, parameter_names, std::make_index_sequence<max_script_parameters>{});
     register_readers(impl.system, input_names, std::make_index_sequence<max_script_inputs>{});
@@ -233,25 +231,16 @@ std::unique_ptr<script_program> script_program::compile(const std::string_view& 
     impl.arguments.push_back(std::move(argument));
   }
 
-  std::vector<std::string> columns;
-  for (size_t i = 0; i < input_names.size(); ++i) {
-    columns.push_back(input_names[i]);
-    impl.column_bindings.emplace_back(i, 0);
-    if (input_types.empty() || input_types[i].components <= 1) continue;
-    for (uint32_t c = 0; c < input_types[i].components; ++c) {
-      columns.push_back(input_names[i] + suffix[c]);
-      impl.column_bindings.emplace_back(i, c);
+  // trace publishes to a shared sink. Keep its calls in input order within each chunk.
+  const bool has_trace = std::ranges::any_of(impl.program.block_descs, [&](const auto& node) {
+    return impl.program.get_string(node.name) == "trace";
+  });
+  if (backend == script_backend::automatic && !has_trace) {
+    for (size_t pc = 0; pc < impl.program.cmds.size(); ++pc) {
+      if (!impl.program.has_batch_region(pc)) continue;
+      impl.batch = true;
+      break;
     }
-  }
-  columns.push_back("element_index"); impl.column_bindings.emplace_back(SIZE_MAX, 0);
-  columns.push_back("other_index"); impl.column_bindings.emplace_back(SIZE_MAX, 1);
-  std::vector<std::string> scalars;
-  for (const auto& parameter : parameter_names) scalars.push_back("param_" + parameter);
-  for (const auto& argument : impl.arguments) scalars.push_back("ctx:arg:" + argument.name);
-  scalars.push_back("result_component");
-  if (backend == script_backend::automatic) {
-    auto column = column_program::try_compile(name, source, columns, scalars, kind == result_kind::predicate);
-    if (column) impl.column = std::move(*column);
   }
   return program;
 }
@@ -287,115 +276,96 @@ const std::vector<std::string>& script_program::input_names() const noexcept {
 struct program_frame {
   const script_program::implementation& impl;
   ds::context vm;
-  script_execution execution;
-  script_element element;
-  size_t saved_count;
   std::array<double, max_script_parameters> uniform_values{};
-  std::vector<double> column_values;
-  std::vector<const double*> column_pointers;
-  std::vector<double> scalar_values;
-  column_workspace column_scratch;
-  program_frame(const script_program::implementation& state, std::span<const const_field_accessor> accessors,
+  std::array<ds::any_stack, ds::context::script_arguments_size> initial_args{};
+  script_execution execution;
+
+  program_frame(const script_program::implementation& state, const std::span<const const_field_accessor> accessors,
                 const parameters& params, const size_t own_inputs = SIZE_MAX) :
-    impl(state), vm(std::max<size_t>(impl.program.max_stack, 1), std::max<size_t>(impl.program.max_saved, 1)),
-    execution{accessors.data(), 0, 0, own_inputs, 0}, element{&execution},
-    saved_count(std::min(impl.program.max_saved, vm.saved_stack._size)) {
+    impl(state), vm(impl.program.max_stack, impl.program.max_saved),
+    execution{accessors.data(), 0, 0, own_inputs, 0, uniform_values.data()} {
     vm.create_lists(&impl.program);
     for (size_t i = 0; i < impl.parameter_names.size(); ++i) uniform_values[i] = params.number(impl.parameter_names[i]);
-    execution.parameters = uniform_values.data();
     for (const auto& argument : impl.arguments) {
       switch (argument.value_kind) {
         case script_argument::kind::number: vm.set_arg(argument.slot, params.number(argument.name)); break;
         case script_argument::kind::integer: vm.set_arg(argument.slot, params.integer(argument.name)); break;
         case script_argument::kind::boolean: vm.set_arg(argument.slot, params.number(argument.name) != 0.0); break;
       }
-    }
-    if (impl.column) {
-      column_values.resize(impl.column_bindings.size());
-      column_pointers.resize(column_values.size());
-      for (size_t i = 0; i < column_values.size(); ++i) column_pointers[i] = &column_values[i];
-      for (const auto& name : impl.parameter_names) scalar_values.push_back(params.number(name));
-      for (const auto& arg : impl.arguments) scalar_values.push_back(arg.value_kind == script_argument::kind::integer ?
-        double(params.integer(arg.name)) : arg.value_kind == script_argument::kind::boolean ? double(params.number(arg.name) != 0) : params.number(arg.name));
-      scalar_values.push_back(0);
+      initial_args[argument.slot] = vm.get_arg<ds::any_stack>(argument.slot);
     }
   }
-  double evaluate(const size_t node, const size_t other, const uint32_t component, const uint64_t seed) {
-    if (impl.column) {
-      for (size_t i = 0; i < impl.column_bindings.size(); ++i) {
-        if (!impl.column->used_columns()[i]) continue;
-        const auto [field, part] = impl.column_bindings[i];
-        column_values[i] = field == SIZE_MAX ? double(part == 0 ? node : other) :
-          execution.accessors[field].get(field < execution.own_inputs ? node : other, part);
-      }
-      scalar_values.back() = component;
-      double value = 0;
-      impl.column->run(1, column_pointers, scalar_values, &value, column_scratch);
-      return value;
-    }
+
+  void prepare(const size_t node, const size_t other, const uint32_t component,
+               const uint64_t seed, const uint64_t stream) {
     execution.index = node;
     execution.other_index = other;
     execution.component = component;
     vm.clear();
-    // Lists принадлежат одному элементу/кандидату, как saved slots: context::clear
-    // сбрасывает VM frames, но намеренно не очищает внешнее хранилище списков.
+    // Lists belong to one element or candidate. clear() retains their storage.
     for (auto& list : vm.lists) list.clear();
-    for (size_t slot = 0; slot < saved_count; ++slot) {
-      vm.saved_stack._data[slot] = ds::stack_element{};
-      vm.saved_stack._types[slot] = std::string_view{};
-    }
     vm.prng_state = seed;
-    vm.set_arg(0, element);
+    vm.random_stream = stream;
+    vm.set_arg(0, script_element{&execution});
+    for (const auto& argument : impl.arguments) vm.set_arg(argument.slot, initial_args[argument.slot]);
+  }
+
+  double result() const {
+    return impl.kind == script_program::result_kind::predicate ? double(vm.get_return<bool>()) : vm.get_return<double>();
+  }
+
+  double evaluate(const size_t node, const size_t other, const uint32_t component,
+                  const uint64_t seed, const uint64_t stream) {
+    prepare(node, other, component, seed, stream);
     impl.program.process(&vm);
-    return impl.kind == script_program::result_kind::predicate ? (vm.get_return<bool>() ? 1.0 : 0.0) : vm.get_return<double>();
+    return result();
   }
 };
 
 void run_chunk(const script_program::implementation& impl, const std::span<const const_field_accessor>& accessors,
-               const field_accessor& output, const bool, const parameters& params, const uint64_t seed,
+               const field_accessor& output, const parameters& params, const uint64_t seed,
                const size_t begin, const size_t end, const uint32_t output_component, const uint32_t result_component) {
-  program_frame frame(impl, accessors, params);
-  if (impl.column) {
-    std::vector<std::array<double, column_program::lanes>> data;
-    std::vector<size_t> used;
-    std::vector<const double*> pointers(impl.column_bindings.size(), nullptr);
-    for (size_t i = 0; i < impl.column_bindings.size(); ++i)
-      if (impl.column->used_columns()[i]) used.push_back(i);
-    data.resize(used.size());
-    for (size_t i = 0; i < used.size(); ++i) pointers[used[i]] = data[i].data();
-    frame.scalar_values.back() = result_component;
-    std::array<double, column_program::lanes> result;
-    for (size_t first = begin; first < end; first += column_program::lanes) {
-      const auto n = std::min(column_program::lanes, end - first);
-      for (size_t i = 0; i < used.size(); ++i) {
-        const auto [field, component] = impl.column_bindings[used[i]];
-        for (size_t lane = 0; lane < n; ++lane)
-          data[i][lane] = field == SIZE_MAX ? double(first + lane) : accessors[field].get(first + lane, component);
-      }
-      impl.column->run(n, pointers, frame.scalar_values, result.data(), frame.column_scratch);
-      for (size_t lane = 0; lane < n; ++lane) output.set(first + lane, result[lane], output_component);
-    }
+  if (!impl.batch || end - begin <= 1) {
+    program_frame frame(impl, accessors, params);
+    for (size_t i = begin; i < end; ++i)
+      output.set(i, frame.evaluate(i, i, result_component, seed, i), output_component);
     return;
   }
-  for (size_t i = begin; i < end; ++i)
-    output.set(i, frame.evaluate(i, i, result_component, utils::mix(seed, i)), output_component);
+
+  constexpr size_t width = ds::container::max_independent_batch_size;
+  const size_t capacity = std::min(end - begin, width);
+  std::vector<program_frame> frames;
+  frames.reserve(capacity); // Frame addresses stay stable while contexts use their bindings.
+  std::array<ds::context*, width> rows;
+  for (size_t lane = 0; lane < capacity; ++lane) {
+    frames.emplace_back(impl, accessors, params);
+    rows[lane] = &frames.back().vm;
+  }
+  ds::batch_workspace workspace;
+  for (size_t first = begin; first < end; first += capacity) {
+    const auto count = std::min(capacity, end - first);
+    for (size_t lane = 0; lane < count; ++lane) {
+      const size_t index = first + lane;
+      frames[lane].prepare(index, index, result_component, seed, index);
+    }
+    impl.program.process_batch(std::span(rows).first(count), ds::batch_order::independent, &workspace);
+    for (size_t lane = 0; lane < count; ++lane)
+      output.set(first + lane, frames[lane].result(), output_component);
+  }
 }
 
 std::optional<size_t> script_footprint(const script_program& program, const size_t workers) {
   const auto& impl = *program.impl_;
   if (impl.program.max_lists || !impl.program.lists.empty()) return std::nullopt;
-  // Контекст на chunk: у КАЖДОГО VM stack есть и values, и type tags. Временные
-  // vector push_back учитываются с запасом на capacity; allocator bookkeeping не считается.
   const size_t slot = sizeof(ds::stack_element) + sizeof(std::string_view);
-  const size_t stack = std::max<size_t>(impl.program.max_stack, 1) * slot;
-  const size_t saved = std::max<size_t>(impl.program.max_saved, 1) * slot;
-  const size_t args = ds::context::script_arguments_size * slot;
-  const size_t column = impl.column ? impl.column->workspace_bytes() +
-    impl.column_bindings.size() * (sizeof(double) + 2 * sizeof(const double*) + 2 * sizeof(size_t) + sizeof(std::array<double, column_program::lanes>)) +
-    2 * (impl.parameter_names.size() + impl.arguments.size() + 1) * sizeof(double) : 0;
-  const size_t fixed = sizeof(program_frame) + sizeof(std::array<double, column_program::lanes>) +
-    2 * impl.input_names.size() * sizeof(const_field_accessor);
-  const size_t per_worker = stack + saved + args + column + fixed;
+  const size_t stack = impl.program.max_stack + impl.program.max_saved + ds::context::script_arguments_size;
+  const size_t width = impl.batch ? ds::container::max_independent_batch_size : 1;
+  const size_t columns = detail::batch_column_bytes + sizeof(ds::batch_workspace);
+  // Scope getters also gather the active scope handles alongside each column operation.
+  const size_t lane_state = sizeof(ds::stack_element) + 4 * sizeof(ds::context*);
+  const size_t packet = impl.batch ? columns + width * lane_state + 4096 : 0;
+  const size_t per_worker = width * (sizeof(program_frame) + stack * slot) +
+    packet + impl.input_names.size() * sizeof(const_field_accessor);
   const auto count = std::max<size_t>(workers, 1);
   if (per_worker > SIZE_MAX / count) return std::nullopt;
   return per_worker * count;
@@ -507,7 +477,6 @@ void dispatch_script(const script_program& program,
   }
 
   const auto output = target.write();
-  const bool predicate = impl.kind == script_program::result_kind::predicate;
 
   const size_t count = range_end > range_begin ? range_end - range_begin : 0;
   if (count == 0) {
@@ -515,7 +484,7 @@ void dispatch_script(const script_program& program,
   }
 
   if (pool == nullptr || pool->size() == 0) {
-    run_chunk(impl, accessors, output, predicate, params, seed, range_begin, range_end, output_component, evaluated_component);
+    run_chunk(impl, accessors, output, params, seed, range_begin, range_end, output_component, evaluated_component);
     return;
   }
 
@@ -525,8 +494,8 @@ void dispatch_script(const script_program& program,
   const size_t chunk = std::max<size_t>((count + workers - 1) / workers, 4096);
   for (size_t start = range_begin; start < range_end; start += chunk) {
     const size_t stop = std::min(start + chunk, range_end);
-    pool->submit([&impl, &accessors, &output, &params, predicate, seed, output_component, evaluated_component](const size_t begin, const size_t end) {
-      run_chunk(impl, accessors, output, predicate, params, seed, begin, end, output_component, evaluated_component);
+    pool->submit([&impl, &accessors, &output, &params, seed, output_component, evaluated_component](const size_t begin, const size_t end) {
+      run_chunk(impl, accessors, output, params, seed, begin, end, output_component, evaluated_component);
     }, start, stop);
   }
 
@@ -600,11 +569,11 @@ void dispatch_gather_program(const script_gather_call& call, thread::atomic_pool
       }
       const auto visit = [&](const size_t other, const double) {
         if (other >= call.other_count) return;
-        const auto seed = utils::mix(call.seed, node, other);
-        if (call.validity_component >= 0 && frame.evaluate(node, other, uint32_t(call.validity_component), seed) == 0) return;
+        const auto stream = utils::mix(node, other);
+        if (call.validity_component >= 0 && frame.evaluate(node, other, uint32_t(call.validity_component), call.seed, stream) == 0) return;
         for (uint32_t c = 0; c < call.outputs.size(); ++c) {
           const auto& reduction = call.reductions[c];
-          const double score = frame.evaluate(node, other, reduction.score_component, seed);
+          const double score = frame.evaluate(node, other, reduction.score_component, call.seed, stream);
           if (!std::isfinite(score)) utils::error{}("originator step '{}': gather score is not finite at {} -> {}", call.step, node, other);
           using kind = script_reduction::kind;
           if (reduction.operation == kind::sum) {
@@ -618,7 +587,7 @@ void dispatch_gather_program(const script_gather_call& call, thread::atomic_pool
           selected[c] = true;
           best[c] = order;
           values[c] = reduction.operation == kind::argmin || reduction.operation == kind::argmax ? double(other) :
-            reduction.score_component == c ? score : frame.evaluate(node, other, c, seed);
+            reduction.score_component == c ? score : frame.evaluate(node, other, c, call.seed, stream);
         }
       };
       if (call.around) std::visit([&](const auto& around) { around.each(node, visit); }, *call.around);
@@ -627,7 +596,7 @@ void dispatch_gather_program(const script_gather_call& call, thread::atomic_pool
         if (!selected[c] && call.empty_self) {
           const auto op = call.reductions[c].operation;
           values[c] = op == script_reduction::kind::argmin || op == script_reduction::kind::argmax ? double(node) :
-            frame.evaluate(node, node, c, utils::mix(call.seed, node, node));
+            frame.evaluate(node, node, c, call.seed, utils::mix(node, node));
         }
       }
       for (size_t c = 0; c < call.outputs.size(); ++c) call.outputs[c].write().set(node, values[c]);

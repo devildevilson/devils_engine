@@ -11,14 +11,18 @@ namespace devils_engine::originator {
 // independent immutable programs may use it sequentially on any worker.
 struct column_workspace {
   static constexpr size_t lanes = 256;
-  std::vector<double> values;
-  std::vector<std::array<double, lanes>> computed;
-  std::vector<std::array<double, lanes>> broadcast;
-  std::vector<const double*> registers;
   size_t retained_bytes() const noexcept {
-    return values.capacity() * sizeof(double) + (computed.capacity() + broadcast.capacity()) * sizeof(std::array<double, lanes>) + registers.capacity() * sizeof(const double*);
+    return state ? state->retained_bytes() : 0;
   }
-  void release() { *this = {}; }
+  void release() noexcept { state.reset(); }
+
+private:
+  friend class column_program;
+  struct storage {
+    virtual ~storage() = default;
+    virtual size_t retained_bytes() const noexcept = 0;
+  };
+  std::unique_ptr<storage> state;
 };
 
 struct field_frame {

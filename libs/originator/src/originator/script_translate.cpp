@@ -478,17 +478,23 @@ std::string translator::switch_block(const tavl::node_view args, const tavl::tok
   const auto subject = temporary(required(subject_node, "the 'value' of 'switch'"));
 
   std::vector<std::pair<std::string, std::string>> cases;
+  // Without a default, GLSL retains the device path's zero/false on a miss.
+  std::string result = kind == script_program::result_kind::predicate ? "false" : "0.0";
+  bool has_default = false;
   for (size_t i = 0; i < args.size(); ++i) {
     // Сам `value = ...` это не ветка, а сравниваемое значение.
     if (pair_name(args.child(i)) == "value") continue;
     const auto clause = clause_of(args.child(i));
-    if (!is_block(clause)) {
-      return refuse(clause.root().token, "a case of 'switch' is a block with its own 'value'");
-    }
+    if (!is_block(clause)) return refuse(clause.root().token, "a case of 'switch' must be a block");
+    if (has_default) return refuse(clause.root().token, "the default case of 'switch' must be last");
 
     tavl::node_view case_node;
     if (!named(clause, "value", case_node)) {
-      return refuse(clause.root().token, "every case block of 'switch' needs its own 'value'");
+      ++branch_depth;
+      result = block(clause);
+      --branch_depth;
+      has_default = true;
+      continue;
     }
 
     branch_depth += uint32_t(!cases.empty());
@@ -504,13 +510,9 @@ std::string translator::switch_block(const tavl::node_view args, const tavl::tok
   }
 
   if (cases.empty()) {
-    return refuse(token, "'switch' needs at least one case block");
+    return refuse(token, "'switch' needs at least one case block with 'value'");
   }
 
-  // НЕСОВПАВШИЙ `switch` ОТДАЁТ НУЛЬ, и это объявленное расхождение с CPU: у `ds` ветки по умолчанию
-  // нет вовсе, и не совпавший `switch` не кладёт на стек ничего. Ноль здесь — определённое поведение
-  // вместо неопределённого, а не перевод чужого правила.
-  std::string result = kind == script_program::result_kind::predicate ? "false" : "0.0";
   for (auto it = cases.rbegin(); it != cases.rend(); ++it) {
     result = std::format("(abs({} - {}) < {} ? {} : {})", subject, it->first, ds_epsilon, it->second, result);
   }

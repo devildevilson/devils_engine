@@ -77,6 +77,13 @@ bool value_from_ds(const std::string_view type, const ds::stack_element& el, val
 }
 
 void bind_call(const ds::script_container& program, const call_context& call, ds::context* vm) {
+  // Handles can reach DS through call_context alone, outside registered function signatures.
+  static const bool registered_equality = [] {
+    ds::register_equality<entity_id>();
+    return true;
+  }();
+  static_cast<void>(registered_equality);
+
   for (const auto& a : call.arguments()) {
     for (auto i = size_t{0}; i < program.args.size(); ++i) {
       if (utils::string_hash(program.get_arg_name(i)) != a.name) {

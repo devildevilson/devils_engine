@@ -48,6 +48,7 @@ namespace originator {
 // отдельная compile-time инстанциация аксессора.
 constexpr size_t max_script_inputs = 16;
 constexpr size_t max_script_parameters = 64;
+// Automatic allows DS batches for independent elements. The scalar mode is useful for comparisons.
 enum class script_backend { automatic, virtual_machine };
 struct script_gather_call;
 

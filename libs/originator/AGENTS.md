@@ -34,7 +34,7 @@
 | расширяемые процедуры локальной геометрии мотивов и общая проверка выпуклых частей | `include/.../motif_geometry.h` |
 | lua-хост, биндинги, бюджет | `include/.../script_host.h` |
 | `devils_script` над буфером | `include/.../script_program.h` |
-| columnar ds и формы, заданные ds | `include/.../script_column.h`, `script_shape.h` |
+| пакетные привязки DS к полям форм | `include/.../script_column.h`, `script_shape.h` |
 | куда уходят часы и что годно к устройству | `include/.../execution_profile.h` |
 | перевод `ds` -> GLSL, что переводится и где расходятся пути | `include/.../script_translate.h` |
 | FastNoise2 и jc_voronoi | `include/.../primitives.h` |
@@ -270,8 +270,9 @@ ctest --test-dir build-release -R originator --output-on-failure -j 4
 ## Актуализация 2026-11-07
 
 - Pipeline/queue остаются самостоятельными API: не переносить все лаборатории на chain ради формы.
-- `script_column.h` уже реализован: third consumer DS AST, VM fallback имеет отдельный контракт.
-  `select`/`value_or` вычисляют обе ветви; не переносить побочные эффекты в pure pointwise путь.
+- `script_column.h` связывает данные формы с DS 2.1 через `batch_input` и переиспользует
+  `batch_workspace`. `process_batch` исполняет одну скомпилированную программу, а `select` и
+  `value_or` выполняют выбранные ветки каждого контекста.
 - DS-вызов с круглыми скобками может быть операндом выражения (`sqrt(x) - 1`); прежний запрет
   относился к форме `f = { ... }`. Элементы разделяются запятой или переводом строки.
 - `shapes` в документе chain и `add_script_kind` позволяют задавать формы через DS.
@@ -324,9 +325,9 @@ Lua hosts принадлежат context, не OS thread. Внешний context
   `device_min_inputs` запрещает применять CSR форму к stencil варианту; stencil пока CPU.
 - `run_script` умеет component inputs, program groups, param_*; `gather_script` — отдельная
   read-only own/other регистрация. Не разрешать output alias neighbour inputs/topology.
-- Pure DS получает column form; refusal из try_compile — данные, critical error не fallback.
-  VM-vs-column tests компилируют независимый VM через script_backend::virtual_machine.
-  Saved slots/lists принадлежат элементу/кандидату, не chunk: clear перед каждым evaluation.
+- `run_script` вызывает `process_batch`, если DS выделил колоночные участки и контексты независимы.
+  Тесты сравнивают со скалярным `script_backend::virtual_machine`. Saved slots, списки и аргументы
+  переинициализируются для элемента/кандидата. `random_stream` определяется индексом или парой индексов.
   script_footprint возвращает optional bytes; dynamic lists → nullopt/unknown, не нулевой scratch.
 - Small-set Lua algorithms встроены из `src/originator/algorithms.lua` при CMake configure;
   доступны как originator.algorithms. Rules/profile/bounds остаются у consumer.

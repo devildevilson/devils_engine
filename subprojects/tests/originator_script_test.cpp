@@ -67,6 +67,26 @@ TEST_CASE("generation formulas read vector components without materializing fiel
   }
 }
 
+TEST_CASE("generation rolls match in scalar, batched and split dispatches") {
+  auto cells = make_cells();
+  const std::vector<std::string> names{"height"};
+  constexpr auto kind = originator::script_program::result_kind::number;
+  constexpr std::string_view source = "{ chance, chance }";
+  const auto scalar = originator::script_program::compile("rolls", source, names, kind, {}, {},
+    originator::script_backend::virtual_machine);
+  const auto batch = originator::script_program::compile("rolls", source, names, kind);
+  const std::array inputs{readable(cells, "height")};
+  const std::array expected{writable(cells, "moisture")};
+  const std::array actual{writable(cells, "scripted")};
+  originator::dispatch_script(*scalar, inputs, expected, {}, 9, 0, count, "rolls", nullptr);
+  originator::dispatch_script(*batch, inputs, actual, {}, 9, 0, 17, "rolls", nullptr);
+  originator::dispatch_script(*batch, inputs, actual, {}, 9, 17, count, "rolls", nullptr);
+  const auto rolls = cells.field(cells.find_field("scripted"));
+  const auto reference = cells.field(cells.find_field("moisture"));
+  CHECK(rolls.get(0) != rolls.get(1));
+  for (size_t i = 0; i < count; ++i) REQUIRE(rolls.get(i) == reference.get(i));
+}
+
 TEST_CASE("scripted gather reduces a separate domain with explicit parameters and stable ties") {
   using namespace originator;
   const std::vector<field_pair> fields{{"amount", "d1"}, {"out", "d1"}};

@@ -407,7 +407,7 @@ FetchContent_Declare(
 FetchContent_Declare(
   devils_script
   GIT_REPOSITORY https://github.com/devildevilson/devils_script.git
-  GIT_TAG        v1.4.1
+  GIT_TAG        v2.1.0
   OVERRIDE_FIND_PACKAGE
 )
 

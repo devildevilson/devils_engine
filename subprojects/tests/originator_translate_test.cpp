@@ -435,8 +435,7 @@ namespace {
 // устройство считает СВОЙ поток. Поэтому случайность сверяется с формулой на хосте, а не с `ds`.
 constexpr size_t small_count = 4096;
 
-// Поля с маленьким диапазоном: у `switch` каждая ветка обязана кому-то достаться, иначе сверка с CPU
-// упёрлась бы в не определённое у `ds` поведение не совпавшего `switch`.
+// Поля с маленьким диапазоном: `switch` без default должен найти совпадение на CPU.
 originator::buffer make_small() {
   const std::vector<field_pair> fields = {{"a", "i1"}, {"b", "i1"}, {"out", "i1"}, {"value", "v1"}};
   auto layout = originator::make_buffer_layout(originator::storage_kind::soa, fields, "small");
@@ -542,6 +541,9 @@ TEST_CASE("originator translates branch blocks, locals and randomness") {
   const auto switched =
     translate("{ switch = { value = a, { value = 0, 10 }, { value = 1, 20 }, { value = 2, 30 } } }", number);
   CHECK(switched.form.body().find("float tmp_0 = ") != std::string::npos);
+  const auto with_default = translate("{ switch = { value = a, { value = 0, 10 }, { 73 } } }", number);
+  CHECK(with_default.form.body().find("73") != std::string::npos);
+  CHECK_THROWS_AS(translate("{ switch = { value = a, { 73 }, { value = 0, 10 } } }", number), std::runtime_error);
 
   // `random`: веса считаются все и до выбора, `chance` умножается на их сумму.
   const auto chosen = translate("{ random = { { weight = 1, 5 }, { weight = 3, 7 } } }", number);
@@ -632,6 +634,7 @@ TEST_CASE("originator branch blocks agree with the CPU path bit for bit") {
   CHECK(agrees("{ select = { { condition = a < 1, a < 2 }, { b < 3 } } }", predicate));
   CHECK(agrees("{ sequence = { { condition = a < 2, b < 3 }, { condition = b < 4, a < 2 } } }", predicate));
   CHECK(agrees("{ switch = { value = a, { value = 0, 10 }, { value = 1, 20 }, { value = 2, 30 } } }", number));
+  CHECK(agrees("{ switch = { value = a, { value = 0, 10 }, { 30 + b } } }", number));
   CHECK(agrees("{ ctx_save = { t = a + b }, ctx:saved:t * 2 }", number));
   // `ctx_set` пишет в слот АРГУМЕНТА, и чтение после него видит записанное — на обоих путях.
   CHECK(agrees("{ ctx_set = { k = a * 3 }, ctx:arg:k + 1 }", number));
