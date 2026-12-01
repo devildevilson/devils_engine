@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <limits>
+#include "resource_path.h"
 #include "resource_system.h"
 #include "zip_module.h"
 
@@ -63,20 +64,6 @@ bool zip_module::is_openned() const {
   return native_handle != nullptr;
 }
 
-// тут бы желательно взять путь, убрать часть пути папки и парсить чисто остаток
-static std::tuple<std::string_view, std::string_view, std::string_view> parse_path(const std::string_view& path) {
-  // раньше я брал file_name как оносительный путь от папки
-  // теперь наверное проще сделать по другому
-  const size_t last_slash = path.rfind('/');
-  const size_t last_dot = path.rfind('.');
-  // здесь не должна приходить папка, должно ли у файлов быть какое то разрешение в принципе?
-  // да именно по разрешению мы понимаем что к чему относится
-  const auto ext = last_dot != std::string_view::npos ? path.substr(last_dot + 1) : std::string_view();
-  const auto id = path.substr(0, last_dot);
-  const auto name = path.substr(last_slash + 1).substr(0, last_dot);
-  return std::make_tuple(id, name, ext);
-}
-
 void zip_module::resources_list(std::vector<resource_candidate>& out, const uint32_t module_priority) const {
   auto* zip = archive_of(native_handle);
   if (zip == nullptr) utils::error{}("Archive '{}' is not open while listing it", _path);
@@ -91,10 +78,7 @@ void zip_module::resources_list(std::vector<resource_candidate>& out, const uint
     }
 
     std::string file_path = info.m_filename;
-    const auto [id, name, ext] = parse_path(file_path);
-    if (name == "." || name == "..") {
-      continue;
-    }
+    const auto [id, ext] = split_resource_file_path(file_path);
     std::string id_str(id);
     std::string ext_str(ext);
 
@@ -110,7 +94,7 @@ void zip_module::resources_list(std::vector<resource_candidate>& out, const uint
       static_cast<size_t>(info.m_uncomp_size),
       module_priority};
 
-    if (ext == "tavl") {
+    if (candidate.ext == "tavl") {
       std::string content;
       load_text(candidate.path, content);
       if (append_tavl_list_candidates(out, candidate, content)) {

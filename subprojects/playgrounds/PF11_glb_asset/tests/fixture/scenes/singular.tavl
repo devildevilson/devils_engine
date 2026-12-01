@@ -1,0 +1,2 @@
+model = "../models/singular"
+clip = "/models/singular:animations/Flatten"

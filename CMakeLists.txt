@@ -420,6 +420,30 @@ FetchContent_Declare(
 )
 
 FetchContent_Declare(
+  ozz
+  GIT_REPOSITORY https://github.com/guillaumeblanc/ozz-animation.git
+  GIT_TAG        0.17.0
+  EXCLUDE_FROM_ALL
+  OVERRIDE_FIND_PACKAGE
+)
+
+FetchContent_Declare(
+  recastnavigation
+  GIT_REPOSITORY https://github.com/recastnavigation/recastnavigation.git
+  GIT_TAG        9f4ce64458dfae86e1239c525ddc219c4e9e06f1
+  EXCLUDE_FROM_ALL
+  OVERRIDE_FIND_PACKAGE
+)
+
+FetchContent_Declare(
+  KTX-Software
+  GIT_REPOSITORY https://github.com/KhronosGroup/KTX-Software.git
+  GIT_TAG        v4.4.2
+  EXCLUDE_FROM_ALL
+  OVERRIDE_FIND_PACKAGE
+)
+
+FetchContent_Declare(
   GameNetworkingSockets
   GIT_REPOSITORY https://github.com/ValveSoftware/GameNetworkingSockets.git
   GIT_TAG        v1.6.0
@@ -534,7 +558,25 @@ endfunction()
 ]==])
 
 FetchContent_MakeAvailable(gtl spdlog miniz atomic_queue nuklear msdfgen msdf-atlas-gen dr_libs stb sol2 Vulkan-Headers VulkanMemoryAllocator VulkanMemoryAllocator-Hpp glm doctest CLI11 cpuinfo miniaudio rapidhash tavl devils_script reflect FastNoise2 voronoi JoltPhysics)
-FetchContent_MakeAvailable(cgltf)
+
+# Build libraries only. Ozz and KTX each define their own gtest targets in test builds.
+foreach(option_name IN ITEMS
+    ozz_build_tools ozz_build_fbx ozz_build_gltf ozz_build_data
+    ozz_build_samples ozz_build_howtos ozz_build_tests
+    RECASTNAVIGATION_DEMO RECASTNAVIGATION_EXAMPLES RECASTNAVIGATION_TESTS
+    KTX_FEATURE_TESTS KTX_FEATURE_TOOLS KTX_FEATURE_TOOLS_CTS KTX_FEATURE_LOADTEST_APPS
+    KTX_FEATURE_DOC KTX_FEATURE_JNI KTX_FEATURE_PY
+    KTX_FEATURE_GL_UPLOAD KTX_FEATURE_VK_UPLOAD KTX_FEATURE_ETC_UNPACK)
+  set(${option_name} OFF CACHE BOOL "Unused dependency feature" FORCE)
+endforeach()
+
+# KTX 4.4.2 defaults to an AVX2 ASTC backend on x64.
+if (CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
+  set(ASTCENC_ISA_SSE2 ON CACHE BOOL "ASTC x64 backend compatible with the engine baseline" FORCE)
+  set(ASTCENC_ISA_SSE41 OFF CACHE BOOL "Select a single ASTC x64 backend" FORCE)
+endif()
+
+FetchContent_MakeAvailable(cgltf ozz recastnavigation KTX-Software)
 
 # cgltf v1.15 ships a single-header implementation without its own CMake target.
 set(_devils_cgltf_source "${CMAKE_CURRENT_BINARY_DIR}/generated/cgltf_impl.c")

@@ -4,25 +4,12 @@
 #include "devils_engine/utils/core.h"
 #include "devils_engine/utils/fileio.h"
 #include "folder_module.h"
+#include "resource_path.h"
 #include "resource_system.h"
 namespace fs = std::filesystem;
 
 namespace devils_engine {
 namespace demiurg {
-
-// тут бы желательно взять путь, убрать часть пути папки и парсить чисто остаток
-static std::tuple<std::string_view, std::string_view, std::string_view> parse_path(const std::string_view& path) {
-  // раньше я брал file_name как оносительный путь от папки
-  // теперь наверное проще сделать по другому
-  const size_t last_slash = path.rfind('/');
-  const size_t last_dot = path.rfind('.');
-  // здесь не должна приходить папка, должно ли у файлов быть какое то разрешение в принципе?
-  // да именно по разрешению мы понимаем что к чему относится
-  const auto ext = last_dot != std::string_view::npos ? path.substr(last_dot + 1) : std::string_view();
-  const auto id = path.substr(0, last_dot);
-  const auto name = path.substr(last_slash + 1).substr(0, last_dot);
-  return std::make_tuple(id, name, ext);
-}
 
 folder_module::folder_module(std::string root, std::string name) noexcept
   : module_interface(std::move(root)), module_name(std::move(name)) {
@@ -89,11 +76,7 @@ void folder_module::resources_list(std::vector<resource_candidate>& out, const u
     std::string entry_path = entry.path().generic_string();
     auto file_path = entry_path.substr(_path.size());
 
-    // module_name мы теперь знаем и тут он нам не нужен
-    const auto [id, name, ext] = parse_path(file_path);
-    if (name == "." || name == "..") {
-      continue;
-    }
+    const auto [id, ext] = split_resource_file_path(file_path);
     std::string id_str(id);
     std::string ext_str(ext);
 
@@ -109,7 +92,7 @@ void folder_module::resources_list(std::vector<resource_candidate>& out, const u
       entry.file_size(),
       module_priority};
 
-    if (ext == "tavl") {
+    if (candidate.ext == "tavl") {
       const std::string content = load_text(candidate.path);
       if (append_tavl_list_candidates(out, candidate, content)) {
         continue;

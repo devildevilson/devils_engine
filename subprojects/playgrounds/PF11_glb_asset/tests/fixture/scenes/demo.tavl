@@ -1,0 +1,6 @@
+model = "../models/triangle"
+clip = "/models/triangle:animations/Move"
+exports = [
+  { source = "animations/Slide", name = Move },
+  { source = "meshes/Triangle/primitives/0" },
+]

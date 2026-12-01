@@ -208,11 +208,23 @@ TEST_CASE("originator entry file must not be split into sub-resources [originato
   CHECK(config.description.steps.size() == 2);
 }
 
-TEST_CASE("demiurg resource paths drop the extension and resolve dots [demiurg]") {
-  CHECK(demiurg::absolute_resource_path("generator/planet", "./values.tavl") == "generator/values");
-  CHECK(demiurg::absolute_resource_path("generator/planet", "../shared/noise") == "shared/noise");
-  CHECK(demiurg::absolute_resource_path("generator/planet", "generator/values") == "generator/values");
-  CHECK(demiurg::absolute_resource_path("generator/planet", "/generator/values.tavl") == "generator/values");
-  CHECK(demiurg::absolute_resource_path("generator/planet", "generator/planet:steps") == "generator/planet:steps");
-  CHECK(demiurg::absolute_resource_path("generator/planet", "  ") == "");
+TEST_CASE("demiurg resolves resource references from their owner and preserves dots [demiurg]") {
+  using demiurg::absolute_resource_path;
+  CHECK(absolute_resource_path("images/catalog", "icons/abcdef") == "images/icons/abcdef");
+  CHECK(absolute_resource_path("images/catalog", "/images/icons/abcdef") == "images/icons/abcdef");
+  CHECK(absolute_resource_path("images/catalog", "./icons/./abcdef") == "images/icons/abcdef");
+  CHECK(absolute_resource_path("images/catalog", "../fonts/font.abc") == "fonts/font.abc");
+  CHECK(absolute_resource_path("images/catalog", "/fonts/font.abc.ttf") == "fonts/font.abc.ttf");
+  CHECK(absolute_resource_path("images/catalog", "../../fonts/font.abc").empty());
+  CHECK(absolute_resource_path("images/catalog", "/../fonts/font.abc").empty());
+  CHECK(absolute_resource_path("images/catalog", "  ").empty());
+  CHECK(absolute_resource_path("", "images/catalog") == "images/catalog");
+  CHECK(absolute_resource_path("models/needle_oc:meshes/Body", "scene:animations/Idle.v2") ==
+        "models/scene:animations/Idle.v2");
+
+  const auto [font, format] = demiurg::split_resource_file_path("fonts/font.abc.ttf");
+  CHECK(font == "fonts/font.abc");
+  CHECK(format == "ttf");
+  CHECK(demiurg::split_resource_file_path("fonts.v2/file").id == "fonts.v2/file");
+  CHECK(demiurg::split_resource_file_path("fonts/.hidden").extension.empty());
 }

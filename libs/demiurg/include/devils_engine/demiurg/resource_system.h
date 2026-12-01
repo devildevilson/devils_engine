@@ -116,6 +116,11 @@ public:
 
   resource_interface* create(const std::string_view& id, const std::string_view& extension);
 
+  // Publish a part of an active resource as owner.id:selector. The registry owns the child,
+  // and loading it requires the owner. Call during registry setup, before concurrent access.
+  resource_interface& publish_subresource(resource_interface& owner, std::string_view selector,
+                                          std::string_view type_name);
+
   resource_interface* get(const std::string_view& id) const;
   resource_interface* get(utils::id hash) const noexcept;
 

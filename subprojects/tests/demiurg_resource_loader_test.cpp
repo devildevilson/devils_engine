@@ -413,6 +413,45 @@ TEST_CASE("resource_system resolves stable resource handles by hashed logical id
   fs::remove_all(root);
 }
 
+TEST_CASE("resource_system publishes typed subresources with an owner dependency [demiurg]") {
+  namespace fs = std::filesystem;
+  const auto root = fs::temp_directory_path() / "devils_engine_demiurg_subresource_test";
+  fs::create_directories(root / "core" / "configs");
+  std::ofstream(root / "core" / "configs" / "model.tavl") << "name = model\n";
+
+  demiurg::module_system modules(root.generic_string() + "/");
+  modules.load_modules({demiurg::module_system::list_entry{"core/", "", ""}});
+  demiurg::resource_system resources;
+  resources.register_type<cpu_ready_resource>("configs", "tavl");
+  resources.register_type<cpu_ready_resource>("parts", "");
+  resources.parse_resources(&modules);
+
+  const auto part_handle = resources.handle("configs/model:animations/Idle");
+  auto* owner = resources.get<cpu_ready_resource>("configs/model");
+  REQUIRE(owner != nullptr);
+  auto& part = resources.publish_subresource(*owner, "animations/Idle", "parts");
+  CHECK(part_handle.get<cpu_ready_resource>() == &part);
+  CHECK(part_handle.get<list_test_resource>() == nullptr);
+  CHECK(resources.get("configs/model:animations/Idle") == &part);
+  REQUIRE(part.dependencies.size() == 1);
+  CHECK(part.dependencies.front() == owner);
+  CHECK_FALSE(owner->usable());
+
+  demiurg::synchronous_loader loader;
+  loader.load(&part);
+  CHECK(owner->usable());
+  CHECK(owner->load_count == 1);
+  CHECK(part.usable());
+
+  resources.parse_resources(&modules);
+  CHECK_FALSE(part_handle);
+  auto* new_owner = resources.get<cpu_ready_resource>("configs/model");
+  REQUIRE(new_owner != nullptr);
+  auto& new_part = resources.publish_subresource(*new_owner, "animations/Idle", "parts");
+  CHECK(part_handle.get() == &new_part);
+  fs::remove_all(root);
+}
+
 TEST_CASE("resource_system applies tavl list partial overrides by name without moving index aliases [demiurg]") {
   namespace fs = std::filesystem;
 

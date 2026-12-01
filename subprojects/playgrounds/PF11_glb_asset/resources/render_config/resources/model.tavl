@@ -2,6 +2,8 @@
 { name = depth, format = d32, role = depth, size = viewport, swap = per_frame }
 { name = swapchain_image, format = swapchain4, role = present, size = viewport, swap = swapchain }
 { name = camera_data, format = c1, role = upload, size = camera_bytes, swap = per_frame }
-{ name = deformed_vertices, format = c1, role = upload, size = pose_bytes, swap = per_frame }
+{ name = pose_data, format = c1, role = upload, size = pose_bytes, swap = per_frame }
 { name = material_data, format = c1, role = upload, size = material_bytes, swap = per_frame }
+{ name = skin_vertices, format = c1, role = upload, size = skin_vertex_bytes, swap = model_static, type = singlebuffer }
+{ name = morph_deltas, format = c1, role = upload, size = morph_delta_bytes, swap = model_static, type = singlebuffer }
 { name = frame_readback, format = c4, role = readback, size = viewport, swap = frame_capture, type = doublebuffer }

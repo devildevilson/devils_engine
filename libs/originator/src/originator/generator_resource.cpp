@@ -9,9 +9,8 @@
 
 // Шов между `originator` и `demiurg`: id ресурса -> текст документа -> собранный `generator_config`.
 //
-// ЯДРО ГЕНЕРАТОРА ЗНАЕТ ТОЛЬКО ТЕКСТ, и второй способ искать файлы здесь не заводится: ссылки внутри
-// генератора разрешаются ОДНИМ переводом (`demiurg::absolute_resource_path`), тем же, каким это
-// делает `require` в lua — путь с точки считается от папки точки входа, любой другой от корня модуля.
+// Ядро генератора получает текст. Ссылки из документа разрешаются от его каталога по правилам
+// demiurg. Начальный '/' задаёт корень модуля.
 //
 // ТЕКСТЫ СКРИПТОВ КОПИРУЮТСЯ В КОНФИГ, а не берутся из реестра по требованию: иначе id тела шага
 // пришлось бы держать живым до конца генерации, то есть держать открытым реестр, а `script_host`
@@ -24,6 +23,21 @@ namespace devils_engine {
 namespace originator {
 
 namespace {
+
+std::string generator_reference(const demiurg::resource_system& resources, const std::string_view owner,
+                                const std::string_view reference) {
+  auto id = demiurg::absolute_resource_path(owner, reference);
+  if (id.empty() || resources.get(id) != nullptr) return id;
+
+  // Existing generator documents also accept source filenames.
+  const auto colon = id.find(':');
+  const auto [stem, ext] = demiurg::split_resource_file_path(std::string_view(id).substr(0, colon));
+  if (ext != "tavl" && ext != "lua" && ext != "ds") return id;
+  std::string source_id(stem);
+  if (colon != std::string::npos) source_id.append(id, colon);
+  if (resources.get<generator_source>(source_id) != nullptr) return source_id;
+  return id;
+}
 
 // Текст ресурса по абсолютному id. Ресурс берётся и отпускается сразу: документы генератора малы, а
 // держать их загруженными незачем — дальше живёт уже разобранное описание.
@@ -57,7 +71,7 @@ std::string read_source(const demiurg::resource_system& resources, const std::st
 // шагов — обычное дело), читается один раз.
 std::string acquire(generator_config& config, const demiurg::resource_system& resources,
                     const std::string_view& raw, const std::string_view& referrer) {
-  auto id = demiurg::absolute_resource_path(config.entry_id, raw);
+  auto id = generator_reference(resources, config.entry_id, raw);
   if (id.empty()) {
     utils::error{}("originator: '{}' names an empty or escaping resource path '{}'", referrer, raw);
   }
@@ -128,7 +142,7 @@ const std::string& generator_config::source(const std::string_view& id) const {
 }
 
 std::string read_generator_source(const demiurg::resource_system& resources, const std::string_view& id) {
-  const auto absolute = demiurg::absolute_resource_path("", id);
+  const auto absolute = generator_reference(resources, "", id);
   if (absolute.empty()) {
     utils::error{}("originator: '{}' is not a valid generator resource id", id);
   }
@@ -141,7 +155,7 @@ void register_generator_resources(demiurg::resource_system& resources, const std
 
 generator_config load_generator(const demiurg::resource_system& resources, const std::string_view& entry_id) {
   generator_config config;
-  config.entry_id = demiurg::absolute_resource_path("", entry_id);
+  config.entry_id = generator_reference(resources, "", entry_id);
   if (config.entry_id.empty()) {
     utils::error{}("originator: '{}' is not a valid generator entry id", entry_id);
   }
@@ -202,7 +216,7 @@ const generator_config& loaded_chain::config(const std::string_view& generator) 
 }
 
 loaded_chain load_chain(const demiurg::resource_system& resources, const std::string_view& chain_id) {
-  const auto id = demiurg::absolute_resource_path("", chain_id);
+  const auto id = generator_reference(resources, "", chain_id);
   if (id.empty()) {
     utils::error{}("originator: '{}' is not a valid chain id", chain_id);
   }
@@ -212,25 +226,25 @@ loaded_chain load_chain(const demiurg::resource_system& resources, const std::st
   // Метаданные формы (роль, состав, фон, шумы и связи) меняют результат так же, как DS/Lua.
   out.setup.modules.push_back({true, "chain_document", id, text});
   if (!out.description.constants.empty()) {
-    out.description.constants = demiurg::absolute_resource_path(id, out.description.constants);
+    out.description.constants = generator_reference(resources, id, out.description.constants);
     const auto source = read_source(resources, out.description.constants, "chain constants");
     out.setup.constants = parse_values(source, out.description.constants);
     out.setup.modules.push_back({true, "chain_constants", out.description.constants, source});
   }
   for (auto& module : out.description.modules) {
-    module.path = demiurg::absolute_resource_path(id, module.path);
+    module.path = generator_reference(resources, id, module.path);
     out.setup.modules.push_back({false, module.name, module.path, read_source(resources, module.path, module.name)});
   }
 
   // Формулы видов форм входят в отпечаток каждого генератора, как модули: поле любого из них может их
   // читать.
   for (auto& shape : out.description.shapes) {
-    shape.path = demiurg::absolute_resource_path(id, shape.path);
+    shape.path = generator_reference(resources, id, shape.path);
     shape.text = read_source(resources, shape.path, shape.name);
     out.setup.modules.push_back({true, shape.name, shape.path, shape.text});
     for (size_t i = 0; i < shape.parts.size(); ++i) {
       auto& part = shape.parts[i];
-      part.path = demiurg::absolute_resource_path(id, part.path);
+      part.path = generator_reference(resources, id, part.path);
       part.text = read_source(resources, part.path, shape.name);
       out.setup.modules.push_back({true, shape.name + ".part" + std::to_string(i), part.path, part.text});
     }
@@ -238,7 +252,7 @@ loaded_chain load_chain(const demiurg::resource_system& resources, const std::st
 
   for (auto& g : out.description.generators) {
     if (!g.entry.empty()) {
-      g.entry = demiurg::absolute_resource_path(id, g.entry);
+      g.entry = generator_reference(resources, id, g.entry);
       auto config = load_generator(resources, g.entry);
       std::vector<script_text> scripts;
       std::string all;
@@ -266,7 +280,7 @@ loaded_chain load_chain(const demiurg::resource_system& resources, const std::st
       if (g.buffers.empty()) {
         utils::error{}("originator chain '{}': native generator '{}' names no 'buffers' document", id, g.name);
       }
-      g.buffers = demiurg::absolute_resource_path(id, g.buffers);
+      g.buffers = generator_reference(resources, id, g.buffers);
       const auto buffers_text = read_source(resources, g.buffers, g.name);
       out.setup.native_buffers.emplace_back(g.name, parse_buffers(buffers_text, g.buffers));
       out.setup.fingerprints.emplace_back(g.name, g.native + "\n" + buffers_text);

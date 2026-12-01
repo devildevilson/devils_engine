@@ -33,7 +33,7 @@
 | `PF08` | `PF08_weather_effects` | закрыта | погода, осадки, surface memory, lightning и aurora в динамически освещённом мире |
 | `PF09` | `PF09_territory_zoning` | активна | стриминг плоских игровых зон, проходы-рёбра и движение |
 | `PF10` | `PF10_functional_planet` | активна, high-res lightweight display + adjacency работают | displaced sphere, 4032-node land graph, mountain barriers, smooth borders/hydrology, surface text и selection |
-| `PF11` | [`PF11_glb_asset`](PF11_glb_asset/README.md) | эксперимент | GLB через `demiurg`, текстурные материалы, skinning и morph-анимация |
+| `PF11` | [`PF11_glb_asset`](PF11_glb_asset/README.md) | закрыта | GLB/glTF через `demiurg`, Ozz, CPU/GPU skinning и morph-анимация |
 | `GN01` | `GN01_generator_contract` | закрытый contract fixture, обслуживается | pipeline, buffers, determinism; общий CLI/resources |
 | `GN02` | `GN02_planet_generator` | planet fixture, обслуживается | planet package, graph tools и viewer |
 | `GN03` | `GN03_streaming_volume` | streaming fixture, обслуживается | volume surface, arena, world memory; shell также используется GN09 |

@@ -8,9 +8,9 @@
 
 namespace devils_engine::painter {
 
-gpu_timestamp_profiler::gpu_timestamp_profiler(const graphics_base& base)
+gpu_timestamp_profiler::gpu_timestamp_profiler(const graphics_base& base, const bool smooth)
   : device_(base.device),
-    frames_in_flight_(base.frames_in_flight()) {
+    frames_in_flight_(base.frames_in_flight()), smooth_(smooth) {
   if (device_ == VK_NULL_HANDLE || base.physical_device == VK_NULL_HANDLE ||
       base.current_render_graph_index == invalid_resource_slot ||
       base.current_render_graph_index >= base.graphs.size()) {
@@ -101,13 +101,14 @@ void gpu_timestamp_profiler::prepare_frame(const uint32_t frame_slot, const uint
   }
 
   constexpr double smoothing = 0.15;
+  const bool blend = smooth_ && has_results_;
   for (uint32_t i = 0; i < pass_count_; ++i) {
     const uint64_t ticks = gpu_timestamp_delta(
       raw_results_[i * 2],
       raw_results_[i * 2 + 1],
       timestamp_valid_bits_);
     const double milliseconds = double(ticks) * timestamp_period_ns_ / 1'000'000.0;
-    passes_[i].milliseconds = has_results_
+    passes_[i].milliseconds = blend
                                 ? passes_[i].milliseconds * (1.0 - smoothing) + milliseconds * smoothing
                                 : milliseconds;
   }
@@ -117,7 +118,7 @@ void gpu_timestamp_profiler::prepare_frame(const uint32_t frame_slot, const uint
     raw_results_.back(),
     timestamp_valid_bits_);
   const double milliseconds = double(frame_ticks) * timestamp_period_ns_ / 1'000'000.0;
-  frame_milliseconds_ = has_results_
+  frame_milliseconds_ = blend
                           ? frame_milliseconds_ * (1.0 - smoothing) + milliseconds * smoothing
                           : milliseconds;
   has_results_ = true;

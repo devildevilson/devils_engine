@@ -32,9 +32,10 @@ constexpr uint64_t gpu_timestamp_delta(
 // Optional per-render-pass timestamp queries. The caller owns this object and attaches it to one
 // graphics_ctx. Query results are collected only after that frame-in-flight slot's fence has been
 // waited by graphics_base::prepare_frame; ordinary contexts pay no query-pool or GPU timestamp cost.
+// Disable smoothing to aggregate individual frame samples externally.
 class gpu_timestamp_profiler {
 public:
-  explicit gpu_timestamp_profiler(const graphics_base& base);
+  explicit gpu_timestamp_profiler(const graphics_base& base, bool smooth = true);
   ~gpu_timestamp_profiler() noexcept;
 
   gpu_timestamp_profiler(const gpu_timestamp_profiler&) = delete;
@@ -61,6 +62,7 @@ private:
   uint32_t pass_count_ = 0;
   uint32_t timestamp_valid_bits_ = 0;
   double timestamp_period_ns_ = 0.0;
+  bool smooth_;
   bool has_results_ = false;
   std::vector<bool> recorded_;
   std::vector<uint64_t> raw_results_;

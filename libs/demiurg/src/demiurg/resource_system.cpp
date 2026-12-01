@@ -16,6 +16,7 @@
 #include "folder_module.h"
 #include "module_interface.h"
 #include "module_system.h"
+#include "resource_path.h"
 #include "resource_system.h"
 
 namespace fs = std::filesystem;
@@ -183,6 +184,29 @@ resource_interface* resource_system::create(const std::string_view& id, const st
 static bool get_f(const resource_interface* const res, const std::string_view& value) {
   std::less<std::string_view> l;
   return l(res->id, value);
+}
+
+resource_interface& resource_system::publish_subresource(resource_interface& owner, const std::string_view selector,
+                                                         const std::string_view type_name) {
+  if (selector.empty() || selector.find(':') != std::string_view::npos || get(owner.id) != &owner) {
+    utils::error{}("demiurg: cannot publish selector '{}' for resource '{}'", selector, owner.id);
+  }
+  std::string id(owner.id);
+  id += ':';
+  id += selector;
+  if (get(id) != nullptr) utils::error{}("demiurg: subresource '{}' is already registered", id);
+  const auto type_itr = types.find(type_name);
+  if (type_itr == types.end()) utils::error{}("demiurg: subresource '{}' uses unknown type '{}'", id, type_name);
+
+  auto* child = type_itr->second->create();
+  all_resources.push_back(child);
+  child->set(owner.path, owner.module_name, id, owner.ext);
+  child->module = owner.module;
+  child->add_dependency(&owner);
+  const auto position = std::lower_bound(resources.begin(), resources.end(), child->id, &get_f);
+  register_hash_key(child->id, child);
+  resources.insert(position, child);
+  return *child;
 }
 
 bool resource_system::in_directory(const std::string_view& id, const std::string_view& dir) noexcept {
@@ -655,19 +679,10 @@ resource_system::type* resource_system::find_proper_type(const std::string_view&
   return t;
 }
 
-static std::tuple<std::string_view, std::string_view, std::string_view> parse_path(const std::string_view& path) {
-  const size_t last_slash = path.rfind('/');
-  const size_t last_dot = path.rfind('.');
-  const auto ext = last_dot != std::string_view::npos ? path.substr(last_dot + 1) : std::string_view();
-  const auto id = path.substr(0, last_dot);
-  const auto name = path.substr(last_slash + 1).substr(0, last_dot);
-  return std::make_tuple(id, name, ext);
-}
-
 void resource_interface::set(std::string path, const std::string_view& module_name, const std::string_view& id, const std::string_view& ext) {
   this->path = std::move(path);
   this->module_name = module_name;
-  const auto [local_id, local_name, local_ext] = parse_path(this->path);
+  const auto [local_id, local_ext] = split_resource_file_path(this->path);
   id_storage = !id.empty() ? std::string(id) : std::string(local_id);
   ext_storage = !ext.empty() ? std::string(ext) : std::string(local_ext);
   this->id = id_storage;

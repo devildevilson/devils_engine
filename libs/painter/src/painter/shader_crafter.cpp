@@ -71,11 +71,17 @@ bool resolve_include_text(const demiurg::resource_system* sys,
     out = source->memory;
     return true;
   }
-  const auto relative = file_name.starts_with('/') ? std::string(file_name) : "./" + std::string(file_name);
-  const auto id = demiurg::absolute_resource_path(source_name, relative);
+  const auto id = demiurg::absolute_resource_path(source_name, file_name);
   if (auto* source = sys->get<glsl_source_file>(id)) {
     out = source->memory;
     return true;
+  }
+  const auto [stem, extension] = demiurg::split_resource_file_path(id);
+  if (!extension.empty()) {
+    if (auto* source = sys->get<glsl_source_file>(stem)) {
+      out = source->memory;
+      return true;
+    }
   }
 
   std::vector<glsl_source_file*> files;

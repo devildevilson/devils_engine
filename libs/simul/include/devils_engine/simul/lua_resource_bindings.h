@@ -10,7 +10,6 @@
 #include <vector>
 
 #include <devils_engine/bindings/lua_header.h>
-#include <devils_engine/demiurg/resource_path.h>
 #include <devils_engine/demiurg/resource_system.h>
 #include <devils_engine/simul/lua_script_resource.h>
 #include <devils_engine/simul/resource_access_scope.h>
@@ -44,11 +43,8 @@ inline demiurg::resource_handle lookup_resource_handle(
 }
 
 // Lua получает ID ресурса, а не путь к файлу: demiurg уже снял расширение с имени файла, и
-// `fonts/abc.def.ttf` на диске — это id `fonts/abc.def`. Поэтому id берётся как написан: никаких
-// снятий «расширения» (точка в id допустима — прежде `fonts/crimson.italic` превращался в
-// `fonts/crimson`, и шрифт молча подменялся умолчанием) и никаких относительных путей. Перевод
-// человеческих путей с расширением (`./values.tavl`) — дело конфигов генератора
-// (`demiurg::absolute_resource_path`), не скриптов.
+// `fonts/abc.def.ttf` на диске — это id `fonts/abc.def`. Lua API принимает канонический ID
+// без контекста ссылающегося документа, поэтому поиск использует строку целиком.
 
 inline void append_find_handles(
   sol::table& out,

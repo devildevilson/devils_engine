@@ -20,7 +20,8 @@ Modules, registry, stable resource handles, staged load/unload. `module_system.h
   `synchronous_loader`. Потребители не зовут `load()` в цикле `while (!usable())`, а проверяют
   готовность: `require<T>(id, role)` / `require_usable(res, role)`. Наборы — каталоги
   `directory<T>("dir")` (с `/` на конце или без), не подстрока `filter`.
-- Имя выводится из пути без расширения: x.lua и x.tavl рядом способны столкнуться по id.
+- При индексации файла отделяется расширение формата: x.lua и x.tavl дают один ID. При чтении
+  ссылки точки сохраняются, `/` задаёт корень модуля, остальные пути считаются от каталога владельца.
 - Module listing/fingerprint уже реализованы в resource_manifest/modules_listing; новый import-rule
   longest-segment matching, migration и persistent artifact cache — отдельные открытые задачи.
 - Lua request/require bindings принадлежат simul/bindings consumer, не самому demiurg.

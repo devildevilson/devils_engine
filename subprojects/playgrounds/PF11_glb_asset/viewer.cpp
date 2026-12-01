@@ -2,6 +2,7 @@
 
 #include "viewer.h"
 #include "model_asset.h"
+#include "pose_player.h"
 
 #include <algorithm>
 #include <array>
@@ -20,6 +21,7 @@
 #include <devils_engine/painter/assets_base.h>
 #include <devils_engine/painter/auxiliary.h>
 #include <devils_engine/painter/frame_readback.h>
+#include <devils_engine/painter/gpu_timing.h>
 #include <devils_engine/painter/graphics_base.h>
 #include <devils_engine/painter/image_file.h>
 #include <devils_engine/painter/system_info.h>
@@ -120,7 +122,7 @@ void upload_images(const model& asset, painter::graphics_base& graphics, painter
   images.fill(vk::DescriptorImageInfo({}, assets.default_texture_view(), vk::ImageLayout::eShaderReadOnlyOptimal));
   size_t uploaded = 0;
   for (size_t i = 0; i < asset.images.size(); ++i) {
-    const auto image = decode_png(asset.images[i], i);
+    const auto image = decode_png(*asset.images[i], i);
     const auto handle = assets.register_texture_storage("pf11.image." + std::to_string(i));
     assets.create_texture_storage(handle, {{image.width, image.height, 1}, VK_FORMAT_R8G8B8A8_UNORM});
     assets.populate_texture_storage(handle, image.pixels);
@@ -177,6 +179,97 @@ std::span<const uint8_t> bytes(const std::vector<T>& values) {
   return {reinterpret_cast<const uint8_t*>(values.data()), values.size() * sizeof(T)};
 }
 
+struct skinning_vertex {
+  vertex base;
+  skin_vertex influence;
+  glm::uvec4 motion;  // Palette base, first delta, morph count, first weight.
+};
+
+struct skinning_delta { glm::vec4 position; glm::vec4 normal; };
+static_assert(sizeof(skinning_vertex) == 80 && sizeof(skinning_delta) == 32 && sizeof(glm::vec4) == 16);
+
+constexpr uint32_t palette_stride = 7;  // Four position columns and three normal columns.
+
+struct skinning_data {
+  struct joint { uint32_t node; glm::mat4 inverse_bind; };
+  std::vector<joint> joints;
+  std::vector<glm::vec4> pose;
+  std::vector<skinning_vertex> vertices;
+  std::vector<skinning_delta> deltas;
+
+  void build(const model& asset) {
+    std::vector<uint32_t> skins(asset.skins.size(), UINT32_MAX);
+    std::vector<uint32_t> nodes(asset.nodes.size(), UINT32_MAX);
+    for (const auto& part : asset.primitives) {
+      if (part.skin_index < 0) {
+        auto& offset = nodes[part.node_index];
+        if (offset != UINT32_MAX) continue;
+        offset = uint32_t(joints.size()) * palette_stride;
+        joints.push_back({part.node_index, glm::mat4(1)});
+      } else {
+        auto& offset = skins[size_t(part.skin_index)];
+        if (offset != UINT32_MAX) continue;
+        offset = uint32_t(joints.size()) * palette_stride;
+        const auto& skin = asset.skins[size_t(part.skin_index)];
+        for (size_t i = 0; i < skin.joints.size(); ++i) joints.push_back({skin.joints[i], skin.inverse_bind[i]});
+      }
+    }
+    const size_t palette_columns = joints.size() * palette_stride;
+    pose.resize(palette_columns + (asset.rest_weights.size() + 3) / 4, glm::vec4(0));
+    vertices.reserve(asset.vertices.size());
+    for (const auto& part : asset.primitives) {
+      const bool rigid = part.skin_index < 0;
+      const auto palette = rigid ? nodes[part.node_index] : skins[size_t(part.skin_index)];
+      const auto first_weight = uint32_t(palette_columns * 4 + asset.nodes[part.node_index].morph_offset);
+      for (uint32_t i = 0; i < part.vertex_count; ++i) {
+        const auto influence = rigid ? skin_vertex{glm::uvec4(0), glm::vec4(1, 0, 0, 0)} : part.influences[i];
+        vertices.push_back({asset.vertices[part.first_vertex + i], influence,
+                            {palette, uint32_t(deltas.size()), uint32_t(part.targets.size()), first_weight}});
+        for (const auto& target : part.targets) {
+          const auto position = target.positions.empty() ? glm::vec3(0) : target.positions[i];
+          const auto normal = target.normals.empty() ? glm::vec3(0) : target.normals[i];
+          deltas.push_back({glm::vec4(position, 0), glm::vec4(normal, 0)});
+        }
+      }
+    }
+  }
+
+  void update(const model& asset, const pose_sample sample, const std::span<const glm::mat4> matrices,
+              const std::span<const float> weights) {
+    for (size_t i = 0; i < joints.size(); ++i) {
+      const auto& joint = joints[i];
+      const auto transform = matrices[joint.node] * joint.inverse_bind;
+      const auto normal = asset.checked_normal_matrix(transform, joint.node, sample);
+      auto* out = pose.data() + i * palette_stride;
+      for (int column = 0; column < 4; ++column) out[column] = transform[column];
+      for (int column = 0; column < 3; ++column) out[4 + column] = glm::vec4(normal[column], 0);
+    }
+    const size_t first_weight = joints.size() * palette_stride;
+    for (size_t i = 0; i < weights.size(); ++i) pose[first_weight + i / 4][glm::length_t(i % 4)] = weights[i];
+  }
+};
+
+void set_buffer_size(auto& config, const std::string_view name, const size_t size) {
+  const auto index = config.find_constant_value(name);
+  if (index == painter::invalid_resource_slot || size > UINT32_MAX) {
+    utils::error{}("PF11 graph: invalid size {} for constant '{}'", size, name);
+  }
+  auto& value = config.constant_values[index];
+  value.value = value.current_value = {uint32_t(std::max(size, size_t(16))), 0, 0};
+}
+
+using profile_clock = std::chrono::steady_clock;
+
+void report_samples(const std::string_view label, std::vector<double>& samples) {
+  if (samples.empty()) return;
+  std::ranges::sort(samples);
+  const auto percentile = [&](double fraction) {
+    return samples[size_t(std::ceil(fraction * double(samples.size()))) - 1];
+  };
+  utils::info("PF11 profile {} ms ({} samples): p50 {:.4f}, p95 {:.4f}",
+              label, samples.size(), percentile(0.5), percentile(0.95));
+}
+
 } // namespace
 
 int run_viewer(const model& asset, const view_options& options) {
@@ -185,11 +278,19 @@ int run_viewer(const model& asset, const view_options& options) {
   std::vector<float> weights(asset.rest_weights.size());
   std::vector<vertex> pose(asset.vertices.size());
   asset.sample_pose(0, 0.0f, locals, matrices, weights);
-  asset.deform(matrices, weights, pose);
+  asset.deform({0, 0.0f}, matrices, weights, pose);
   const auto rest = model::measure(pose);
   const glm::vec3 center = (rest.min + rest.max) * 0.5f;
   const float radius = glm::length(rest.max - rest.min) * 0.5f;
   if (!std::isfinite(radius) || radius <= 0.001f) utils::error{}("PF11 model bound has invalid radius {}", radius);
+  const bool gpu_skinning = options.skinning == skinning_mode::gpu;
+  skinning_data skinning;
+  if (gpu_skinning) {
+    skinning.build(asset);
+    std::vector<vertex>().swap(pose);
+  }
+  const size_t animation_bytes = gpu_skinning ? bytes(skinning.pose).size() : bytes(pose).size();
+  const size_t static_skinning_bytes = bytes(skinning.vertices).size() + bytes(skinning.deltas).size();
 
   input::init input_runtime(nullptr);
   const std::unique_ptr<GLFWwindow, decltype(&input::destroy)> window(
@@ -204,6 +305,7 @@ int run_viewer(const model& asset, const view_options& options) {
   painter::system_info system(gpu.instance.instance);
   system.check_devices_surface_capability(gpu.surface);
   const auto physical = system.choose_physical_device();
+  const auto device_properties = vk::PhysicalDevice(physical.handle).getProperties();
   gpu.device = painter::create_device(gpu.instance.instance, physical, true, "PF11");
 
   playground::render_resources resources(PF11_RESOURCE_ROOT);
@@ -214,10 +316,9 @@ int run_viewer(const model& asset, const view_options& options) {
   graphics.create_descriptor_pool();
   graphics.set_startup_graph("pf11_model");
   auto config = resources.prepare(graphics);
-  const auto pose_size = config.find_constant_value("pose_bytes");
-  if (pose_size == painter::invalid_resource_slot) utils::error{}("PF11 graph: missing constant value 'pose_bytes'");
-  auto& pose_bytes = config.constant_values[pose_size];
-  pose_bytes.value = pose_bytes.current_value = {uint32_t(bytes(pose).size()), 0, 0};
+  set_buffer_size(config, "pose_bytes", animation_bytes);
+  set_buffer_size(config, "skin_vertex_bytes", bytes(skinning.vertices).size());
+  set_buffer_size(config, "morph_delta_bytes", bytes(skinning.deltas).size());
   if (graphics.commit_parsed_resources(config) != 0) utils::error{}("PF11 could not commit render graph");
   auto [width, height] = input::framebuffer_size(window.get());
   graphics.set_surface(gpu.surface, width, height);
@@ -228,6 +329,7 @@ int run_viewer(const model& asset, const view_options& options) {
   graphics.change_render_graph(graph);
 
   painter::assets_base assets(gpu.device.device, physical.handle);
+  std::optional<painter::gpu_timestamp_profiler> gpu_profiler;
   const gpu_idle wait_before_destroy{gpu.device.device};
   assets.create_fence();
   assets.create_allocator(gpu.instance.instance);
@@ -243,12 +345,29 @@ int run_viewer(const model& asset, const view_options& options) {
   if (group == painter::invalid_resource_slot) utils::error{}("PF11 graph: missing draw group 'model_draw_group'");
   const auto pair = graphics.register_pair(group, mesh, 1);
   const auto camera = resource_id(graphics, "camera_data");
-  const auto poses = resource_id(graphics, "deformed_vertices");
+  const auto poses = resource_id(graphics, "pose_data");
   const auto materials = resource_id(graphics, "material_data");
+  if (gpu_skinning) {
+    const auto base = resource_id(graphics, "skin_vertices");
+    write_frame(graphics.get_current_buffer_resource_frame(base), skinning.vertices.data(),
+                bytes(skinning.vertices).size(), "skin_vertices");
+    if (!skinning.deltas.empty()) {
+      const auto deltas = resource_id(graphics, "morph_deltas");
+      write_frame(graphics.get_current_buffer_resource_frame(deltas), skinning.deltas.data(),
+                  bytes(skinning.deltas).size(), "morph_deltas");
+    }
+    std::vector<skinning_vertex>().swap(skinning.vertices);
+    std::vector<skinning_delta>().swap(skinning.deltas);
+  }
 
   painter::graphics_ctx context;
   context.base = &graphics;
   context.assets = &assets;
+  if (options.profile) {
+    auto& profiler = gpu_profiler.emplace(graphics, false);
+    context.set_gpu_profiler(&profiler);
+    if (!profiler.available()) utils::info("PF11 profile: GPU timestamps unavailable");
+  }
   painter::frame_readback capture;
   if (!options.dump.empty() && !capture.bind(graphics)) utils::error{}("PF11 graph lacks frame readback");
 
@@ -262,8 +381,11 @@ int run_viewer(const model& asset, const view_options& options) {
   bool pause_held = false;
   uint32_t frames = 0;
   const float duration = options.clip == 0 ? 0.0f : asset.clips[options.clip - 1].duration;
+  pose_player player(asset, options.clip);
   const VkDrawIndexedIndirectCommand draw{index_count, 1, 0, 0, 0};
-  const glm::vec4 instance(0.0f);
+  const glm::vec4 instance(0, 0, 0, gpu_skinning ? 1.0f : 0.0f);
+  const uint32_t warmup = std::min(30u, options.frames / 4);
+  std::vector<double> sample_ms, prepare_ms, write_ms, scene_ms;
   utils::info("PF11 controls: WASD orbit, Q/E zoom, Space pause, Escape exit");
   while (!input::should_close(window.get())) {
     input::poll_events();
@@ -312,16 +434,36 @@ int run_viewer(const model& asset, const view_options& options) {
     const auto eye = center + direction * (radius * 2.75f * zoom / std::min(1.0f, aspect));
     const auto projection = playground::infinite_reverse_z_projection(0.8f, aspect, radius * 0.01f);
     const camera_uniform uniform{projection * glm::lookAt(eye, center, glm::vec3(0, 1, 0)), glm::vec4(eye, 1.0f)};
-    asset.sample_pose(options.clip, std::min(options.fixed_time.value_or(time), duration), locals, matrices, weights);
-    asset.deform(matrices, weights, pose);
+    const bool measuring = options.profile && frames >= warmup;
+    const auto start = measuring ? profile_clock::now() : profile_clock::time_point{};
+    const float playback_time = options.profile && duration > 0.0f ? std::fmod(float(frames) / 60.0f, duration) : time;
+    const pose_sample sample{options.clip, std::min(options.fixed_time.value_or(playback_time), duration)};
+    player.sample(sample.time, matrices, weights);
+    const auto sampled = measuring ? profile_clock::now() : profile_clock::time_point{};
+    if (gpu_skinning) skinning.update(asset, sample, matrices, weights);
+    else asset.deform(sample, matrices, weights, pose);
+    const auto prepared = measuring ? profile_clock::now() : profile_clock::time_point{};
+    const auto frame_pose = gpu_skinning ? bytes(skinning.pose) : bytes(pose);
+    write_frame(graphics.get_current_buffer_resource_frame(poses), frame_pose.data(), frame_pose.size(), "pose_data");
+    if (measuring) {
+      using milliseconds = std::chrono::duration<double, std::milli>;
+      const auto written = profile_clock::now();
+      sample_ms.push_back(milliseconds(sampled - start).count());
+      prepare_ms.push_back(milliseconds(prepared - sampled).count());
+      write_ms.push_back(milliseconds(written - prepared).count());
+    }
     write_frame(graphics.get_current_buffer_resource_frame(camera), &uniform, sizeof(uniform), "camera_data");
-    write_frame(graphics.get_current_buffer_resource_frame(poses), pose.data(), bytes(pose).size(), "deformed_vertices");
     write_frame(graphics.get_current_buffer_resource_frame(materials), asset.materials.data(), bytes(asset.materials).size(), "material_data");
     write_frame(graphics.get_current_instance_resource_frame(pair), &instance, sizeof(instance), "model instance");
     write_frame(graphics.get_current_indirect_resource_frame(pair), &draw, sizeof(draw), "model indirect draw");
 
     graphics.update_event();
     context.prepare();
+    if (gpu_profiler && gpu_profiler->has_results() && frames >= warmup + graphics.frames_in_flight()) {
+      const auto timings = gpu_profiler->passes();
+      const auto scene = std::ranges::find(timings, "model_scene", &painter::gpu_pass_timing::name);
+      if (scene != timings.end()) scene_ms.push_back(scene->milliseconds);
+    }
     context.draw();
     graphics.submit_frame();
     capture.after_submit(graphics);
@@ -329,6 +471,15 @@ int run_viewer(const model& asset, const view_options& options) {
     if (!paused && duration > 0.0f) time = std::fmod(time + dt, duration);
     if (captured || (options.dump.empty() && frames == options.frames)) break;
     pacer.wait();
+  }
+  if (options.profile) {
+    utils::info("PF11 profile {} on '{}' at {}x{}: {} animation bytes/frame, {} static skinning bytes, {} warmup frames",
+                gpu_skinning ? "gpu" : "cpu", device_properties.deviceName.data(), width, height,
+                animation_bytes, static_skinning_bytes, warmup);
+    report_samples("CPU pose", sample_ms);
+    report_samples(gpu_skinning ? "CPU palette" : "CPU deform", prepare_ms);
+    report_samples("CPU animation-buffer write", write_ms);
+    report_samples("GPU model_scene", scene_ms);
   }
   utils::info("PF11 rendered {} frames", frames);
   return 0;

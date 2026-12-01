@@ -3,17 +3,22 @@
 #include "model_asset.h"
 
 #include <algorithm>
+#include <array>
+#include <charconv>
 #include <cmath>
+#include <filesystem>
 #include <limits>
 #include <memory>
 #include <numeric>
 #include <string_view>
+#include <utility>
 
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/type_ptr.hpp>
 #include <glm/mat3x3.hpp>
 
 #include <devils_engine/demiurg/module_interface.h>
+#include <devils_engine/demiurg/resource_path.h>
 #include <devils_engine/utils/error.h>
 
 namespace devils_engine::pf11 {
@@ -206,12 +211,21 @@ int32_t image_slot(const cgltf_data& source, const cgltf_texture_view& view, con
   if (view.texture == nullptr) return -1;
   const auto* image = view.texture->image;
   if (image == nullptr || view.texcoord != 0 || view.has_transform) {
-    utils::error{}("PF11 GLB '{}': texture needs an embedded PNG and untransformed TEXCOORD_0", id);
+    utils::error{}("PF11 glTF '{}': texture needs a PNG and untransformed TEXCOORD_0", id);
   }
   return int32_t(image - source.images);
 }
 
-model import_model(const cgltf_data& source, const std::string_view id) {
+asset_bytes external_bytes(const auto& external, const std::string_view id, const char* uri) {
+  const auto found = external.find(uri);
+  auto* resource = found == external.end() ? nullptr : found->second.template get<binary_resource>();
+  if (resource == nullptr || !resource->usable() || !resource->bytes) {
+    utils::error{}("PF11 glTF '{}': URI '{}' needs a ready demiurg dependency", id, uri);
+  }
+  return resource->bytes;
+}
+
+model import_model(const cgltf_data& source, const std::string_view id, const auto& external) {
   if (source.nodes_count > max_nodes || source.materials_count >= max_materials || source.extensions_required_count != 0) {
     utils::error{}("PF11 GLB '{}': got {} nodes, {} materials and {} required extensions; limits are {}/{}/0",
                    id, source.nodes_count, source.materials_count, source.extensions_required_count,
@@ -221,17 +235,22 @@ model import_model(const cgltf_data& source, const std::string_view id) {
   if (scene == nullptr) utils::error{}("PF11 GLB '{}': no scene to display", id);
 
   model out;
+  out.id = id;
   if (source.images_count > max_images) {
     utils::error{}("PF11 GLB '{}': got {} images, limit is {}", id, source.images_count, max_images);
   }
   for (size_t i = 0; i < source.images_count; ++i) {
     const auto& image = source.images[i];
+    if (image.uri != nullptr) {
+      out.images.push_back(external_bytes(external, id, image.uri));
+      continue;
+    }
     if (image.buffer_view == nullptr || image.mime_type == nullptr || std::string_view(image.mime_type) != "image/png") {
-      utils::error{}("PF11 GLB '{}': image {} needs an embedded PNG", id, i);
+      utils::error{}("PF11 glTF '{}': image {} needs a PNG", id, i);
     }
     const auto* bytes = cgltf_buffer_view_data(image.buffer_view);
     if (bytes == nullptr || image.buffer_view->size == 0) utils::error{}("PF11 GLB '{}': image {} is empty", id, i);
-    out.images.emplace_back(bytes, bytes + image.buffer_view->size);
+    out.images.push_back(std::make_shared<const std::vector<uint8_t>>(bytes, bytes + image.buffer_view->size));
   }
   for (size_t i = 0; i < source.materials_count; ++i) {
     const auto& input = source.materials[i];
@@ -255,7 +274,8 @@ model import_model(const cgltf_data& source, const std::string_view id) {
     const auto& input = source.nodes[i];
     const auto* mesh = input.mesh;
     const size_t count = mesh != nullptr && mesh->primitives_count > 0 ? mesh->primitives[0].targets_count : 0;
-    out.nodes.push_back({input.parent == nullptr ? -1 : int32_t(input.parent - source.nodes),
+    out.nodes.push_back({input.name == nullptr ? "<unnamed>" : input.name,
+      input.parent == nullptr ? -1 : int32_t(input.parent - source.nodes),
       input.has_matrix != 0, glm::make_mat4(input.matrix),
       {glm::make_vec3(input.translation), as_quaternion(glm::make_vec4(input.rotation)), glm::make_vec3(input.scale)},
       out.rest_weights.size(), count});
@@ -335,13 +355,25 @@ void apply_track(const track& input, const float time, node_transform& pose, con
 } // namespace
 
 void model::sample_pose(const uint32_t clip_number, const float time, const std::span<node_transform> locals,
-                        const std::span<glm::mat4> matrices, const std::span<float> weights) const {
+                        const std::span<glm::mat4> matrices, const std::span<float> weights,
+                        const std::span<const node_transform> sampled_trs) const {
   for (size_t i = 0; i < nodes.size(); ++i) locals[i] = nodes[i].rest;
   std::ranges::copy(rest_weights, weights.begin());
   if (clip_number != 0) {
     for (const auto& track : clips[clip_number - 1].tracks) {
       const auto& node = nodes[track.node_index];
-      apply_track(track, time, locals[track.node_index], weights.subspan(node.morph_offset, node.morph_count));
+      auto& local = locals[track.node_index];
+      if (sampled_trs.empty() || track.step || track.target == property::weights) {
+        apply_track(track, time, local, weights.subspan(node.morph_offset, node.morph_count));
+      } else {
+        const auto& sampled = sampled_trs[track.node_index];
+        switch (track.target) {
+          case property::translation: local.translation = sampled.translation; break;
+          case property::rotation: local.rotation = glm::normalize(sampled.rotation); break;
+          case property::scale: local.scale = sampled.scale; break;
+          case property::weights: break;
+        }
+      }
     }
   }
   for (const auto index : scene_order) {
@@ -353,7 +385,25 @@ void model::sample_pose(const uint32_t clip_number, const float time, const std:
   }
 }
 
-void model::deform(const std::span<const glm::mat4> matrices, const std::span<const float> weights,
+glm::mat3 model::checked_normal_matrix(const glm::mat4& transform, const uint32_t node_index,
+                                       const pose_sample sample) const {
+  const glm::mat3 linear(transform);
+  const float determinant = glm::determinant(linear);
+  const auto reject = [&] {
+    const auto clip_name = sample.clip_number == 0 ? std::string_view("<rest>")
+                                                   : std::string_view(clips[sample.clip_number - 1].name);
+    utils::error{}("PF11 glTF '{}': clip '{}', node {} ('{}'), time {} s: singular or nonfinite normal transform (determinant {})",
+                   id, clip_name, node_index, nodes[node_index].name, sample.time, determinant);
+  };
+  if (!std::isfinite(determinant) || determinant == 0.0f ||
+      !finite(transform[0]) || !finite(transform[1]) || !finite(transform[2]) || !finite(transform[3])) reject();
+  const auto normals = glm::transpose(glm::inverse(linear));
+  if (!finite(normals[0]) || !finite(normals[1]) || !finite(normals[2])) reject();
+  return normals;
+}
+
+void model::deform(const pose_sample sample, const std::span<const glm::mat4> matrices,
+                   const std::span<const float> weights,
                    const std::span<vertex> output) const {
   struct joint_transform { glm::mat4 matrix; glm::mat3 normal; };
   std::vector<joint_transform> joints;
@@ -363,14 +413,14 @@ void model::deform(const std::span<const glm::mat4> matrices, const std::span<co
     const auto part_weights = weights.subspan(node.morph_offset, node.morph_count);
     const auto& world = matrices[part.node_index];
     const bool skinned = part.skin_index >= 0;
-    const auto world_normal = skinned ? glm::mat3(1.0f) : glm::transpose(glm::inverse(glm::mat3(world)));
+    const auto world_normal = skinned ? glm::mat3(1.0f) : checked_normal_matrix(world, part.node_index, sample);
     if (skinned && part.skin_index != active_skin) {
       const auto& skin = skins[size_t(part.skin_index)];
       joints.resize(skin.joints.size());
       for (size_t j = 0; j < skin.joints.size(); ++j) {
         // The palette directly maps mesh-space vertices into scene space.
         const auto transform = matrices[skin.joints[j]] * skin.inverse_bind[j];
-        joints[j] = {transform, glm::transpose(glm::inverse(glm::mat3(transform)))};
+        joints[j] = {transform, checked_normal_matrix(transform, skin.joints[j], sample)};
       }
       active_skin = part.skin_index;
     }
@@ -415,28 +465,241 @@ bounds model::measure(const std::span<const vertex> pose) {
   return result;
 }
 
-glb_resource::glb_resource() {
+namespace {
+
+std::vector<uint8_t> read_asset(const demiurg::resource_interface& resource) {
+  if (resource.raw_size == 0 || resource.raw_size > max_source_bytes) {
+    utils::error{}("PF11 resource '{}': {} bytes outside [1, {}]", resource.id, resource.raw_size, max_source_bytes);
+  }
+  auto bytes = resource.module->load_binary(resource.path);
+  if (bytes.size() != resource.raw_size) {
+    utils::error{}("PF11 resource '{}': read {} bytes, expected {}", resource.id, bytes.size(), resource.raw_size);
+  }
+  return bytes;
+}
+
+std::filesystem::path external_path(const demiurg::resource_interface& owner, const char* uri) {
+  std::string path(uri);
+  path.resize(cgltf_decode_uri(path.data()));
+  const std::filesystem::path relative(path);
+  if (path.empty() || path.find_first_of(":?#\\") != std::string::npos || path.find('\0') != std::string::npos ||
+      relative.has_root_path()) {
+    utils::error{}("PF11 glTF '{}': URI '{}' needs a relative module path", owner.id, uri);
+  }
+  auto joined = (std::filesystem::path(owner.path).parent_path() / relative).lexically_normal();
+  if (joined.empty() || *joined.begin() == "..") {
+    utils::error{}("PF11 glTF '{}': URI '{}' escapes the module", owner.id, uri);
+  }
+  return joined;
+}
+
+struct gltf_group {
+  std::string_view path;
+  gltf_kind kind;
+  std::vector<std::string_view> names;
+};
+
+template <typename T>
+gltf_group index_group(const std::string_view path, const gltf_kind kind, const T* elements, const size_t count) {
+  gltf_group result{path, kind, {}};
+  result.names.reserve(count);
+  for (size_t i = 0; i < count; ++i) {
+    result.names.emplace_back(elements[i].name == nullptr ? "" : elements[i].name);
+  }
+  return result;
+}
+
+auto index_document(const cgltf_data& raw) {
+  return std::array{
+    index_group("scenes", gltf_kind::scene, raw.scenes, raw.scenes_count),
+    index_group("nodes", gltf_kind::node, raw.nodes, raw.nodes_count),
+    index_group("meshes", gltf_kind::mesh, raw.meshes, raw.meshes_count),
+    index_group("materials", gltf_kind::material, raw.materials, raw.materials_count),
+    index_group("textures", gltf_kind::texture, raw.textures, raw.textures_count),
+    index_group("images", gltf_kind::image, raw.images, raw.images_count),
+    index_group("samplers", gltf_kind::sampler, raw.samplers, raw.samplers_count),
+    index_group("skins", gltf_kind::skin, raw.skins, raw.skins_count),
+    index_group("animations", gltf_kind::animation, raw.animations, raw.animations_count),
+    index_group("cameras", gltf_kind::camera, raw.cameras, raw.cameras_count),
+    index_group("lights", gltf_kind::light, raw.lights, raw.lights_count),
+    index_group("accessors", gltf_kind::accessor, raw.accessors, raw.accessors_count),
+    index_group("bufferViews", gltf_kind::buffer_view, raw.buffer_views, raw.buffer_views_count),
+    index_group("buffers", gltf_kind::buffer, raw.buffers, raw.buffers_count),
+    index_group("variants", gltf_kind::material_variant, raw.variants, raw.variants_count)
+  };
+}
+
+size_t named_index(const gltf_group& group, const std::string_view name, const std::string_view owner) {
+  const auto found = name.empty() ? group.names.end() : std::ranges::find(group.names, name);
+  if (found == group.names.end()) {
+    utils::error{}("PF11 glTF '{}': '{}' has no element named '{}'", owner, group.path, name);
+  }
+  if (std::find(found + 1, group.names.end(), name) != group.names.end()) {
+    utils::error{}("PF11 glTF '{}': '{}/{}' is ambiguous, use an index", owner, group.path, name);
+  }
+  return size_t(found - group.names.begin());
+}
+
+bool decimal(const std::string_view index) {
+  return !index.empty() && std::ranges::all_of(index, [](const char c) { return c >= '0' && c <= '9'; });
+}
+
+size_t checked_index(const std::string_view value, const size_t count,
+                     const std::string_view selector, const std::string_view owner) {
+  size_t index = 0;
+  const auto [end, ec] = std::from_chars(value.data(), value.data() + value.size(), index);
+  if (ec != std::errc{} || end != value.data() + value.size() || index >= count) {
+    utils::error{}("PF11 glTF '{}': selector '{}' needs an index in [0, {}), got '{}'", owner, selector, count, value);
+  }
+  return index;
+}
+
+} // namespace
+
+binary_resource::binary_resource() {
   set_flag(demiurg::resource_flags::binary, true);
   set_flag(demiurg::resource_flags::warm_and_hot_same, true);
 }
 
-void glb_resource::load_cold(const utils::safe_handle_t&) {
-  const auto bytes = module->load_binary(path);
-  if (bytes.size() != raw_size) utils::error{}("PF11 GLB '{}': read {} bytes, expected {}", id, bytes.size(), raw_size);
+void binary_resource::load_cold(const utils::safe_handle_t&) {
+  bytes = std::make_shared<const std::vector<uint8_t>>(read_asset(*this));
+}
+
+struct gltf_resource::source_data {
+  std::vector<uint8_t> bytes;
+  std::vector<asset_bytes> external_buffers;
   cgltf_options options{};
-  options.type = cgltf_file_type_glb;
-  cgltf_data* raw = nullptr;
-  const auto parsed = cgltf_parse(&options, bytes.data(), bytes.size(), &raw);
-  if (parsed != cgltf_result_success) utils::error{}("PF11 GLB '{}': cgltf_parse status {}", id, int(parsed));
-  const std::unique_ptr<cgltf_data, decltype(&cgltf_free)> data(raw, &cgltf_free);
-  if (raw->buffers_count != 1 || raw->buffers[0].uri != nullptr || raw->bin == nullptr) {
-    utils::error{}("PF11 GLB '{}': expected one embedded buffer", id);
+  std::unique_ptr<cgltf_data, decltype(&cgltf_free)> data{nullptr, &cgltf_free};
+  decltype(index_document(std::declval<const cgltf_data&>())) groups;
+
+  explicit source_data(const gltf_resource& resource) : bytes(read_asset(resource)) {
+    options.type = resource.ext == "glb" ? cgltf_file_type_glb : cgltf_file_type_gltf;
+    cgltf_data* raw = nullptr;
+    const auto parsed = cgltf_parse(&options, bytes.data(), bytes.size(), &raw);
+    if (parsed != cgltf_result_success) utils::error{}("PF11 glTF '{}': cgltf_parse status {}", resource.id, int(parsed));
+    data.reset(raw);
+    groups = index_document(*raw);
   }
-  const auto loaded = cgltf_load_buffers(&options, raw, nullptr);
-  if (loaded != cgltf_result_success) utils::error{}("PF11 GLB '{}': cgltf_load_buffers status {}", id, int(loaded));
-  const auto valid = cgltf_validate(raw);
-  if (valid != cgltf_result_success) utils::error{}("PF11 GLB '{}': cgltf_validate status {}", id, int(valid));
-  content = import_model(*raw, id);
+};
+
+gltf_resource::gltf_resource() {
+  set_flag(demiurg::resource_flags::binary, true);
+  set_flag(demiurg::resource_flags::warm_and_hot_same, true);
+}
+
+gltf_resource::~gltf_resource() = default;
+
+const cgltf_data& gltf_resource::document() const {
+  demiurg::resource_system::require_usable(*this, "PF11 glTF document");
+  return *source_->data;
+}
+
+gltf_element gltf_resource::select(const std::string_view selector) const {
+  const auto& raw = document();
+  const auto slash = selector.find('/');
+  const auto group = std::ranges::find(source_->groups, selector.substr(0, slash), &gltf_group::path);
+  if (slash == std::string_view::npos || group == source_->groups.end()) {
+    utils::error{}("PF11 glTF '{}': unknown selector '{}'", id, selector);
+  }
+
+  const auto key = selector.substr(slash + 1);
+  constexpr std::string_view primitive_path = "/primitives/";
+  const auto primitive = group->kind == gltf_kind::mesh ? key.rfind(primitive_path) : std::string_view::npos;
+  const auto element = key.substr(0, primitive);
+  const auto index = decimal(element) ? checked_index(element, group->names.size(), selector, id)
+                                       : named_index(*group, element, id);
+  if (primitive == std::string_view::npos) return {group->kind, index};
+
+  const auto number = key.substr(primitive + primitive_path.size());
+  return {gltf_kind::primitive, index, checked_index(number, raw.meshes[index].primitives_count, selector, id)};
+}
+
+gltf_element gltf_resource::named_animation(const std::string_view name) const {
+  document();
+  const auto group = std::ranges::find(source_->groups, gltf_kind::animation, &gltf_group::kind);
+  return {gltf_kind::animation, named_index(*group, name, id)};
+}
+
+gltf_part_resource::gltf_part_resource() {
+  set_flag(demiurg::resource_flags::warm_and_hot_same, true);
+}
+
+const gltf_resource& gltf_part_resource::owner() const {
+  demiurg::resource_system::require_usable(*this, "PF11 glTF part");
+  if (dependencies.empty() || !dependencies.front()->is_type(utils::type_id<gltf_resource>())) {
+    utils::error{}("PF11 glTF part '{}': missing glTF owner", id);
+  }
+  const auto& document = static_cast<const gltf_resource&>(*dependencies.front());
+  demiurg::resource_system::require_usable(document, "PF11 glTF part owner");
+  return document;
+}
+
+void gltf_resource::prepare_dependencies(const demiurg::resource_system& registry) {
+  if (source_ || !external_.empty()) return;
+  auto source = std::make_unique<source_data>(*this);
+  const auto& raw = *source->data;
+  decltype(external_) external;
+  std::vector<demiurg::resource_interface*> dependencies;
+  const auto bind = [&](const char* uri, const bool image) {
+    const auto path = external_path(*this, uri).generic_string();
+    const auto [stem, extension] = demiurg::split_resource_file_path(path);
+    auto* resource = registry.get(path);
+    if (resource == nullptr && !extension.empty()) resource = registry.get(stem);
+    if (resource == nullptr) {
+      utils::error{}("PF11 glTF '{}': URI '{}' has no resource at '{}' or '{}'", id, uri, path, stem);
+    }
+    const auto format = resource->ext;
+    const bool compatible = image ? format == "png" : format == "bin" || format == "glbin" || format == "glbuf";
+    if (!resource->is_type(utils::type_id<binary_resource>()) || !compatible) {
+      utils::error{}("PF11 glTF '{}': URI '{}' resolved to '{}' with extension '{}', expected {}",
+                     id, uri, resource->id, format, image ? "a PNG image" : "a binary buffer");
+    }
+    external.try_emplace(uri, registry.handle(resource->id));
+    if (std::ranges::find(dependencies, resource) == dependencies.end()) dependencies.push_back(resource);
+  };
+  for (size_t i = 0; i < raw.buffers_count; ++i) {
+    const char* uri = raw.buffers[i].uri;
+    if (uri != nullptr && !std::string_view(uri).starts_with("data:")) bind(uri, false);
+  }
+  for (size_t i = 0; i < raw.images_count; ++i) {
+    if (raw.images[i].uri != nullptr) bind(raw.images[i].uri, true);
+  }
+  for (auto* dependency : dependencies) add_dependency(dependency);
+  external_ = std::move(external);
+  source_ = std::move(source);
+}
+
+void gltf_resource::load_cold(const utils::safe_handle_t&) {
+  auto source = source_ ? std::move(source_) : std::make_unique<source_data>(*this);
+  auto& raw = *source->data;
+  for (size_t i = 0; i < raw.buffers_count; ++i) {
+    auto& buffer = raw.buffers[i];
+    if (buffer.size > max_source_bytes) {
+      utils::error{}("PF11 glTF '{}': buffer {} has {} bytes, limit is {}", id, i, buffer.size, max_source_bytes);
+    }
+    if (buffer.uri == nullptr || std::string_view(buffer.uri).starts_with("data:")) continue;
+    const auto bytes = external_bytes(external_, id, buffer.uri);
+    if (bytes->size() < buffer.size) {
+      utils::error{}("PF11 glTF '{}': buffer '{}' has {} bytes, expected at least {}", id, buffer.uri, bytes->size(), buffer.size);
+    }
+    buffer.data = const_cast<uint8_t*>(bytes->data());
+    buffer.data_free_method = cgltf_data_free_method_none;
+    source->external_buffers.push_back(bytes);
+  }
+  const auto loaded = cgltf_load_buffers(&source->options, &raw, nullptr);
+  if (loaded != cgltf_result_success) utils::error{}("PF11 glTF '{}': cgltf_load_buffers status {}", id, int(loaded));
+  for (size_t i = 0; i < raw.buffers_count; ++i) {
+    if (raw.buffers[i].data == nullptr) utils::error{}("PF11 glTF '{}': buffer {} has no data", id, i);
+  }
+  const auto valid = cgltf_validate(&raw);
+  if (valid != cgltf_result_success) utils::error{}("PF11 glTF '{}': cgltf_validate status {}", id, int(valid));
+  content = import_model(raw, id, external_);
+  source_ = std::move(source);
+}
+
+void gltf_resource::unload_warm(const utils::safe_handle_t&) {
+  content = {};
+  source_.reset();
 }
 
 } // namespace devils_engine::pf11
