@@ -13,7 +13,7 @@
 namespace devils_engine {
 namespace visage {
 
-font_resource::font_resource() {
+font_resource::font_resource(std::vector<charset_range> charsets) : charsets_(std::move(charsets)) {
   set_flag(demiurg::resource_flags::binary, true);
 }
 
@@ -48,6 +48,7 @@ void font_resource::load_step(const int32_t from, const utils::safe_handle_t& ha
       packer.setup_font(ttf_bytes, "ttf");
 
       font_atlas_packer::config fcfg{};
+      fcfg.charsets = charsets_;
       fcfg.max_corner_angle = 3.0;
       fcfg.minimum_scale = 32.0;
       fcfg.pixel_range = 4.0; // = px_range в ui.frag

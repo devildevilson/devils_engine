@@ -1,0 +1,57 @@
+en = {
+  address_form = { character = { king = "Your Majesty" } }
+  journal = {
+    relic_transfer = "%%{actor} → faction %%{recipient|quoted} · Relics transferred ×%%{count}"
+    introduced = "Introduce %%{actor.given_name:accusative} to the court."
+    maintenance = "Maintenance cost change: %%{count}"
+  }
+  help = {
+    resolve = "Learn about %%resolve{resolve +10%}."
+    fallback = "This entry is only translated into English."
+  }
+  ui = {
+    basics = "Basic messages"
+    wrapping = "Wrapping and scrolling"
+    hide_faction = "Hide faction"
+    reveal_faction = "Reveal faction"
+    flip_sign = "Flip sign"
+    narrow = "%%|bold{Narrow the column} to compare line breaks, portrait spacing and the placement of the quoted labels"
+    wide = "%%|bold{Widen the column} to compare line breaks, portrait spacing and the placement of the quoted labels"
+    resolve_tip = "Resolve helps a character keep their composure."
+  }
+  wrap = {
+    plain = "Along the river the narrow road climbs between the stone walls. From the last bend the travellers can see the hill where the old watchtower stands."
+    styled = "The keeper whispering at the gate gave %%|italic{a very long and quite unexpected account of the arrival} and marked %%|bold{the missing seal and the sealed letter} for the council."
+    portraits = "Scout %%{scout} waits at the gates.\n%%{envoy|italic} brings a letter from the council.\nMarshal %%{marshal|bold|quoted} has called the council."
+    chronicle = "%%|bold{Journal of the eastern road}\n\nLorem ipsum dolor sit amet, consectetur adipiscing elit. Sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. At the bridge %%{envoy} unfolded the message from %%{faction|quoted}. Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat.\n\nDuis aute irure dolor in reprehenderit in voluptate velit esse cillum dolore eu fugiat nulla pariatur. From the northern wall %%{scout} saw a procession led by %%{marshal|bold}. Excepteur sint occaecat cupidatat non proident, sunt in culpa qui officia deserunt mollit anim id est laborum.\n\nThe archivist underlined %%|italic{the message should be read aloud before sunset}. Maecenas accumsan lacus vel facilisis volutpat est velit egestas dui. Eu consequat ac felis donec et odio pellentesque diam. Aliquam sem fringilla ut morbi tincidunt augue.\n\n%%|bold{End of the journal}"
+    long_word = "The archivist wrote a single word in the margin: countercountercountercountercountercountercounterintelligence."
+  }
+}
+
+ru = {
+  address_form = { character = { king = "ваше величество" } }
+  journal = {
+    relic_transfer = "Передача реликвий ×%%{count} · %%{actor} → фракция %%{recipient|quoted}"
+    introduced = "Представить двору %%{actor.given_name:accusative}."
+    maintenance = "Изменение расходов: %%{count}"
+  }
+  help = { resolve = "Подробнее о %%resolve{стойкости +10%}." }
+
+  ui = {
+    basics = "Базовые сообщения"
+    wrapping = "Перенос и прокрутка"
+    hide_faction = "Скрыть фракцию"
+    reveal_faction = "Показать фракцию"
+    flip_sign = "Поменять знак"
+    narrow = "%%|bold{Сузить колонку}, чтобы сравнить переносы, высоту строк с портретами и положение подписей в кавычках"
+    wide = "%%|bold{Расширить колонку}, чтобы сравнить переносы, высоту строк с портретами и положение подписей в кавычках"
+    resolve_tip = "Стойкость помогает сохранять самообладание."
+  }
+  wrap = {
+    plain = "Вдоль реки узкая дорога поднимается между каменных стен. С последнего поворота путники видят холм, на котором стоит старая сторожевая башня."
+    styled = "Привратник шёпотом изложил %%|italic{долгую и совершенно неожиданную историю прибытия} и отметил %%|bold{пропавшую печать и запечатанное письмо} для совета."
+    portraits = "Разведчица %%{scout} ждёт у ворот.\n%%{envoy|italic} привезла письмо от совета.\nМаршал %%{marshal|bold|quoted} созвал совет."
+    chronicle = "%%|bold{Хроника восточной дороги}\n\nLorem ipsum dolor sit amet, consectetur adipiscing elit. Sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. У моста %%{envoy} развернула послание от фракции %%{faction|quoted}. Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat.\n\nDuis aute irure dolor in reprehenderit in voluptate velit esse cillum dolore eu fugiat nulla pariatur. С северной стены %%{scout} увидела процессию, которую возглавлял %%{marshal|bold}. Excepteur sint occaecat cupidatat non proident, sunt in culpa qui officia deserunt mollit anim id est laborum.\n\nЛетописец подчеркнул %%|italic{прочесть письмо вслух до заката}. Maecenas accumsan lacus vel facilisis volutpat est velit egestas dui. Eu consequat ac felis donec et odio pellentesque diam. Aliquam sem fringilla ut morbi tincidunt augue.\n\n%%|bold{Конец хроники}"
+    long_word = "На полях летописец оставил одно слово: сверхдлинноесверхдлинноесверхдлинноесверхдлинноеслово."
+  }
+}

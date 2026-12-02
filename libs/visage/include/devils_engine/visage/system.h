@@ -58,6 +58,13 @@ struct input_snapshot_t {
 
 // со шрифтами нужно будет повозиться
 
+struct ui_text_effect {
+  float boldness = 0.0f;
+  float outline_width = 0.0f;
+  uint32_t outline_color = 0; // R8G8B8A8
+  float softness = 0.0f;
+};
+
 class system {
 public:
   using clock_t = std::chrono::steady_clock;
@@ -90,6 +97,10 @@ public:
   std::span<const uint8_t> indices() const noexcept;
   std::span<const gui_draw_command_t> commands() const noexcept;
 
+  // Use within one frame. The base font and atlas must outlive draw command conversion.
+  void push_font(const font_t* base, float size, const ui_text_effect& effect = {});
+  void pop_font();
+
   nk_context* ctx_native() const noexcept;
   nk_buffer* cmds_native() const noexcept;
 
@@ -99,7 +110,6 @@ private:
   // Lua-биндинги nk: регистрация — в конструкторе, реализация — методами (не лямбдами: одинаковые
   // сигнатуры лямбд одной функции делят метатаблицу __gc в sol2).
   void lua_push_font(const sol::object arg);
-  void lua_pop_font();
   void lua_style_default();
   void lua_style_from_table(const sol::table& colors);
   void lua_image(const visage::image& img, sol::optional<uint32_t> placement_flags, sol::optional<sol::table> color);

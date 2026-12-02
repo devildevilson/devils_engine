@@ -1,5 +1,6 @@
 #include "devils_engine/playground/render_resources.h"
 
+#include <utility>
 #include <vector>
 
 #include <devils_engine/demiurg/synchronous_loader.h>
@@ -14,13 +15,14 @@
 namespace devils_engine::playground {
 
 render_resources::render_resources(const std::filesystem::path& local, const std::filesystem::path& shared,
-                                   const std::initializer_list<std::string_view> text_directories)
+                                   const std::initializer_list<std::string_view> text_directories,
+                                   std::vector<std::pair<uint32_t, uint32_t>> overlay_charsets)
   : session_(local) {
   auto& registry = session_.registry();
   registry.register_type<painter::render_config_source>("render_config", "tavl");
   registry.register_type<painter::glsl_source_file>("shaders", "glsl");
   registry.register_type<painter::shader_source_file>("spv", "spv");
-  registry.register_type<painter::gpu_texture_resource, visage::font_resource>("fonts", "ttf");
+  registry.register_type<painter::gpu_texture_resource, visage::font_resource>("fonts", "ttf", std::move(overlay_charsets));
   session_.register_text("ui", "lua");
   for (const auto directory : text_directories) session_.register_text(std::string(directory));
   session_.parse({local, shared});
@@ -43,8 +45,7 @@ const std::string& render_resources::text(const std::string_view id) {
   return session_.text(id);
 }
 
-demiurg::resource_handle render_resources::load_overlay_font(painter::assets_base& assets) {
-  constexpr std::string_view id = "fonts/crimson.roman";
+demiurg::resource_handle render_resources::load_overlay_font(painter::assets_base& assets, const std::string_view id) {
   auto& registry = session_.registry();
   auto* font = registry.get<visage::font_resource>(id);
   if (font == nullptr) utils::error{}("playground overlay font '{}' is missing", id);

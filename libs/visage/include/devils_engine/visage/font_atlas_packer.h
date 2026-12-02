@@ -1,7 +1,6 @@
 #ifndef DEVILS_ENGINE_VISAGE_FONT_ATLAS_PACKER_H
 #define DEVILS_ENGINE_VISAGE_FONT_ATLAS_PACKER_H
 
-#include <initializer_list>
 #include <tuple>
 #include <utility>
 #include <cstddef>
@@ -32,7 +31,7 @@ public:
 
   struct config {
     utils::locale main_locale; // а как из локали чарсет получить? просто как будто самому задать
-    std::initializer_list<charset_range_t> charsets;
+    std::span<const charset_range_t> charsets;
     double max_corner_angle;
     double minimum_scale;
     double pixel_range;

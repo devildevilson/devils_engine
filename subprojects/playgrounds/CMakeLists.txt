@@ -31,3 +31,5 @@ add_subdirectory(PHY01_jolt_basics)
 add_subdirectory(PHY02_bounded_physics)
 add_subdirectory(PHY03_ragdoll)
 add_subdirectory(PHY04_reference_frames)
+
+add_subdirectory(LC01_localized_messages)

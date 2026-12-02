@@ -51,15 +51,6 @@ static void simple_free(nk_handle, void* old) {
   free(old);
 }
 
-// SDF-эффекты текста, кладутся в effect_arena (CPU-скретч). nk userdata команды = offset сюда.
-// convert запекает эти поля в gui_draw_command_t -> push-константа -> ui.frag. POD, 16 байт.
-struct ui_text_effect {
-  float boldness;
-  float outline_width;
-  uint32_t outline_color; // R8G8B8A8
-  float softness;
-};
-
 // Параметры image-эффектов (cooldown/mix), кладутся в тот же effect_arena; convert читает по ТИПУ
 // (из tex_id) и запекает в payload draw-команды. mask/comp — индексы в bindless tex[] (или RGBA8-цвет).
 struct ui_image_effect {
@@ -297,7 +288,7 @@ system::system(const font_t* default_font) : default_font(default_font), effect_
   // Меняет и размер (nk_style_push_font), и SDF-эффекты (через userdata = offset в effect_arena).
   sol::table nk_tbl = env["nk"];
   nk_tbl.set_function("push_font", &system::lua_push_font, this);
-  nk_tbl.set_function("pop_font", &system::lua_pop_font, this);
+  nk_tbl.set_function("pop_font", &system::pop_font, this);
 
   // Стилизация Nuklear (шаг 2c). Скрипт грузит тему из lua. style_default() — сброс к дефолту;
   // style_from_table{ text={r,g,b,a}, window=..., button=... } — тема из именованных цветов
@@ -397,8 +388,12 @@ void system::lua_push_font(const sol::object arg) {
     }
   }
 
-  // эффект в арену, offset -> userdata (его подхватят последующие text-команды)
-  auto* e = effect_arena.create<ui_text_effect>(eff);
+  push_font(base, size, eff);
+}
+
+void system::push_font(const font_t* base, const float size, const ui_text_effect& effect) {
+  // offset в арене передаётся через userdata последующим text-командам
+  auto* e = effect_arena.create<ui_text_effect>(effect);
   nk_handle h;
   h.id = int(effect_arena.offset_of(e));
   userdata_stack.push_back(ctx->userdata.id); // для восстановления на pop
@@ -406,7 +401,7 @@ void system::lua_push_font(const sol::object arg) {
   nk_style_push_font(ctx.get(), this->sized_font(base, size));
 }
 
-void system::lua_pop_font() {
+void system::pop_font() {
   nk_style_pop_font(ctx.get());
   if (!userdata_stack.empty()) {
     nk_handle h;

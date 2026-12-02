@@ -1,0 +1,2 @@
+{ name = ui_viewport, layout = [{ resource = ui_viewport_buffer, usage = uniform, stage = vertex }] }
+{ name = ui_textures, texture_count = 16, sampler_pool = [ui_linear], texture_stage = fragment }

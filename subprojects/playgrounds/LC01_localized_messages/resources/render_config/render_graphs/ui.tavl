@@ -1,0 +1,26 @@
+{
+  name = lc01_ui
+  startup = true
+  passes = [
+    {
+      name = lc01_preview
+      render_target = ui_target
+      subpasses = [
+        { scene_color = (undefined, clear) },
+        { scene_color = (color_attachment, store) },
+        { scene_color = (transfer_src, store) }
+      ]
+      steps = [draw_overlay]
+    },
+    {
+      name = lc01_present
+      wait_for = [swapchain_image]
+      subpasses = [
+        { scene_color = (transfer_src, store), swapchain_image = (transfer_dst, store) },
+        { scene_color = (color_attachment, store), swapchain_image = (present, store) }
+      ]
+      steps = [present_scene]
+    }
+  ]
+  present_source = swapchain_image
+}

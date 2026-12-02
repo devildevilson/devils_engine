@@ -59,6 +59,9 @@ if (NOT DEVILS_ENGINE_ARCH STREQUAL "OFF")
     PASS_REGULAR_EXPRESSION "processor lacks: [^\n]*avx")
 endif()
 
+devils_add_doctest(lyricist_test lyricist_test.cpp)
+target_link_libraries(lyricist_test PRIVATE devils_engine::lyricist_lua devils_engine::utils)
+
 devils_add_doctest(timeline_test timeline_test.cpp)
 target_link_libraries(timeline_test PRIVATE devils_engine::utils)
 

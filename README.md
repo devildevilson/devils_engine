@@ -38,6 +38,7 @@ Gameplay / simulation:
 Ресурсы и платформенные подсистемы:
 
 - `demiurg` - модульная система ресурсов и staged loading.
+- [`lyricist`](libs/lyricist/README.md) — компиляция каталогов локализации и форматирование сообщений.
 - `input` - GLFW окно, ввод, key names, Vulkan surface helpers.
 - `sound` - звук, сейчас основной путь через miniaudio.
 

@@ -1,0 +1,6 @@
+{
+  name = ui_material
+  shaders = { vertex = "preview.vert.glsl", fragment = "preview.frag.glsl" }
+  depth = { test = false, write = false, compare = always }
+  raster = { cull = none, front_face = cw, polygon = fill, line_width = 1.0 }
+}

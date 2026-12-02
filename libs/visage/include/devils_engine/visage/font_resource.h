@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <utility>
 #include <vector>
 
 #include <devils_engine/painter/gpu_texture_resource.h>
@@ -23,7 +24,8 @@ struct font_t;
 // (lua/хост достают через handle.get<font_resource>()).
 class font_resource : public painter::gpu_texture_resource {
 public:
-  font_resource();
+  using charset_range = std::pair<uint32_t, uint32_t>;
+  explicit font_resource(std::vector<charset_range> charsets = {});
   ~font_resource() override;
 
   font_t* font() const noexcept;
@@ -34,6 +36,7 @@ public:
   void unload_step(int32_t from, const utils::safe_handle_t& handle) override;
 
 private:
+  std::vector<charset_range> charsets_;
   std::vector<uint8_t> ttf_bytes;
   std::unique_ptr<font_t> font_ptr;
 };
