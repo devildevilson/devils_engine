@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <span>
 #include <vector>
 
 #include <devils_engine/resolve/resolve.h>
@@ -51,6 +52,33 @@ std::vector<test_item> seal_in_parallel(std::vector<test_item> input,
 }
 
 } // namespace
+
+TEST_CASE("resolve applies queued energy changes in semantic order per target [resolve][example]") {
+  // The consumer gives each request a stable root before recording it.
+  const std::array requests{
+    make_root(2, 1, -4),
+    make_root(3, 2, -2),
+    make_root(1, 1, 3),
+  };
+  const resolve::resolution_limits limits{.max_root_jobs = requests.size()};
+  resolve::frontier_state<test_item> turn;
+  REQUIRE(resolve::begin(turn, std::span<const test_item>{requests}, limits));
+
+  const std::span<const test_item> work = turn.current;
+  resolve::target_groups<test_item> groups;
+  groups.build(work);
+  std::array<int32_t, 3> energy{0, 2, 8};
+  thread::atomic_pool workers(2);
+  resolve::run_target_groups(workers, groups, work, [&energy](resolve::entity_key target, const test_item& item) {
+    // Each group writes only its own target. The consumer owns the energy rule.
+    energy[target] = std::max(int32_t{0}, energy[target] + item.payload.value);
+  });
+
+  CHECK(energy[1] == 1); // recharge before spend, even though spend arrived first
+  CHECK(energy[2] == 6);
+  REQUIRE(resolve::advance(turn, std::span<const test_item>{}, limits));
+  CHECK(turn.complete());
+}
 
 TEST_CASE("resolve journal restores semantic order after MT recording") {
   std::vector<test_item> input{
@@ -120,7 +148,7 @@ TEST_CASE("resolve journal overflow is a deterministic fault") {
   CHECK(next_instance == 10);
 }
 
-TEST_CASE("resolve frontier progression is host-paced and budgeted") {
+TEST_CASE("resolve frontier progression is host-paced and budgeted [resolve][example]") {
   std::array roots{make_root(2, 20, 2), make_root(1, 10, 1)};
   resolve::frontier_state<test_item> state;
   REQUIRE(resolve::begin(state, std::span<const test_item>{roots}, {}, 50));

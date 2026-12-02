@@ -1,6 +1,8 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <functional>
+#include <string>
 #include <vector>
 
 #include <doctest/doctest.h>
@@ -9,6 +11,7 @@
 #include "devils_engine/demiurg/module_system.h"
 #include "devils_engine/demiurg/resource_base.h"
 #include "devils_engine/demiurg/resource_loader.h"
+#include "devils_engine/demiurg/resource_path.h"
 #include "devils_engine/demiurg/resource_system.h"
 #include "devils_engine/demiurg/synchronous_loader.h"
 #include "devils_engine/utils/core.h"
@@ -90,6 +93,9 @@ public:
 
 class manifest_test_resource final : public demiurg::resource_interface {
 public:
+  explicit manifest_test_resource(size_t& destroyed) : destroyed(destroyed) {}
+  ~manifest_test_resource() override { ++destroyed; }
+
   std::string loaded_section;
 
   void load_cold(const utils::safe_handle_t&) override {
@@ -99,6 +105,9 @@ public:
   void load_warm(const utils::safe_handle_t&) override {}
   void unload_warm(const utils::safe_handle_t&) override {}
   void unload_hot(const utils::safe_handle_t&) override {}
+
+private:
+  size_t& destroyed;
 };
 
 class list_test_resource final : public demiurg::resource_interface {
@@ -107,6 +116,20 @@ public:
   void load_warm(const utils::safe_handle_t&) override {}
   void unload_warm(const utils::safe_handle_t&) override {}
   void unload_hot(const utils::safe_handle_t&) override {}
+};
+
+class text_config final : public demiurg::resource_interface {
+public:
+  text_config() {
+    set_flag(demiurg::resource_flags::warm_and_hot_same, true);
+  }
+
+  void load_cold(const utils::safe_handle_t&) override { text = module->load_text(path); }
+  void load_warm(const utils::safe_handle_t&) override {}
+  void unload_warm(const utils::safe_handle_t&) override { text.clear(); }
+  void unload_hot(const utils::safe_handle_t&) override {}
+
+  std::string text;
 };
 
 class direct_cold_unload_resource final : public demiurg::resource_interface {
@@ -137,6 +160,33 @@ public:
 
 } // namespace
 
+TEST_CASE("demiurg loads a relative config reference from a module [demiurg][example]") {
+  namespace fs = std::filesystem;
+  const auto root = fs::temp_directory_path() / "devils_engine_demiurg_config_example";
+  fs::create_directories(root / "core" / "scenes" / "shared");
+  {
+    std::ofstream config(root / "core" / "scenes" / "shared" / "player.v2.tavl");
+    REQUIRE(config.good());
+    config << "speed = 5\n";
+  }
+
+  demiurg::module_system modules(root.generic_string() + "/");
+  modules.load_modules({demiurg::module_system::list_entry{"core/", "", ""}});
+  demiurg::resource_system resources;
+  resources.register_type<text_config>("scenes/shared", "tavl");
+  resources.parse_resources(&modules);
+
+  const auto id = demiurg::absolute_resource_path("scenes/intro/scene", "../shared/player.v2");
+  CHECK(id == "scenes/shared/player.v2");
+  const auto config = resources.handle(id);
+  REQUIRE(config.get<text_config>() != nullptr);
+  demiurg::synchronous_loader loader;
+  loader.load(config.get<text_config>());
+  CHECK(resources.require<text_config>(id, "player settings").text == "speed = 5\n");
+
+  fs::remove_all(root);
+}
+
 TEST_CASE("resource_system does not instantiate shadowed module resources [demiurg]") {
   namespace fs = std::filesystem;
 
@@ -155,8 +205,9 @@ TEST_CASE("resource_system does not instantiate shadowed module resources [demiu
   modules.load_modules({demiurg::module_system::list_entry{"high/", "", ""},
                         demiurg::module_system::list_entry{"low/", "", ""}});
 
+  size_t destroyed = 0;
   demiurg::resource_system resources;
-  resources.register_type<manifest_test_resource>("textures", "png,meta");
+  resources.register_type<manifest_test_resource>("textures", "png,meta", std::ref(destroyed));
   resources.parse_resources(&modules);
 
   auto* grass = resources.get("textures/grass");
@@ -173,6 +224,15 @@ TEST_CASE("resource_system does not instantiate shadowed module resources [demiu
   CHECK(supplementary->path == "textures/grass.meta");
   CHECK(supplementary->module == grass->module);
   CHECK(supplementary->supplementary_next(grass) == nullptr);
+
+  resources.clear();
+  CHECK(destroyed == 2);
+  CHECK(resources.all_resources_count() == 0);
+  std::vector<manifest_test_resource*> by_type;
+  CHECK(resources.filter_typed("textures", by_type) == 0);
+
+  resources.parse_resources(&modules);
+  CHECK(resources.filter_typed("textures", by_type) == 2);
 
   fs::remove_all(root);
 }
@@ -413,7 +473,7 @@ TEST_CASE("resource_system resolves stable resource handles by hashed logical id
   fs::remove_all(root);
 }
 
-TEST_CASE("resource_system publishes typed subresources with an owner dependency [demiurg]") {
+TEST_CASE("resource_system publishes typed subresources with an owner dependency [demiurg][example]") {
   namespace fs = std::filesystem;
   const auto root = fs::temp_directory_path() / "devils_engine_demiurg_subresource_test";
   fs::create_directories(root / "core" / "configs");

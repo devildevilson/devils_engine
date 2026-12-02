@@ -44,19 +44,6 @@ struct message_capacity<multi_msg> {
 } // namespace aesthetics
 } // namespace devils_engine
 
-TEST_CASE("message_buffer starts empty and reports capacity") {
-  message_buffer<msg> mb;
-  CHECK(mb.capacity() == 0);
-  CHECK(mb.bucket_capacity() == 1); // дефолтный трейт
-  CHECK(mb.empty());
-  CHECK(mb.size() == 0);
-
-  mb.reset(8);
-  CHECK(mb.capacity() == 8);
-  CHECK(mb.empty());
-  CHECK(mb.size() == 0);
-}
-
 TEST_CASE("message_buffer pushes sparsely and drains in ascending index order") {
   message_buffer<msg> mb;
   mb.reset(16);

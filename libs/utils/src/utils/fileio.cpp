@@ -1,4 +1,5 @@
 #include <filesystem>
+#include <utility>
 
 #include "core.h"
 #include "fileio.h"
@@ -22,6 +23,25 @@ std::expected<void, read_error> check_regular(const std::string& path) {
     return std::unexpected(read_error::not_regular);
   }
   return {};
+}
+
+bool write_bytes(const void* data, size_t size, const std::string& path, type mode, std::ios::openmode disposition) noexcept {
+  if (!std::in_range<std::streamsize>(size)) {
+    return false;
+  }
+  auto flags = std::ios::out | disposition;
+  if (mode == type::binary) {
+    flags |= std::ios::binary;
+  }
+  std::ofstream file(path, flags);
+  if (!file) {
+    return false;
+  }
+  if (size != 0) {
+    file.write(static_cast<const char*>(data), static_cast<std::streamsize>(size));
+  }
+  file.close();
+  return static_cast<bool>(file);
 }
 
 } // namespace
@@ -80,103 +100,43 @@ std::expected<std::string, read_error> read_text(const std::string& path) {
 }
 
 bool write(const std::span<char>& bytes, const std::string& path, const enum type type) noexcept {
-  const auto flags = type == type::binary ? std::ios::out | std::ios::binary | std::ios::trunc : std::ios::out | std::ios::trunc;
-  std::ofstream file(path, flags);
-  if (!file) {
-    return false;
-  }
-  file.write(bytes.data(), bytes.size());
-  return true;
+  return write_bytes(bytes.data(), bytes.size(), path, type, std::ios::trunc);
 }
 
 bool write(const std::span<uint8_t>& bytes, const std::string& path, const enum type type) noexcept {
-  const auto flags = type == type::binary ? std::ios::out | std::ios::binary | std::ios::trunc : std::ios::out | std::ios::trunc;
-  std::ofstream file(path, flags);
-  if (!file) {
-    return false;
-  }
-  file.write(reinterpret_cast<const char*>(bytes.data()), bytes.size());
-  return true;
+  return write_bytes(bytes.data(), bytes.size(), path, type, std::ios::trunc);
 }
 
 bool write(const std::string& bytes, const std::string& path, const enum type type) noexcept {
-  const auto flags = type == type::binary ? std::ios::out | std::ios::binary | std::ios::trunc : std::ios::out | std::ios::trunc;
-  std::ofstream file(path, flags);
-  if (!file) {
-    return false;
-  }
-  file << bytes;
-  return true;
+  return write_bytes(bytes.data(), bytes.size(), path, type, std::ios::trunc);
 }
 
 bool write(const std::span<const char>& bytes, const std::string& path, const enum type type) noexcept {
-  const auto flags = type == type::binary ? std::ios::out | std::ios::binary | std::ios::trunc : std::ios::out | std::ios::trunc;
-  std::ofstream file(path, flags);
-  if (!file) {
-    return false;
-  }
-  file.write(bytes.data(), bytes.size());
-  return true;
+  return write_bytes(bytes.data(), bytes.size(), path, type, std::ios::trunc);
 }
 
 bool write(const std::span<const uint8_t>& bytes, const std::string& path, const enum type type) noexcept {
-  const auto flags = type == type::binary ? std::ios::out | std::ios::binary | std::ios::trunc : std::ios::out | std::ios::trunc;
-  std::ofstream file(path, flags);
-  if (!file) {
-    return false;
-  }
-  file.write(reinterpret_cast<const char*>(bytes.data()), bytes.size());
-  return true;
+  return write_bytes(bytes.data(), bytes.size(), path, type, std::ios::trunc);
 }
 
 bool append(const std::span<char>& bytes, const std::string& path, const enum type type) noexcept {
-  const auto flags = type == type::binary ? std::ios::out | std::ios::binary | std::ios::app : std::ios::out | std::ios::app;
-  std::ofstream file(path, flags);
-  if (!file) {
-    return false;
-  }
-  file.write(bytes.data(), bytes.size());
-  return true;
+  return write_bytes(bytes.data(), bytes.size(), path, type, std::ios::app);
 }
 
 bool append(const std::span<uint8_t>& bytes, const std::string& path, const enum type type) noexcept {
-  const auto flags = type == type::binary ? std::ios::out | std::ios::binary | std::ios::app : std::ios::out | std::ios::app;
-  std::ofstream file(path, flags);
-  if (!file) {
-    return false;
-  }
-  file.write(reinterpret_cast<const char*>(bytes.data()), bytes.size());
-  return true;
+  return write_bytes(bytes.data(), bytes.size(), path, type, std::ios::app);
 }
 
 bool append(const std::string& bytes, const std::string& path, const enum type type) noexcept {
-  const auto flags = type == type::binary ? std::ios::out | std::ios::binary | std::ios::app : std::ios::out | std::ios::app;
-  std::ofstream file(path, flags);
-  if (!file) {
-    return false;
-  }
-  file << bytes;
-  return true;
+  return write_bytes(bytes.data(), bytes.size(), path, type, std::ios::app);
 }
 
 bool append(const std::span<const char>& bytes, const std::string& path, const enum type type) noexcept {
-  const auto flags = type == type::binary ? std::ios::out | std::ios::binary | std::ios::app : std::ios::out | std::ios::app;
-  std::ofstream file(path, flags);
-  if (!file) {
-    return false;
-  }
-  file.write(bytes.data(), bytes.size());
-  return true;
+  return write_bytes(bytes.data(), bytes.size(), path, type, std::ios::app);
 }
 
 bool append(const std::span<const uint8_t>& bytes, const std::string& path, const enum type type) noexcept {
-  const auto flags = type == type::binary ? std::ios::out | std::ios::binary | std::ios::app : std::ios::out | std::ios::app;
-  std::ofstream file(path, flags);
-  if (!file) {
-    return false;
-  }
-  file.write(reinterpret_cast<const char*>(bytes.data()), bytes.size());
-  return true;
+  return write_bytes(bytes.data(), bytes.size(), path, type, std::ios::app);
 }
 
 bool create_directory(const std::string& path) {

@@ -396,15 +396,6 @@ private:
     const uint32_t idx = base::alloc(p, std::forward<U>(payload));
     const cell_coord c = cell_of(p);
     link_to_cell(c, idx);
-    if (base::size() == 1) {
-      occ_min_ = c;
-      occ_max_ = c;
-    } else {
-      for (int i = 0; i < Dim; ++i) {
-        occ_min_[i] = std::min(occ_min_[i], c[i]);
-        occ_max_[i] = std::max(occ_max_[i], c[i]);
-      }
-    }
     return base::handle_of(idx);
   }
 
@@ -433,9 +424,18 @@ private:
   }
   void link_to_cell(const cell_coord& c, const uint32_t idx) {
     // try_emplace инициализирует голову НОВОЙ ячейки в -1 (operator[] дал бы 0 = валидный индекс!).
+    const bool first_cell = heads_.empty();
     auto [it, inserted] = heads_.try_emplace(c, int32_t(-1));
-    static_cast<void>(inserted);
     base::link_front(it->second, idx);
+    if (first_cell) {
+      occ_min_ = c;
+      occ_max_ = c;
+    } else if (inserted) {
+      for (int i = 0; i < Dim; ++i) {
+        occ_min_[i] = std::min(occ_min_[i], c[i]);
+        occ_max_[i] = std::max(occ_max_[i], c[i]);
+      }
+    }
   }
   void unlink_from_cell(const cell_coord& c, const uint32_t idx) {
     const auto it = heads_.find(c);

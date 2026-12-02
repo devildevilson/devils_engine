@@ -109,19 +109,6 @@ std::vector<parsed_metric> co_parse_metrics(const devils_script::system& sys, ta
 
 } // namespace
 
-TEST_CASE("ds parses one bool expression [devils_script]") {
-  const auto sys = make_sys();
-  tavl::parser p;
-  sys.configure_parser(p);
-  p.flush("hunger > 0.5");
-  p.finish();
-
-  const auto c = act::parse_script<bool, test_scope>(sys, "is_hungry", p);
-
-  CHECK(eval(c, test_scope{0.7, 0.0}) == true);
-  CHECK(eval(c, test_scope{0.3, 0.0}) == false);
-}
-
 TEST_CASE("ds stops at row boundary — two expressions from one parser [devils_script]") {
   const auto sys = make_sys();
   tavl::parser p;

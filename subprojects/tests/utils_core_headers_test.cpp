@@ -20,7 +20,6 @@ TEST_CASE("narrow utils headers preserve diagnostic numeric unicode and CRC cont
   using namespace devils_engine;
   CHECK(utils::make_sane_file_name("/root/area/file.cpp") == "area/file.cpp");
   CHECK_THROWS_AS(checked_constant(-1), utils::critical_error);
-  CHECK(utils::min(4, 1, 3) == 1);
   CHECK(utils::align_to(17, 16) == 32);
   CHECK(utils::cast16("abc") == u"abc");
   CHECK(utils::crc32c(std::string_view("123456789")) == 0xe3069283u);

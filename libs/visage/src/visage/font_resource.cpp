@@ -17,6 +17,8 @@ font_resource::font_resource() {
   set_flag(demiurg::resource_flags::binary, true);
 }
 
+font_resource::~font_resource() = default;
+
 font_t* font_resource::font() const noexcept {
   return font_ptr.get();
 }

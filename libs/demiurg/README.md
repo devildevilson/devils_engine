@@ -15,6 +15,11 @@ resource loader.
 модулей, а gameplay/render/sound слои дальше держат handles и запрашивают
 состояние через `resource_loader`.
 
+## Примеры API в тестах
+
+- Разрешить относительную ссылку, загрузить CPU-ресурс через `synchronous_loader` и получить его через `require<T>`. [Загрузка из модуля](../../subprojects/tests/demiurg_resource_loader_test.cpp#L163)
+- Опубликовать субресурс с зависимостью от владельца и получить его через handle по ID с селектором. [Публикация субресурса](../../subprojects/tests/demiurg_resource_loader_test.cpp#L476)
+
 ## Основные Понятия
 
 В `demiurg` есть четыре центральных сущности:
@@ -201,8 +206,7 @@ test.mesh
 
 - зарегистрированные типы ресурсов;
 - список активных ресурсов `resources`;
-- список всех созданных resource objects `all_resources`;
-- per-type allocator'ы;
+- владеющий вектор всех созданных объектов ресурсов `all_resources`;
 - per-type exemplary list.
 
 Основные операции:
@@ -228,8 +232,8 @@ test.mesh
 - `exemplary` - список всех ресурсов одного registered type.
 
 Итоговый `resources` содержит по одному активному resource pointer на id.
-`all_resources` содержит все созданные варианты, включая replacement и
-supplementary entries.
+`all_resources` хранит все созданные варианты в `std::unique_ptr<resource_interface>`,
+включая replacement и supplementary entries. `clear()` очищает индексы и уничтожает объекты.
 
 `append_resources()` добавляет ресурсы в уже существующий registry без полного
 пересчета override-цепочек. Это рассчитано на отдельные подреестры без
@@ -443,7 +447,7 @@ JSON runtime fallback удалён. Миграция выполняется яв
 - читать из модуля binary/text данные;
 - регистрировать resource types с именем и набором расширений;
 - выводить тип ресурса из сегмента пути и расширения;
-- создавать typed resource objects через per-type allocator;
+- создавать typed resource objects и владеть ими через `std::unique_ptr`;
 - строить sorted registry ресурсов;
 - возвращать ресурс по id и typed id;
 - искать ресурсы по prefix или substring;

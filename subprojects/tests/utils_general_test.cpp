@@ -1,5 +1,8 @@
 #include "devils_engine/utils/numeric.h"
+#include <array>
 #include <cmath>
+#include <cstdint>
+#include <string_view>
 #include <utility>
 #include <algorithm>
 #include <memory>
@@ -14,17 +17,157 @@
 #include "devils_engine/mood/system.h"
 #include "devils_engine/utils/aabb_tree.h"
 #include "devils_engine/utils/block_allocator.h"
+#include "devils_engine/utils/compression.h"
 #include "devils_engine/utils/core.h"
+#include "devils_engine/utils/dice.h"
 #include "devils_engine/utils/easing.h"
+#include "devils_engine/utils/error.h"
 #include "devils_engine/utils/inherited.h"
 #include "devils_engine/utils/geometry.h"
 #include "devils_engine/utils/grid.h"
 #include "devils_engine/utils/kd_tree.h"
 #include "devils_engine/utils/list.h"
+#include "devils_engine/utils/prng.h"
+#include "devils_engine/utils/safe_handle.h"
+#include "devils_engine/utils/stack_allocator.h"
+#include "devils_engine/utils/string_id.h"
 #include "devils_engine/utils/string-utils.hpp"
 #include "devils_engine/utils/type_traits.h" // template_string_concat / template_string_cat
+#include "devils_engine/utils/unicode.h"
 
 using namespace devils_engine;
+
+TEST_CASE("safe_handle passes a borrowed context to a resource stage [utils::safe_handle][example]") {
+  struct upload_context {
+    std::vector<uint32_t> uploaded_ids;
+  };
+  struct decode_context {};
+
+  const auto upload = [](const utils::safe_handle_t& context, uint32_t resource_id) {
+    context.get<upload_context>()->uploaded_ids.push_back(resource_id);
+  };
+
+  upload_context uploads;
+  // The caller owns the context and keeps it alive until the stage returns.
+  const utils::safe_handle_t context(&uploads);
+  upload(context, 17);
+  CHECK(uploads.uploaded_ids == std::vector<uint32_t>{17});
+
+  decode_context decoder;
+  CHECK_THROWS_AS(upload(utils::safe_handle_t(&decoder), 23), utils::critical_error);
+  CHECK(uploads.uploaded_ids == std::vector<uint32_t>{17});
+}
+
+TEST_CASE("derive reproducible random streams for named generation steps [utils::prng][example]") {
+  using generator = utils::xoshiro256starstar;
+  constexpr uint64_t world_seed = 42;
+  const auto random_for = [](uint64_t seed, std::string_view step) {
+    return generator::init(utils::mix(seed, utils::string_hash(step)));
+  };
+
+  auto layout = random_for(world_seed, "layout");
+  auto decoration = random_for(world_seed, "decoration");
+  const auto initial_layout = generator::value(layout);
+  CHECK(initial_layout != generator::value(decoration));
+  const auto first_room = utils::dice(20, layout);
+  CHECK(generator::value(layout) != initial_layout);
+  const auto decoration_index = utils::interval(4, decoration);
+  const auto second_room = utils::dice(20, layout);
+  CHECK(decoration_index < 4);
+  CHECK(first_room >= 1);
+  CHECK(first_room <= 20);
+
+  auto replay = random_for(world_seed, "layout");
+  CHECK(utils::dice(20, replay) == first_room);
+  CHECK(utils::dice(20, replay) == second_room);
+}
+
+TEST_CASE("store an arena offset for a frame-local command [utils::stack_allocator][example]") {
+  struct draw_command {
+    uint32_t mesh_id;
+    uint32_t instance_count;
+  };
+
+  utils::stack_allocator frame(128, 16);
+  frame.create<draw_command>(7u, 1u);
+  const auto* command = frame.create<draw_command>(11u, 3u);
+  const auto offset = frame.offset_of(command);
+
+  // A consumer can resolve the offset while this frame's arena is live.
+  const auto& published = frame;
+  const auto* resolved = static_cast<const draw_command*>(published.at(offset));
+  CHECK(resolved->mesh_id == 11);
+  CHECK(resolved->instance_count == 3);
+
+  frame.clear();
+  const auto* next_frame = frame.create<draw_command>(19u, 2u);
+  CHECK(frame.offset_of(next_frame) == 0);
+}
+
+TEST_CASE("find the nearest available spawn point within a radius [utils::kd_tree][example]") {
+  struct spawn_point {
+    std::string_view name;
+    bool available;
+  };
+
+  utils::kd_tree<spawn_point> spawns;
+  spawns.insert({1, 0}, {"blocked", false});
+  spawns.insert({3, 0}, {"gate", true});
+  spawns.insert({8, 0}, {"tower", true});
+  spawns.build();
+
+  const auto is_available = [](const spawn_point& point) { return point.available; };
+  const auto* nearest = spawns.nearest({0, 0}, 5.0f, is_available);
+  REQUIRE(nearest != nullptr);
+  CHECK(nearest->payload.name == "gate");
+  CHECK(spawns.nearest({0, 0}, 2.0f, is_available) == nullptr);
+}
+
+TEST_CASE("update a moving entity in a radius query [utils::hash_grid][example]") {
+  using point = std::array<float, 2>;
+  utils::hash_grid<uint32_t, point> entities(2.0f);
+  entities.insert({6, 0}, 12u);
+  const auto scout = entities.insert({4, 0}, 7u);
+  const utils::geom::sphere<point, 2> sight{{0, 0}, 1.5f};
+
+  const auto nearby = [&] {
+    std::vector<uint32_t> ids;
+    entities.query(sight, [&](uint32_t id) { ids.push_back(id); });
+    return ids;
+  };
+
+  CHECK(nearby().empty());
+  entities.update(scout, {1, 0});
+  CHECK(nearby() == std::vector<uint32_t>{7});
+  entities.remove(scout);
+  CHECK(nearby().empty());
+}
+
+TEST_CASE("compress a chunk and restore it into a fixed-size buffer [utils::compression][example]") {
+  std::vector<uint8_t> terrain(256, 0); // one byte per cell
+  terrain[17] = 3;
+  terrain[42] = 5;
+
+  const auto packed = utils::compress(terrain, utils::compression_level::fast);
+  REQUIRE_FALSE(packed.empty());
+
+  // The chunk layout already specifies how many bytes the decoder may write.
+  std::vector<uint8_t> restored(terrain.size());
+  const auto written = utils::decompress(packed.data(), packed.size(), restored.data(), restored.size());
+  REQUIRE(written == restored.size());
+  CHECK(restored == terrain);
+
+  std::array<uint8_t, 32> short_buffer{};
+  CHECK(utils::decompress(packed.data(), packed.size(), short_buffer.data(), short_buffer.size()) == SIZE_MAX);
+}
+
+TEST_CASE("round-trip a UTF-16 label through UTF-8 [utils::unicode][example]") {
+  constexpr std::u16string_view label = u"Save \U0001f4be";
+  const auto utf8 = utils::cast(label);
+
+  CHECK(utf8 == "Save \xf0\x9f\x92\xbe");
+  CHECK(utils::cast16(utf8) == label);
+}
 
 enum list_values {
   list_type_1,
@@ -37,8 +180,7 @@ struct list_test_2_t : public utils::ring::list<list_test_2_t, list_type_2>, pub
 
 struct list_test4_t : public utils::forw::list<list_test4_t, list_type_1> {};
 
-TEST_CASE("template_string compile-time concat [utils][template_string]") {
-  using namespace devils_engine;
+namespace {
   // consteval конкат — проверяем в constant-expression (годность для NTTP).
   constexpr auto ab = utils::template_string_concat(utils::template_string_t("add_"), utils::template_string_t("strength"));
   static_assert(ab.sv() == std::string_view("add_strength"));
@@ -47,9 +189,7 @@ TEST_CASE("template_string compile-time concat [utils][template_string]") {
   constexpr auto three = utils::template_string_cat(
     utils::template_string_t("a"), utils::template_string_t("bc"), utils::template_string_t("def"));
   static_assert(three.sv() == std::string_view("abcdef"));
-  CHECK(ab.sv() == "add_strength");
-  CHECK(three.sv() == "abcdef");
-}
+} // namespace
 
 TEST_CASE("Single and double linked lists [list]") {
   SUBCASE("ring list usage") {
@@ -184,11 +324,11 @@ struct basic_struct {
   }
 };
 
-TEST_CASE("Block allocator tests [block_allocator]") {
-  const size_t overall_size = 4 * 1024 * 1024; // 4KB
+TEST_CASE_TEMPLATE("Block allocator tests [block_allocator]", Allocator, utils::block_allocator, utils::block_allocator_mt) {
+  const size_t overall_size = 4 * 1024 * 1024;
   const size_t block_size = 256;
   const size_t alignment = 16;
-  utils::block_allocator al(overall_size, block_size, alignment);
+  Allocator al(overall_size, block_size, alignment);
 
   // utility
   REQUIRE(al.alignment() == alignment);
@@ -206,11 +346,22 @@ TEST_CASE("Block allocator tests [block_allocator]") {
   REQUIRE(al.compute_full_size() == al.size());
 
   {
-    auto ptr = al.create<basic_struct>(4); // placement new
+    auto ptr = al.template create<basic_struct>(4); // placement new
     REQUIRE(ptr->a == 4);
     al.destroy(ptr);
     // dont use pointers after they being destructed
   }
+
+  Allocator moved(std::move(al));
+  REQUIRE(al.compute_full_size() == 0);
+  REQUIRE(moved.compute_full_size() == moved.size());
+  al.free(al.allocate());
+
+  moved.clear();
+  REQUIRE(moved.compute_full_size() == 0);
+  auto* ptr = moved.template create<basic_struct>(5);
+  REQUIRE(ptr->a == 5);
+  moved.destroy(ptr);
 }
 
 TEST_CASE("Mood system tests [mood::system]") {

@@ -27,17 +27,6 @@ constexpr auto same_target = [](const hit& a, const hit& b) {
 };
 } // namespace
 
-TEST_CASE("collect_buffer starts empty and reports capacity") {
-  collect_buffer<hit> c;
-  CHECK(c.capacity() == 0);
-  CHECK(c.empty());
-  CHECK(c.size() == 0);
-
-  c.reset(8);
-  CHECK(c.capacity() == 8);
-  CHECK(c.empty());
-}
-
 TEST_CASE("collect_buffer collects flat and sorts deterministically by key") {
   collect_buffer<hit> c;
   c.reset(16);

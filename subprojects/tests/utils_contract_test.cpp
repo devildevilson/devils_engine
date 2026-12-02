@@ -1,6 +1,8 @@
 #include "devils_engine/utils/numeric.h"
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <barrier>
 #include <bit>
 #include <cstddef>
 #include <cstdint>
@@ -10,6 +12,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -23,6 +26,7 @@
 #include "devils_engine/utils/fileio.h"
 #include "devils_engine/utils/hash.h"
 #include "devils_engine/utils/memory_pool.h"
+#include "devils_engine/utils/root.h"
 #include "devils_engine/utils/stack_allocator.h"
 #include "devils_engine/utils/string_id.h"
 #include "devils_engine/utils/type_traits.h"
@@ -141,7 +145,7 @@ TEST_CASE("murmur3 hashes canonical binary bytes [utils::hash]") {
     utils::murmur_hash3_32(std::string_view{chars.data(), chars.size()}));
 }
 
-TEST_CASE("numbers and strings have one type name on every compiler [utils::type_traits]") {
+namespace {
   // Из этих имён строятся идентичности (id компонентов, хеши схем), поэтому они обязаны совпадать
   // у GCC ("long unsigned int") и MSVC ("unsigned __int64").
   static_assert(utils::type_name<uint64_t>() == "uint64_t");
@@ -167,10 +171,10 @@ TEST_CASE("numbers and strings have one type name on every compiler [utils::type
   // является псевдонимом фиксированной ширины, иначе у двух типов был бы один type_id.
   static_assert(utils::type_id<long>() != utils::type_id<long long>());
   static_assert(utils::type_id<int>() != utils::type_id<long>());
-}
+} // namespace
 
-TEST_CASE("string_pool keeps stable dense ids and supports lookup [utils::string_id]") {
-  utils::string_pool<1002> pool;
+TEST_CASE("string_pool keeps stable dense ids and supports lookup [utils::string_id][example]") {
+  utils::string_pool<> pool;
 
   CHECK(pool.empty());
   const auto grass = pool.reg("grass");
@@ -310,28 +314,72 @@ TEST_CASE("stack_allocator_mt does not consume capacity on failed allocation [ut
   CHECK(allocator.allocated_size() == 32);
 }
 
-TEST_CASE("fixed_pool_mt returns nullptr when exhausted and reuses freed blocks [utils::fixed_pool_mt]") {
-  utils::fixed_pool_mt pool(64, 16, 16);
-  std::vector<void*> blocks;
+TEST_CASE("fixed_pool_mt issues only complete aligned blocks [utils::fixed_pool_mt]") {
+  utils::fixed_pool_mt pool(24, 16, 8);
+  auto* block = static_cast<std::byte*>(pool.allocate());
+  REQUIRE(block != nullptr);
+  CHECK(reinterpret_cast<std::uintptr_t>(block) % 8 == 0);
+  REQUIRE(pool.allocate() == nullptr);
+  std::fill_n(block, pool.block_size(), std::byte{42});
+  pool.free(block);
+  CHECK(pool.allocate() == block);
 
-  for (size_t i = 0; i < 4; ++i) {
-    auto* block = pool.allocate();
+  utils::fixed_pool_mt partial(8, 16, 8);
+  CHECK(partial.allocate() == nullptr);
+
+  utils::fixed_pool_mt small(16, 1, 1);
+  auto* first = small.allocate();
+  REQUIRE(first != nullptr);
+  CHECK(small.block_size() >= sizeof(void*));
+  CHECK(reinterpret_cast<std::uintptr_t>(first) % alignof(void*) == 0);
+}
+
+TEST_CASE("fixed_pool_mt preserves exclusive ownership during concurrent reuse [utils::fixed_pool_mt]") {
+  constexpr size_t block_count = 8;
+  constexpr size_t block_size = 64;
+  utils::fixed_pool_mt pool(block_count * block_size, block_size, 16);
+  std::array<void*, block_count> blocks;
+  for (auto& block : blocks) {
+    block = pool.allocate();
     REQUIRE(block != nullptr);
-    CHECK(reinterpret_cast<std::uintptr_t>(block) % 16 == 0);
-    blocks.push_back(block);
   }
+  for (auto* block : blocks) pool.free(block);
 
+  std::array<std::atomic<bool>, block_count> in_use{};
+  std::atomic<bool> failed = false;
+  std::barrier start(static_cast<std::ptrdiff_t>(block_count));
+  std::array<std::jthread, block_count> workers;
+  for (auto& worker : workers) {
+    worker = std::jthread([&] {
+      start.arrive_and_wait();
+      for (size_t i = 0; i < 20'000 && !failed.load(); ++i) {
+        auto* block = pool.allocate();
+        const auto found = std::find(blocks.begin(), blocks.end(), block);
+        if (found == blocks.end()) {
+          failed.store(true);
+          return;
+        }
+        auto& owned = in_use[found - blocks.begin()];
+        if (owned.exchange(true)) {
+          failed.store(true);
+          return;
+        }
+        if (i % 64 == 0) std::this_thread::yield();
+        owned.store(false);
+        pool.free(block);
+      }
+    });
+  }
+  for (auto& worker : workers) worker.join();
+  REQUIRE_FALSE(failed.load());
+
+  for (size_t i = 0; i < block_count; ++i) {
+    auto* block = pool.allocate();
+    const auto found = std::find(blocks.begin(), blocks.end(), block);
+    REQUIRE(found != blocks.end());
+    CHECK_FALSE(in_use[found - blocks.begin()].exchange(true));
+  }
   CHECK(pool.allocate() == nullptr);
-
-  pool.free(blocks.back());
-  blocks.pop_back();
-  auto* reused = pool.allocate();
-  REQUIRE(reused != nullptr);
-  blocks.push_back(reused);
-
-  for (auto* block : blocks) {
-    pool.free(block);
-  }
 }
 
 TEST_CASE("fixed_pool_mt create rejects objects that do not fit the block contract [utils::fixed_pool_mt]") {
@@ -353,6 +401,22 @@ TEST_CASE("fixed_pool_mt create rejects objects that do not fit the block contra
   CHECK(alignment_pool.allocate() != nullptr);
 }
 
+#if defined(__linux__)
+TEST_CASE("file_io write and append report output failures [utils::fileio]") {
+  if (!std::filesystem::exists("/dev/full")) {
+    MESSAGE("skipped without /dev/full");
+    return;
+  }
+
+  const std::string small = "x";
+  const std::string large(65'536, 'x');
+  CHECK_FALSE(file_io::write(small, "/dev/full"));
+  CHECK_FALSE(file_io::write(large, "/dev/full"));
+  CHECK_FALSE(file_io::append(small, "/dev/full"));
+  CHECK_FALSE(file_io::append(large, "/dev/full"));
+}
+#endif
+
 TEST_CASE("file_io::read names why a file was not read [utils::fileio]") {
   namespace fs = std::filesystem;
 
@@ -373,6 +437,11 @@ TEST_CASE("file_io::read names why a file was not read [utils::fileio]") {
   const auto as_chars = file_io::read<char>(file);
   REQUIRE(as_chars.has_value());
   CHECK(std::string(as_chars->begin(), as_chars->end()) == bytes);
+  REQUIRE(file_io::append(std::span<const char>(bytes), file));
+  REQUIRE(file_io::append(std::span<const char>{}, file));
+  const auto appended = file_io::read<char>(file);
+  REQUIRE(appended.has_value());
+  CHECK(std::string(appended->begin(), appended->end()) == bytes + bytes);
   CHECK(file_io::read<uint8_t>(empty).value().empty()); // пустой файл — годные 0 байт, не ошибка
   CHECK(file_io::read_text(empty) == std::string());
 
@@ -390,36 +459,40 @@ TEST_CASE("file_io::read names why a file was not read [utils::fileio]") {
   fs::remove_all(root);
 }
 
-TEST_CASE("atomic file transaction replaces only at commit [utils::atomic_file]") {
+TEST_CASE("atomic file transaction replaces only at commit [utils::atomic_file][example]") {
   namespace fs = std::filesystem;
 
-  const auto root = fs::temp_directory_path() / "devils_engine_atomic_file_commit_test";
-  const auto target = root / "settings.tavl";
-  fs::remove_all(root);
-  fs::create_directories(root);
-  REQUIRE(file_io::write(std::string("old"), target.generic_string()));
+  const auto directory = fs::temp_directory_path() / "devils_engine_atomic_file_commit_test";
+  fs::remove_all(directory);
+  fs::create_directories(directory);
 
-  auto transaction = file_io::atomic_file_transaction::begin(target.generic_string());
+  const auto root = utils::root::open(directory.generic_string());
+  REQUIRE(root.has_value());
+  const auto target = root->resolve("settings.tavl");
+  REQUIRE(target.has_value());
+  REQUIRE(file_io::write(std::string("old"), *target));
+
+  auto transaction = file_io::atomic_file_transaction::begin(*target);
   REQUIRE(transaction.has_value());
   CHECK(transaction->active());
   CHECK_FALSE(transaction->committed());
   REQUIRE(transaction->write("new ").has_value());
   REQUIRE(transaction->write("content").has_value());
-  CHECK(file_io::read_text(target.generic_string()) == "old");
-  CHECK(fs::exists(target.generic_string() + ".tmp"));
+  CHECK(file_io::read_text(*target) == "old");
+  CHECK(fs::exists(*target + ".tmp"));
 
   REQUIRE(transaction->commit().has_value());
   CHECK_FALSE(transaction->active());
   CHECK(transaction->committed());
-  CHECK(file_io::read_text(target.generic_string()) == "new content");
-  CHECK_FALSE(fs::exists(target.generic_string() + ".tmp"));
+  CHECK(file_io::read_text(*target) == "new content");
+  CHECK_FALSE(fs::exists(*target + ".tmp"));
 
   const auto second_commit = transaction->commit();
   REQUIRE_FALSE(second_commit.has_value());
   CHECK(second_commit.error().stage == file_io::atomic_file_stage::invalid_state);
   CHECK(second_commit.error().replacement_committed);
 
-  fs::remove_all(root);
+  fs::remove_all(directory);
 }
 
 TEST_CASE("aborted atomic file transaction preserves destination [utils::atomic_file]") {

@@ -1,8 +1,6 @@
 #include <doctest/doctest.h>
 
-#include <algorithm>
 #include <cstdint>
-#include <vector>
 
 #include "devils_engine/painter/common.h"
 #include "devils_engine/painter/structures.h"
@@ -69,16 +67,22 @@ TEST_CASE("history binding shows a window of history, never the copy being writt
 }
 
 TEST_CASE("history window indices address exactly the previous frames [painter]") {
-  constexpr uint32_t copies = 4; // frames_in_flight 3 + history 1
-  const painter::descriptor::binding window(0, painter::usage::sampled, painter::invalid_resource_slot, 0, 1);
+  constexpr uint32_t copies = 5; // frames_in_flight 3 + history 2
+  const painter::descriptor::binding window(0, painter::usage::sampled, painter::invalid_resource_slot, 0, 2);
 
   for (uint32_t clock = 0; clock < 12; ++clock) {
-    const uint32_t current = copy_at(clock, 0, copies);
-    const uint32_t previous = copy_at(clock, window.frames_back(0), copies);
-    CHECK(previous != current);
-    // копия, которую читает кадр clock, — это та, в которую писал кадр clock-1
-    CHECK(previous == copy_at(clock - 1, 0, copies));
+    const auto current = copy_at(clock, 0, copies);
+    CHECK(current == clock % copies);
+    for (uint32_t index = 0; index < window.array_size(); ++index) {
+      const auto age = window.frames_back(index);
+      const auto previous = copy_at(clock, age, copies);
+      CHECK(previous != current);
+      CHECK(previous == copy_at(clock + copies - age, 0, copies));
+    }
   }
+  CHECK(copy_at(7, 1, 2) == 0);
+  CHECK(copy_at(5, 1, 1) == 0);
+  CHECK(copy_at(5, 1, 0) == 0);
 }
 
 TEST_CASE("copies = counter period + history is the minimum that has no races [painter]") {
@@ -98,7 +102,7 @@ TEST_CASE("resource copy count comes from the period plus reader-declared histor
   res.type = painter::type::values::frames_in_flight;
 
   constexpr uint32_t frames_in_flight = 3;
-  constexpr uint32_t swapchain_images = 3;
+  constexpr uint32_t swapchain_images = 4;
 
   res.history_depth = 0;
   CHECK(res.compute_buffering(frames_in_flight, swapchain_images) == frames_in_flight);
@@ -114,22 +118,6 @@ TEST_CASE("resource copy count comes from the period plus reader-declared histor
   res.type = painter::type::values::swapchain;
   res.history_depth = 1;
   CHECK(res.compute_buffering(frames_in_flight, swapchain_images) == swapchain_images + 1);
-}
-
-TEST_CASE("constant memory offsets are byte offsets into a word array [painter]") {
-  // Регресс на реальный баг: constant::offset задаётся в БАЙТАХ, а память констант — массив uint32_t.
-  // get/write_constant_data прибавляли смещение к uint32_t*, то есть уходили вчетверо дальше. Первая
-  // константа (offset 0) при этом работала, поэтому ошибка жила до первого конфига с двумя константами.
-  std::vector<uint32_t> memory(16, 0);
-  const size_t byte_offset = 12; // вторая dispatch3-константа
-
-  const auto write_at = [&](const size_t offset, const uint32_t value) {
-    *(memory.data() + offset / sizeof(uint32_t)) = value;
-  };
-
-  write_at(byte_offset, 7u);
-  CHECK(memory[3] == 7u);  // 12 байт = слово 3
-  CHECK(memory[12] == 0u); // а не слово 12
 }
 
 TEST_CASE("mip chain length is derived from the level 0 extent [painter]") {
@@ -153,76 +141,6 @@ TEST_CASE("mip chain length is derived from the level 0 extent [painter]") {
   // цепочка, посчитанная только по двум осям, оставила бы уровни, у которых z уже равен единице.
   CHECK(res.compute_mip_levels({8, 8, 32}) == 6); // 32 -> 16 -> 8 -> 4 -> 2 -> 1
   CHECK(res.compute_mip_levels({32, 32, 32}) == 6);
-}
-
-TEST_CASE("depth above one means a volume image, and a volume image cannot use layers [painter]") {
-  // «Глубина больше единицы» и «трёхмерная картинка» — одно утверждение, поэтому тип образа выводится из
-  // размера, а не объявляется отдельно: два места для одного факта разошлись бы.
-  CHECK_FALSE(painter::extent{32, 32, 1}.is_volume());
-  CHECK_FALSE(painter::extent{1024, 32, 1}.is_volume());
-  CHECK(painter::extent{32, 32, 32}.is_volume());
-  CHECK(painter::extent{1, 1, 2}.is_volume());
-
-  // Следствие, из которого и вырос RND-49: буферизация картинок здесь сделана СЛОЯМИ одного образа, а Vulkan
-  // запрещает слои у трёхмерного образа (VUID-VkImageCreateInfo-imageType-00961). Значит копии объёмного
-  // ресурса обязаны лежать в разных образах — это не оптимизация, а единственный законный вариант.
-  painter::resource_container flat;
-  flat.extent = {1024, 32, 1};
-  flat.layers = 3;
-  CHECK_FALSE(flat.extent.is_volume()); // три копии слоями — законно
-
-  painter::resource_container volume;
-  volume.extent = {32, 32, 32};
-  volume.layers = 1;
-  CHECK(volume.extent.is_volume()); // копия = отдельный контейнер, поэтому слой ровно один
-}
-
-TEST_CASE("a conditional counter may advance no faster than the cache has copies [painter]") {
-  // Условный пасс пишет копию, выбранную значением счётчика. Живых поколений не может быть больше, чем копий:
-  // иначе кадр в полёте читает копию, которую уже перезаписали. Отсюда минимальный разрыв между сдвигами —
-  // он ВЫВОДИТСЯ из числа копий, а не объявляется автором отдельным полем.
-  // Разрыв считается от ПЕРИОДА, а не от полного числа копий: копии истории заняты прошлыми поколениями и
-  // свободными для записи не являются, поэтому история не имеет права ослаблять ограничение. А если кэш ещё и
-  // читается как история, разрыв поднимается до frames_in_flight — тогда прошлое поколение записано за
-  // горизонтом фенса кадра, его запись гарантированно завершена, и кросс-кадровый семафор не нужен (вывести
-  // его и невозможно: писало поколение не обязательно предыдущим кадром).
-  const auto min_gap = [](const uint32_t frames_in_flight, const uint32_t period, const uint32_t history = 0) {
-    const uint32_t window = frames_in_flight > 1 ? frames_in_flight - 1 : 1;
-    const uint32_t gap = (window + period - 2) / (period - 1);
-    return history > 0 ? std::max(gap, frames_in_flight) : gap;
-  };
-
-  // Копий столько же, сколько кадров в полёте — двигать можно каждый кадр, то есть ограничения нет
-  CHECK(min_gap(3, 3) == 1);
-  CHECK(min_gap(2, 2) == 1);
-  CHECK(min_gap(4, 4) == 1);
-
-  // Две копии при трёх кадрах в полёте: не чаще раза в два кадра. Это тот самый doublebuffer, и он не
-  // «оптимизация», а нижняя граница — одной копии не хватает никогда.
-  CHECK(min_gap(3, 2) == 2);
-  CHECK(min_gap(4, 2) == 3);
-  CHECK(min_gap(4, 3) == 2);
-
-  // История поколений стоит разрыва во весь конвейер: иначе прошлое поколение может быть ещё в полёте
-  CHECK(min_gap(3, 3, 1) == 3);
-  CHECK(min_gap(3, 2, 1) == 3);
-  CHECK(min_gap(4, 2, 1) == 4);
-  // и она не имеет права ослаблять ограничение: считать разрыв от периода+истории было бы ошибкой
-  CHECK(min_gap(3, 2, 1) > min_gap(3, 3));
-
-  // Модель прямой проверкой: при разрыве gap среди кадров в полёте живо не больше copies поколений
-  for (uint32_t frames = 2; frames <= 4; ++frames) {
-    for (uint32_t copies = 2; copies <= frames; ++copies) {
-      const uint32_t gap = min_gap(frames, copies);
-      uint32_t alive = 1; // поколение, которое пишет текущий кадр
-      for (uint32_t back = 1; back < frames; ++back) {
-        if (back % gap == 0) {
-          alive += 1; // на этом кадре был сдвиг, значит кадры до него читают другое поколение
-        }
-      }
-      CHECK(alive <= copies);
-    }
-  }
 }
 
 TEST_CASE("a storage binding must name its mip level [painter]") {

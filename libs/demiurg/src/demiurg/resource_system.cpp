@@ -1,6 +1,5 @@
 #include "devils_engine/utils/log.h"
 #include <algorithm>
-#include <cassert>
 #include <charconv>
 #include <filesystem>
 #include <fstream>
@@ -119,40 +118,16 @@ uint32_t parse_index_alias(const std::string_view id, const std::string_view ali
 }
 } // namespace
 
-resource_system::type::type(
-  std::string name,
-  std::string ext,
-  const size_t allocator_size,
-  const size_t block_size,
-  const size_t allocator_align,
-  resource_producer create) noexcept : name(std::move(name)),
-                                       ext(std::move(ext)),
-                                       type_list(nullptr),
-                                       allocator(allocator_size, block_size, allocator_align),
-                                       createf(std::move(create)) {
+resource_system::type::type(std::string name, std::string ext, resource_producer create) noexcept
+  : name(std::move(name)),
+    ext(std::move(ext)),
+    type_list(nullptr),
+    createf(std::move(create)) {
   auto sp = std::span(exts.data(), exts.size());
   const size_t count = utils::string::split(this->ext, ",", sp);
   if (count == SIZE_MAX) {
     utils::error{}("Found to many extensions in str '{}' when creating demiurg resource type '{}'", this->ext, this->name);
   }
-}
-
-resource_interface* resource_system::type::create() {
-  auto ptr = createf(allocator);
-  ptr->type = name;
-  if (type_list == nullptr) {
-    type_list = ptr;
-  } else {
-    type_list->exemplary_radd(ptr);
-  }
-  return ptr;
-}
-
-void resource_system::type::destroy(resource_interface* ptr) {
-  if (type_list == ptr) {
-    type_list = type_list->exemplary_next(type_list);
-  }
-  allocator.destroy(ptr);
 }
 
 size_t resource_system::type::find_ext(const std::string_view& str) const {
@@ -176,8 +151,17 @@ resource_interface* resource_system::create(const std::string_view& id, const st
   if (t == nullptr) {
     return nullptr;
   }
-  auto ptr = t->create();
-  all_resources.push_back(ptr);
+  return create(*t);
+}
+
+resource_interface* resource_system::create(type& registered_type) {
+  auto* ptr = all_resources.emplace_back(registered_type.createf()).get();
+  ptr->type = registered_type.name;
+  if (registered_type.type_list == nullptr) {
+    registered_type.type_list = ptr;
+  } else {
+    registered_type.type_list->exemplary_radd(ptr);
+  }
   return ptr;
 }
 
@@ -198,8 +182,7 @@ resource_interface& resource_system::publish_subresource(resource_interface& own
   const auto type_itr = types.find(type_name);
   if (type_itr == types.end()) utils::error{}("demiurg: subresource '{}' uses unknown type '{}'", id, type_name);
 
-  auto* child = type_itr->second->create();
-  all_resources.push_back(child);
+  auto* child = create(*type_itr->second);
   child->set(owner.path, owner.module_name, id, owner.ext);
   child->module = owner.module;
   child->add_dependency(&owner);
@@ -616,16 +599,18 @@ void resource_system::append_resources_impl(module_system* sys) {
 }
 
 void resource_system::clear() {
-  for (auto ptr : all_resources) {
-    const auto itr = types.find(ptr->type);
-    assert(itr != types.end());
-    itr->second->destroy(ptr);
+  for (auto& [name, registered_type] : types) {
+    registered_type->type_list = nullptr;
   }
   resources.clear();
-  all_resources.clear();
+  resources_by_hash.clear();
   aliases.clear();
   alias_storage.clear();
-  resources_by_hash.clear();
+  // Preserve creation order when destroying resources.
+  for (auto& resource : all_resources) {
+    resource.reset();
+  }
+  all_resources.clear();
 }
 
 size_t resource_system::resources_count() const noexcept {

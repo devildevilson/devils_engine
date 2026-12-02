@@ -228,7 +228,7 @@ TEST_CASE("atomic_pool executes submitted tasks and waits for completion [thread
   CHECK(pool.working_count() == 0);
 }
 
-TEST_CASE("atomic_pool can distribute contiguous work ranges [thread::atomic_pool]") {
+TEST_CASE("atomic_pool can distribute contiguous work ranges [thread::atomic_pool][example]") {
   thread::atomic_pool pool(3);
   std::vector<std::atomic<int>> visits(25);
 
@@ -385,7 +385,7 @@ struct pc_msg {
 }; // pos/size — контракт payload_channel
 } // namespace
 
-TEST_CASE("payload_channel writes payload via fill and drains in FIFO order [thread::payload_channel]") {
+TEST_CASE("payload_channel writes payload via fill and drains in FIFO order [thread::payload_channel][example]") {
   thread::payload_channel<pc_msg> ch(8, 256);
 
   const std::pair<uint64_t, uint8_t> items[] = {{100, 0x11}, {200, 0x22}, {300, 0x33}};
@@ -428,7 +428,7 @@ TEST_CASE("payload_channel write returns false on arena overflow [thread::payloa
 
 // ── mailbox (latest-wins triple-buffer) ────────────────────────────────────────
 
-TEST_CASE("mailbox delivers latest value and drops older, reuses slots [thread::mailbox]") {
+TEST_CASE("mailbox delivers latest value and drops older, reuses slots [thread::mailbox][example]") {
   thread::mailbox<std::string> mb;
 
   CHECK(mb.consume() == nullptr); // ничего не опубликовано

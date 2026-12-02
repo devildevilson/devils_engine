@@ -179,24 +179,16 @@ void run_call_by_call(const originator::computation_queue& queue, thread::atomic
 }
 } // namespace
 
-TEST_CASE("originator queue fuses adjacent pointwise passes into one traversal") {
-  auto cells = make_cells(grid_count);
-  fill_noise(cells, grid_count);
-
-  const auto report = originator::run_queue(pointwise_chain(cells, grid_count), nullptr);
-  CHECK(report.calls == 3);
-  CHECK(report.fused == 3);
-  // Три вызова, ОДИН обход данных. Это и есть измеряемая величина.
-  CHECK(report.passes == 1);
-}
-
 TEST_CASE("originator queue fusion is bit-identical to the same calls run one by one") {
   auto fused = make_cells(grid_count);
   auto separate = make_cells(grid_count);
   fill_noise(fused, grid_count);
   fill_noise(separate, grid_count);
 
-  originator::run_queue(pointwise_chain(fused, grid_count), nullptr);
+  const auto report = originator::run_queue(pointwise_chain(fused, grid_count), nullptr);
+  CHECK(report.calls == 3);
+  CHECK(report.fused == 3);
+  CHECK(report.passes == 1);
   run_call_by_call(pointwise_chain(separate, grid_count), nullptr);
   CHECK(snapshot(fused) == snapshot(separate));
 

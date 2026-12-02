@@ -9,7 +9,7 @@ static_assert(!std::is_same_v<engine_timestamp, game_timestamp>);
 static_assert(!std::is_same_v<engine_duration, game_duration>);
 static_assert(!std::is_same_v<game_timestamp, calendar_timestamp>);
 
-TEST_CASE("timelines keep engine running while game is paused [time]") {
+TEST_CASE("timelines keep engine running while game is paused [time][example]") {
   timelines clocks(simulation_rate(1));
   clocks.advance_frame(timeline_ticks_per_second);
   CHECK(clocks.advance_simulation({1}).ticks == timeline_ticks_per_second);

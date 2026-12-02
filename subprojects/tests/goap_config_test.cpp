@@ -1,8 +1,14 @@
+#include <array>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 
+#include <devils_engine/acumen/execution_scratch.h>
 #include <devils_engine/acumen/goap_resource.h>
 #include <devils_engine/acumen/goap_system.h>
+#include <devils_engine/act/exec_context.h>
+#include <devils_engine/act/function.h>
+#include <devils_engine/act/registry.h>
 #include <devils_engine/act/script_compiler.h>
 #include <devils_engine/act/script_parse.h>
 #include <devils_engine/act/script_resource.h>
@@ -59,7 +65,42 @@ struct test_script_compiler final : act::script_compiler {
 };
 }
 
-TEST_CASE("GOAP config inheritance preserves base order and overlays by semantic key [goap][config]") {
+TEST_CASE("acumen builds a delivery plan from named facts and actions [acumen][example]") {
+  act::registry functions;
+  functions.reg("has_destination", std::make_unique<act::native_function<bool>>(
+    +[](const act::exec_context& ctx) { return ctx.secondary().valid(); }));
+  // In a game the host invokes these effects when the selected actions are committed.
+  for (const auto* name : {"collect_parcel", "deliver_parcel"}) {
+    functions.reg(name, std::make_unique<act::native_function<void>>(+[](const act::exec_context&) {}));
+  }
+
+  goap_config config;
+  config.metrics = {{"has_destination", {}, {}}};
+  config.actions = {
+    {"collect_parcel", {{"has_destination"}}, {{"has_parcel"}}, {}, {}, false, {}},
+    {"deliver_parcel", {{"has_destination"}, {"has_parcel"}}, {{"delivered"}}, {}, {}, false, {}},
+  };
+  config.goals = {{"delivery", {}, {{"delivered"}}}};
+  const auto planner = build_system(&functions, "courier", config);
+  const auto& goal = planner.get_goals().front();
+
+  acumen::execution_scratch scratch;
+  act::exec_context ctx{.scope = {{7}, {9}}, .scope_count = 2, .scratch = &scratch.act};
+  decide_params request{.start = planner.compute_state(ctx), .goal = goal.goal, .scratch = &scratch.planner};
+  std::array<const acumen::action*, acumen::max_plan> plan{};
+  REQUIRE(planner.decide(request, plan) == 2);
+  REQUIRE(plan[0] != nullptr);
+  REQUIRE(plan[1] != nullptr);
+  CHECK(plan[0]->name == "collect_parcel");
+  CHECK(plan[1]->name == "deliver_parcel");
+
+  ctx.scope_count = 1; // the courier has no destination
+  request.start = planner.compute_state(ctx);
+  CHECK_FALSE(goal.goal.check(request.start));
+  CHECK(planner.decide(request, plan) == 0);
+}
+
+TEST_CASE("GOAP config inheritance preserves base order and overlays by semantic key [goap][config][example]") {
   goap_config base;
   base.metrics.push_back(goap_metric{"sense", {}, {}});
   base.metrics.push_back(goap_metric{"hungry", {}, {}});

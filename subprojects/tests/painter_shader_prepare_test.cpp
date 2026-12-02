@@ -133,7 +133,7 @@ TEST_CASE("painter draw_regions keeps region commands separate from shader data 
         sizeof(header) + 4 * sizeof(painter::region_draw_command) + 8 * sizeof(painter::region_draw_span));
 }
 
-TEST_CASE("painter constant defaults are active before the first frame [painter]") {
+TEST_CASE("painter publishes constant defaults and updates at byte offsets [painter]") {
   struct dispatch_command {
     uint32_t x;
     uint32_t y;
@@ -152,30 +152,37 @@ TEST_CASE("painter constant defaults are active before the first frame [painter]
   dispatch.layout = {painter::format::dispatch3};
   dispatch.value = {120.0, 68.0, 1.0};
   dispatch.size = sizeof(dispatch_command);
-  dispatch.offset = 0;
+  dispatch.offset = sizeof(dispatch_command);
+  auto first = dispatch;
+  first.name = "first_dispatch";
+  first.offset = 0;
+  first.value = {7.0, 8.0, 9.0};
+  base.constants.emplace_back(std::move(first));
   base.constants.emplace_back(std::move(dispatch));
   for (auto& memory : base.constants_memory) {
-    memory.resize(sizeof(dispatch_command) / sizeof(uint32_t), 0u);
+    // Leave room for the old word-offset interpretation so it fails the checks in bounds.
+    memory.resize(sizeof(dispatch_command) + sizeof(dispatch_command) / sizeof(uint32_t), 0u);
   }
 
   base.populate_constant_default_values();
-  auto active = base.get_constant_data<dispatch_command>(0);
+  auto active = base.get_constant_data<dispatch_command>(1);
   CHECK(active.x == 120u);
   CHECK(active.y == 68u);
   CHECK(active.z == 1u);
 
   const dispatch_command replacement{4u, 5u, 6u};
-  base.write_constant_data(0, replacement);
-  active = base.get_constant_data<dispatch_command>(0);
+  base.write_constant_data(1, replacement);
+  active = base.get_constant_data<dispatch_command>(1);
   CHECK(active.x == 120u);
   CHECK(active.y == 68u);
   CHECK(active.z == 1u);
 
   base.update_constant_memory();
-  active = base.get_constant_data<dispatch_command>(0);
+  active = base.get_constant_data<dispatch_command>(1);
   CHECK(active.x == 4u);
   CHECK(active.y == 5u);
   CHECK(active.z == 6u);
+  CHECK(base.get_constant_data<dispatch_command>(0).x == 7u);
 }
 
 TEST_CASE("glsl_source_file caches prepared SPIR-V by shader stage [painter]") {

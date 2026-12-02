@@ -1,3 +1,4 @@
+#include <array>
 #include <vector>
 
 #include <doctest/doctest.h>
@@ -104,30 +105,19 @@ TEST_CASE("catalogue domain accepts enum values") {
   CHECK(g_gold == 0);
 }
 
-TEST_CASE("catalogue wrapper is a direct call when introspection is not set") {
+TEST_CASE("catalogue wrapper is a direct call without active introspection") {
   using add_gold_t = catalogue::domain<domains::gameplay>::fn_traits<&add_gold, "add_gold", "amount", "multiplier">;
   constexpr auto add_gold_fn = add_gold_t::fn_ptr;
 
-  catalogue::domain<domains::gameplay>::set_introspection(nullptr);
-  g_gold = 0;
-
-  const int res = add_gold_fn(4, 2);
-
-  CHECK(res == 8);
-  CHECK(g_gold == 8);
-}
-
-TEST_CASE("catalogue off mode is a direct call") {
-  using add_gold_t = catalogue::domain<domains::gameplay>::fn_traits<&add_gold, "add_gold", "amount", "multiplier">;
-  constexpr auto add_gold_fn = add_gold_t::fn_ptr;
-
-  const catalogue::introspection cfg{}; // mode == off по умолчанию
-  catalogue::domain<domains::gameplay>::set_introspection(&cfg);
-  g_gold = 0;
-
-  CHECK(add_gold_fn(4, 2) == 8);
-  CHECK(g_gold == 8);
-
+  const catalogue::introspection off{};
+  const std::array<const catalogue::introspection*, 2> configs{nullptr, &off};
+  for (const auto* config : configs) {
+    CAPTURE(config != nullptr);
+    catalogue::domain<domains::gameplay>::set_introspection(config);
+    g_gold = 0;
+    CHECK(add_gold_fn(4, 2) == 8);
+    CHECK(g_gold == 8);
+  }
   catalogue::domain<domains::gameplay>::set_introspection(nullptr);
 }
 

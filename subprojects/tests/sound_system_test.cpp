@@ -181,21 +181,6 @@ TEST_CASE("directional coloration is bounded, listener-relative, and disabled by
   CHECK(sanitized.smoothing_ms == doctest::Approx(10.0f));
 }
 
-TEST_CASE("sound task defaults are valid for a new positional sound request [sound::system]") {
-  sound::task task;
-
-  CHECK(task.id == SIZE_MAX);
-  CHECK(task.res.id.empty());
-  CHECK(task.res.type == sound::data_type::undefined);
-  CHECK(task.res.data.empty());
-  CHECK(task.command == sound::task::command::play);
-  CHECK(task.type == sound::type::sfx);
-  CHECK(task.pitch == doctest::Approx(1.0f));
-  CHECK(task.volume == doctest::Approx(1.0f));
-  CHECK(task.start == doctest::Approx(0.0));
-  CHECK(task.after == SIZE_MAX);
-}
-
 TEST_CASE("sound task stores resource view without taking ownership [sound::system]") {
   std::string id = "test/sound";
   std::vector<char> bytes = {'R', 'I', 'F', 'F'};

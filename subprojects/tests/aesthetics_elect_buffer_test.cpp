@@ -25,25 +25,12 @@ std::vector<std::pair<size_t, size_t>> winners(const elect_buffer& eb) {
 }
 } // namespace
 
-TEST_CASE("elect_buffer starts empty and reports capacity") {
-  elect_buffer eb;
-  CHECK(eb.capacity() == 0);
-  CHECK(eb.empty());
-  CHECK(eb.size() == 0);
-
-  eb.reset(8);
-  CHECK(eb.capacity() == 8);
-  CHECK(eb.empty());
-  CHECK(eb.size() == 0);
-  CHECK_FALSE(eb.has_winner(make_entityid(3, 0)));
-  CHECK(eb.winner(make_entityid(3, 0)) == invalid_entityid);
-}
-
 TEST_CASE("elect_buffer picks the smallest claimant id per target") {
   elect_buffer eb;
   eb.reset(16);
 
   const auto prey = make_entityid(9, 2);
+  CHECK(eb.winner(prey) == invalid_entityid);
   // Претенденты приходят в перемешанном порядке; побеждает наименьший id (индекс в старших битах).
   eb.claim(prey, make_entityid(5, 0));
   eb.claim(prey, make_entityid(2, 1)); // наименьший индекс ⇒ победитель

@@ -35,6 +35,7 @@ std::expected<std::vector<Byte>, read_error> read(const std::string& path);
 // Весь файл текстом. В текстовом режиме Windows сводит CRLF к LF.
 std::expected<std::string, read_error> read_text(const std::string& path);
 
+// true означает успешную запись и закрытие потока, в том числе для пустых данных.
 bool write(const std::span<char>& bytes, const std::string& path, const enum type type = type::binary) noexcept;
 bool write(const std::span<uint8_t>& bytes, const std::string& path, const enum type type = type::binary) noexcept;
 bool write(const std::string& bytes, const std::string& path, const enum type type = type::text) noexcept;

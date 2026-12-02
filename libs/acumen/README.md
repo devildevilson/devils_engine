@@ -14,6 +14,11 @@
 - точная мемоизация найденных планов.
 - owner-level `goap_resource`: TAVL parse, single-base merge/flatten и inline script programs.
 
+## Примеры API в тестах
+
+- Собрать систему GOAP из именованных фактов и действий, вычислить состояние из контекста и получить план в буфер вызывающего. [План доставки](../../subprojects/tests/goap_config_test.cpp#L68)
+- Унаследовать и переопределить части конфига через `merge_goap_config`. [Наследование конфига](../../subprojects/tests/goap_config_test.cpp#L103)
+
 ## Модель Состояния
 
 Состояние мира представлено типом `acumen::state`: это фиксированный

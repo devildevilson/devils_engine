@@ -1,7 +1,5 @@
 #include <doctest/doctest.h>
 
-#include <fstream>
-#include <iterator>
 #include <stdexcept>
 
 #include "../playgrounds/GN06_dungeon_layout/src/site_motif_resource.h"
@@ -48,20 +46,24 @@ TEST_CASE("motif resource refuses unknown procedures invalid dimensions and port
   CHECK_THROWS_AS(gn06::read_site_motifs(changed(minimal,"quarter_turn","edge_parallel")), std::runtime_error);
   CHECK_THROWS_AS(gn06::read_site_motifs(changed(minimal,"[125,116,95]","[256,116,95]")), std::runtime_error);
   CHECK_THROWS_AS(gn06::read_site_motifs(changed(minimal,"profiles = [compact]","profiles = [compact,compact]")), std::runtime_error);
-}
 
-TEST_CASE("the shipped site motifs need no legacy motif programme or theme") {
-  std::ifstream stream(std::string(GN06_TEST_RESOURCE_ROOT) + "/generator/site_motifs.tavl");
-  REQUIRE(stream.good());
-  const std::string source{std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>()};
-  const auto catalogue = gn06::read_site_motifs(source);
-  REQUIRE(catalogue.motifs.size() == 12);
-  const auto& gallery = gn06::find_site_motif(catalogue,"gallery");
-  CHECK(gallery.geometry.operation == "path");
-  CHECK(gallery.geometry.path.bend_max == std::vector<int32_t>{10,14,18});
-  CHECK(gallery.geometry.path.end.accent == "service_alcove");
-  CHECK(gn06::find_site_motif(catalogue,"watch_post").placement.strategy == "edge_parallel");
-  CHECK(gn06::find_site_motif(catalogue,"observation_walk").placement.strategy == "parent_wrap");
-  CHECK_THROWS_AS(gn06::read_site_motifs(changed(source,"l1_max = [650,650,650]",
-    "l1_max = [400,650,650]")), std::runtime_error);
+  const std::string path = R"(
+version = 1
+profiles = [compact]
+motifs = [ {
+  name = passage
+  geometry = {
+    operation = path, width = [36], height = [6]
+    path = {
+      mode = offset, l1_per_mille = [550], l1_max = [650], l2_per_mille = [200], bend = [4]
+      start = { policy = trim }, end = { policy = trim }
+    }
+  }
+  placement = { strategy = quarter_turn, entrance_edge = 3, wall_edges = [0,1,2,3] }
+  presentation = { glyph = "=", colour = [100,100,100] }
+} ]
+)";
+  REQUIRE_NOTHROW(gn06::read_site_motifs(path));
+  CHECK_THROWS_WITH_AS(gn06::read_site_motifs(changed(path, "l1_max = [650]", "l1_max = [400]")),
+    "site motifs: 'passage' has reversed/unsupported path range", std::runtime_error);
 }

@@ -8,6 +8,8 @@
 #include "devils_engine/flow/animation_resource.h"
 #include "devils_engine/flow/system.h"
 #include "devils_engine/utils/safe_handle.h"
+#include "devils_engine/utils/simulation_time.h"
+#include "devils_engine/utils/string_id.h"
 
 using namespace devils_engine;
 
@@ -21,7 +23,32 @@ TEST_CASE("flow directional buckets are centered at zero") {
   CHECK(flow::directional_image_index(-(pi / 8.0f) * 1.01f, 8) == 7);
 }
 
-TEST_CASE("flow presentation playback advances visuals without gameplay actions") {
+TEST_CASE("flow links named states and emits an action on the simulation tick [flow][example]") {
+  flow::library animations;
+  const auto action = utils::string_hash("scripts/finish_reload");
+  const auto start = animations.add_state("reload/start", flow::state{.duration_mcs = 25'000, .images = {}});
+  const auto finish = animations.add_state("reload/finish", flow::state{
+    .duration_mcs = 25'000, .images = {}, .action = action});
+  REQUIRE(animations.set_next(start, "reload/finish"));
+
+  // Presentation owns its own playback and advances with render time.
+  flow::presentation_playback visuals{.current = start};
+  animations.sample_presentation(visuals, 25'000, {});
+  CHECK(visuals.current == finish);
+
+  flow::gameplay_playback gameplay{.current = start};
+  const utils::simulation_rate rate(60);
+  // 25 ms spans two simulation ticks at 60 Hz.
+  CHECK(animations.sample_gameplay(gameplay, {1}, rate).actions.empty());
+  CHECK(gameplay.current == start);
+  const auto entered = animations.sample_gameplay(gameplay, {1}, rate);
+  REQUIRE(entered.actions.size() == 1);
+  CHECK(entered.actions.front().state == finish);
+  CHECK(entered.actions.front().action == action);
+  CHECK(animations.sample_gameplay(gameplay, {1}, rate).actions.empty());
+}
+
+TEST_CASE("flow presentation playback advances visuals without gameplay actions [flow][example]") {
   flow::library lib;
 
   flow::state a;

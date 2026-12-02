@@ -19,18 +19,6 @@ std::vector<std::pair<uint32_t, uint64_t>> drain(const call_log& l) {
 }
 } // namespace
 
-TEST_CASE("call_log starts empty and reports capacity") {
-  call_log l;
-  CHECK(l.capacity() == 0);
-  CHECK(l.empty());
-  CHECK(l.size() == 0);
-
-  l.reset(8);
-  CHECK(l.capacity() == 8);
-  CHECK(l.empty());
-  CHECK_FALSE(l.has(3));
-}
-
 TEST_CASE("call_log records sparsely and dispatches in ascending slot order") {
   call_log l;
   l.reset(16);

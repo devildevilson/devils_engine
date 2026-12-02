@@ -80,7 +80,7 @@ void block_allocator::clear() noexcept {
   char* current = m_memory;
   while (current != nullptr) {
     char* tmp = reinterpret_cast<char**>(current)[0];
-    operator delete[](current, std::align_val_t{m_align});
+    operator delete(current, std::align_val_t{m_align});
     current = tmp;
   }
 
@@ -140,7 +140,7 @@ block_allocator_mt::block_allocator_mt(block_allocator_mt&& move) noexcept : m_a
                                                                              m_memory_size(move.m_memory_size),
                                                                              m_memory(move.m_memory.load()),
                                                                              m_free_memory(move.m_free_memory.load()) {
-  move.m_memory = nullptr;
+  move.m_memory = unallocated_memory_ptr;
   move.m_free_memory = nullptr;
   move.m_current_memory = m_align;
 }
@@ -154,7 +154,7 @@ block_allocator_mt& block_allocator_mt::operator=(block_allocator_mt&& move) noe
   m_memory_size = move.m_memory_size;
   m_memory = move.m_memory.load();
   m_free_memory = move.m_free_memory.load();
-  move.m_memory = nullptr;
+  move.m_memory = unallocated_memory_ptr;
   move.m_free_memory = nullptr;
   move.m_current_memory = m_align;
 
@@ -191,14 +191,14 @@ void block_allocator_mt::free(void* ptr) noexcept {
 
 void block_allocator_mt::clear() noexcept {
   char* current = m_memory;
-  while (current != nullptr) {
+  while (current != nullptr && current != unallocated_memory_ptr) {
     char* tmp = reinterpret_cast<char**>(current)[0];
-    operator delete[](current, std::align_val_t{m_align});
+    operator delete(current, std::align_val_t{m_align});
     current = tmp;
   }
 
   m_current_memory = m_align;
-  m_memory = nullptr;
+  m_memory = unallocated_memory_ptr;
   m_free_memory = nullptr;
 }
 
@@ -214,7 +214,7 @@ size_t block_allocator_mt::size() const noexcept {
 size_t block_allocator_mt::compute_full_size() const noexcept {
   size_t counter = 0;
   char* current = m_memory;
-  while (current != nullptr) {
+  while (current != nullptr && current != unallocated_memory_ptr) {
     char* tmp = reinterpret_cast<char**>(current)[0];
     counter += m_memory_size;
     current = tmp;

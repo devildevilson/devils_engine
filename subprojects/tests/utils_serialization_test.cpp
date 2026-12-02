@@ -1,7 +1,12 @@
 #include <array>
+#include <cstddef>
+#include <cstdint>
 #include <map>
 #include <optional>
+#include <span>
+#include <string>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 #include <doctest/doctest.h>
@@ -14,6 +19,39 @@
 // оставляет произвольный кандидат; envelope, напротив, публикует оба результата только целиком.
 
 namespace serial = devils_engine::utils::serial;
+
+TEST_CASE("load a checkpoint through a checked candidate [utils::serial][example]") {
+  struct checkpoint {
+    uint64_t tick;
+    std::string scene;
+    std::vector<uint32_t> visited_rooms;
+
+    bool operator==(const checkpoint&) const = default;
+  };
+
+  const checkpoint saved{42, "harbor", {3, 5, 8}};
+  std::vector<std::byte> bytes;
+  serial::writer output{bytes};
+  serial::serialize(output, saved);
+  REQUIRE(output.good());
+
+  const auto restore = [](std::span<const std::byte> data, checkpoint& live) {
+    checkpoint candidate{};
+    serial::reader input{data, {.values = 64, .depth = 8}};
+    serial::deserialize(input, candidate);
+    if (!input.good() || input.position() != input.size()) return false;
+    live = std::move(candidate);
+    return true;
+  };
+
+  checkpoint live{};
+  REQUIRE(restore(bytes, live));
+  CHECK(live == saved);
+
+  bytes.pop_back();
+  CHECK_FALSE(restore(bytes, live));
+  CHECK(live == saved);
+}
 
 namespace {
 struct document_state {

@@ -57,6 +57,11 @@ authoritative outcome хранит общий `damage_route`. Project turn/prese
 потребителя: typed stage registry/callbacks, outcome/child scratch, ECS adapter и структурный death/effect
 commit. Не стоит вшивать в библиотеку карточную последовательность стадий.
 
+## Примеры API в тестах
+
+- Применить изменения запаса энергии в смысловом порядке для каждой цели через `begin` и `run_target_groups`. [Группы целей](../../subprojects/tests/resolve_pipeline_test.cpp#L56)
+- Создать дочерние работы и продвинуть frontier через `make_child_header` и `advance`. [Дочерние работы](../../subprojects/tests/resolve_pipeline_test.cpp#L151)
+
 ## Термины
 
 ### Work instance

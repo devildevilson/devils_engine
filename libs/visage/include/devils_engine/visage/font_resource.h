@@ -24,6 +24,7 @@ struct font_t;
 class font_resource : public painter::gpu_texture_resource {
 public:
   font_resource();
+  ~font_resource() override;
 
   font_t* font() const noexcept;
 

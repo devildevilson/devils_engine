@@ -10,6 +10,31 @@
 Байтовый codec из `aesthetics` и секционная схема из `network` теперь находятся здесь;
 доменные библиотеки отвечают только за свою проекцию состояния.
 
+## Примеры API в тестах
+
+- [Передать контекст загрузки через `safe_handle_t`](../../subprojects/tests/utils_general_test.cpp#L40).
+- [Получить seed по имени этапа](../../subprojects/tests/utils_general_test.cpp#L61)
+  и [зарегистрировать плотный ID в `string_pool`](../../subprojects/tests/utils_contract_test.cpp#L176).
+- [Получить объект по смещению в арене](../../subprojects/tests/utils_general_test.cpp#L85)
+  и [создать и уничтожить объекты в пуле](../../subprojects/tests/utils_contract_test.cpp#L227).
+- [Найти ближайшую точку с фильтром](../../subprojects/tests/utils_general_test.cpp#L107)
+  и [обновить позицию в сетке](../../subprojects/tests/utils_general_test.cpp#L126).
+- [Восстановить структуру через кандидата](../../subprojects/tests/utils_serialization_test.cpp#L23),
+  [распаковать zstd в буфер известного размера](../../subprojects/tests/utils_general_test.cpp#L146),
+  [разрешить путь и атомарно обновить файл](../../subprojects/tests/utils_contract_test.cpp#L462)
+  и [преобразовать UTF-16 и UTF-8](../../subprojects/tests/utils_general_test.cpp#L164).
+- [Разбить работу на диапазоны](../../subprojects/tests/thread_general_test.cpp#L231),
+  [передать сообщение с байтами](../../subprojects/tests/thread_general_test.cpp#L388),
+  [прочитать последний снапшот](../../subprojects/tests/thread_general_test.cpp#L431)
+  и [поставить игровые часы на паузу](../../subprojects/tests/timeline_test.cpp#L12).
+
+Примеры с меткой `[example]` можно запустить отдельно после сборки соответствующих целей.
+
+```sh
+cmake --build build-release --target utils_general_test utils_contract_test utils_serialization_test thread_general_test timeline_test -j 8
+ctest --test-dir build-release -R '\[example\]' --output-on-failure
+```
+
 ## Что сейчас умеет подпроект
 
 ### Базовый слой
@@ -124,8 +149,8 @@ Zpp и glaze удалены из исходников и зависимосте�
 - `stack_allocator` - линейная арена фиксированного размера с `clear`, offset helpers и
   `create` для trivially destructible типов.
 - `stack_allocator_mt` - атомарная версия линейной арены.
-- `fixed_pool_mt` - lock-free free-list по фиксированным блокам; используется для маленьких
-  задач в `thread::atomic_pool`.
+- `fixed_pool_mt` — пул целых блоков со свободным списком под мьютексом. Используется для
+  маленьких задач в `thread::atomic_pool`.
 - `dynamic_stack_allocator` - растущая линейная арена с grow policy.
 - `dynamic_allocator` - растущий контейнер для объектов разного размера с итерацией по
   размещенным блокам.

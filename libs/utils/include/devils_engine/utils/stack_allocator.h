@@ -3,9 +3,11 @@
 
 #include <atomic>
 #include <cstddef>
+#include <mutex>
+#include <new>
+#include <utility>
 
 #include "core.h"
-#include "list.h"
 #include "type_traits.h"
 
 namespace devils_engine {
@@ -90,7 +92,8 @@ private:
   std::atomic<size_t> m_allocated;
 };
 
-// фиксированные куски памяти, но можно использовать как memory_pool
+// Выдаёт только целые блоки. allocate/free синхронизированы, move и teardown требуют
+// эксклюзивного доступа к пулу.
 class fixed_pool_mt {
 public:
   fixed_pool_mt(const size_t size, const size_t block_size, const size_t aligment) noexcept;
@@ -133,13 +136,16 @@ public:
   size_t aligment() const noexcept;
 
 private:
-  struct stack_element_t : public utils::forw::list<stack_element_t, 0> {};
+  struct stack_element_t {
+    stack_element_t* next;
+  };
 
   size_t m_aligment;
   size_t m_block_size;
   size_t m_size;
   char* m_memory;
-  std::atomic<stack_element_t*> m_stack;
+  stack_element_t* m_stack;
+  std::mutex m_stack_mutex;
 };
 } // namespace utils
 } // namespace devils_engine

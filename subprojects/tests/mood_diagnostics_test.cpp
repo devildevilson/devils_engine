@@ -1,10 +1,17 @@
 #include <algorithm>
 #include <memory>
+#include <string>
 #include <type_traits>
+#include <vector>
 
+#include <devils_engine/act/exec_context.h>
+#include <devils_engine/act/execution_scratch.h>
 #include <devils_engine/act/function.h>
 #include <devils_engine/act/registry.h>
 #include <devils_engine/mood/diagnostics.h>
+#include <devils_engine/mood/runtime.h>
+#include <devils_engine/mood/system.h>
+#include <devils_engine/utils/string_id.h>
 #include <doctest/doctest.h>
 
 namespace {
@@ -60,7 +67,44 @@ void reset_calls() {
 
 } // namespace
 
-TEST_CASE("mood graph diagnostics own names and transition rows") {
+TEST_CASE("mood checks an unlock event before applying exit and entry effects [mood][example]") {
+  using namespace devils_engine;
+  static std::string effects; // Test trace for the native callbacks.
+  effects.clear();
+
+  act::registry functions;
+  functions.reg("has_key", std::make_unique<act::native_function<bool>>(
+    +[](const act::exec_context& ctx) { return ctx.secondary().valid(); }));
+  functions.reg("exit_locked", std::make_unique<act::native_function<void>>(
+    +[](const act::exec_context&) { effects += "exit "; }));
+  functions.reg("lift_latch", std::make_unique<act::native_function<void>>(
+    +[](const act::exec_context&) { effects += "unlock "; }));
+  functions.reg("enter_unlocked", std::make_unique<act::native_function<void>>(
+    +[](const act::exec_context&) { effects += "enter"; }));
+
+  const mood::system door(&functions, std::vector<mood::transition_config>{
+    {"locked", "on_exit", {}, {"exit_locked"}, {}, {}},
+    {"locked", "unlock", {"has_key"}, {"lift_latch"}, "unlocked", {}},
+    {"unlocked", "on_entry", {}, {"enter_unlocked"}, {}, {}},
+  });
+  act::execution_scratch scratch;
+  act::exec_context ctx{.scope = {{7}, {9}}, .scope_count = 1, .scratch = &scratch};
+  auto state = utils::string_hash("locked");
+  const auto unlock = utils::string_hash("unlock");
+  CHECK(mood::step(door, state, unlock, ctx).result == mood::step_result::blocked);
+
+  ctx.scope_count = 2; // the second scope slot carries the key
+  const auto chosen = mood::step(door, state, unlock, ctx);
+  REQUIRE(chosen.result == mood::step_result::transitioned);
+  REQUIRE(chosen.taken != nullptr);
+  CHECK(effects.empty());
+
+  state = mood::apply_transition(door, state, *chosen.taken, ctx);
+  CHECK(state == utils::string_hash("unlocked"));
+  CHECK(effects == "exit unlock enter");
+}
+
+TEST_CASE("mood graph diagnostics own names and transition rows [mood][example]") {
   using namespace devils_engine;
   static_assert(!std::is_pointer_v<decltype(mood::transition_view::ordinal)>);
   static_assert(!std::is_pointer_v<decltype(mood::step_view::selected_transition)>);

@@ -10,16 +10,17 @@
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <memory>
 #include <source_location>
 #include <span>
 #include <string>
+#include <tuple>
 #include <type_traits>
 #include <utility>
 #include <vector>
 
 #include <gtl/phmap.hpp>
 
-#include "devils_engine/utils/block_allocator.h"
 #include "devils_engine/utils/memory_pool.h"
 #include "devils_engine/utils/string_id.h"
 #include "devils_engine/utils/type_traits.h"
@@ -77,25 +78,15 @@ public:
 class resource_system {
 public:
   struct type {
-    using resource_producer = std::function<resource_interface*(utils::block_allocator&)>;
+    using resource_producer = std::function<std::unique_ptr<resource_interface>()>;
 
     std::string name;
     std::string ext;
     std::array<std::string_view, 16> exts;
     resource_interface* type_list;
-    utils::block_allocator allocator;
     resource_producer createf;
 
-    type(
-      std::string name,
-      std::string ext,
-      const size_t allocator_size,
-      const size_t block_size,
-      const size_t allocator_align,
-      resource_producer create) noexcept;
-
-    resource_interface* create();
-    void destroy(resource_interface* ptr);
+    type(std::string name, std::string ext, resource_producer create) noexcept;
     size_t find_ext(const std::string_view& str) const;
   };
 
@@ -216,7 +207,7 @@ private:
   // Проходит ли путь id через каталог какого-либо зарегистрированного типа (без учёта расширения).
   bool has_registered_segment(std::string_view id) const;
   std::vector<resource_interface*> resources;
-  std::vector<resource_interface*> all_resources;
+  std::vector<std::unique_ptr<resource_interface>> all_resources;
   std::deque<std::string> alias_storage;
   gtl::flat_hash_map<std::string_view, resource_interface*> aliases;
   struct hashed_resource {
@@ -225,6 +216,7 @@ private:
   };
   gtl::flat_hash_map<utils::id, hashed_resource> resources_by_hash;
 
+  resource_interface* create(type& registered_type);
   resource_system::type* find_proper_type(const std::string_view& id, const std::string_view& extension) const;
   std::vector<manifest_entry> resolve_manifest(const std::vector<resource_candidate>& candidates) const;
   void instantiate_manifest(const std::vector<manifest_entry>& manifest, std::vector<resource_interface*>* pending = nullptr);
@@ -294,10 +286,9 @@ typename view<T>::reverse_iterator view<T>::rend() const noexcept {
 
 template <typename T, typename... Args>
 void resource_system::register_type(std::string name, std::string ext, Args&&... args) {
-  auto constructor = [args = std::make_tuple(std::forward<Args>(args)...)](
-                       utils::block_allocator& allocator) -> resource_interface* {
-    auto* ptr = std::apply([&allocator](auto&&... ctor_args) {
-      return allocator.create<T>(std::forward<decltype(ctor_args)>(ctor_args)...);
+  auto constructor = [args = std::make_tuple(std::forward<Args>(args)...)] {
+    auto ptr = std::apply([](auto&&... ctor_args) {
+      return std::make_unique<T>(std::forward<decltype(ctor_args)>(ctor_args)...);
     },
                            args);
     ptr->type_id = utils::type_id<T>();
@@ -305,17 +296,16 @@ void resource_system::register_type(std::string name, std::string ext, Args&&...
     return ptr;
   };
 
-  auto* type = types_pool.create(std::move(name), std::move(ext), sizeof(T) * 100, sizeof(T), alignof(T), std::move(constructor));
+  auto* type = types_pool.create(std::move(name), std::move(ext), std::move(constructor));
   types[type->name] = type;
 }
 
 template <typename BaseT, typename T, typename... Args>
   requires(std::derived_from<T, BaseT>)
 void resource_system::register_type(std::string name, std::string ext, Args&&... args) {
-  auto constructor = [args = std::make_tuple(std::forward<Args>(args)...)](
-                       utils::block_allocator& allocator) -> resource_interface* {
-    auto* ptr = std::apply([&allocator](auto&&... ctor_args) {
-      return allocator.create<T>(std::forward<decltype(ctor_args)>(ctor_args)...);
+  auto constructor = [args = std::make_tuple(std::forward<Args>(args)...)] {
+    auto ptr = std::apply([](auto&&... ctor_args) {
+      return std::make_unique<T>(std::forward<decltype(ctor_args)>(ctor_args)...);
     },
                            args);
     ptr->type_id = utils::type_id<T>();
@@ -323,7 +313,7 @@ void resource_system::register_type(std::string name, std::string ext, Args&&...
     return ptr;
   };
 
-  auto* type = types_pool.create(std::move(name), std::move(ext), sizeof(T) * 100, sizeof(T), alignof(T), std::move(constructor));
+  auto* type = types_pool.create(std::move(name), std::move(ext), std::move(constructor));
   types[type->name] = type;
 }
 
