@@ -13,7 +13,10 @@ public:
   void select_language(language_id language) noexcept;
 
 private:
-  sol::table localize(const std::string& key, sol::optional<sol::table> args, sol::this_state state) const;
+  sol::object lookup_key(const sol::object& key, sol::this_state state) const;
+  sol::table call(const sol::table& self, const sol::object& key, const sol::object& args, sol::this_state state) const;
+  sol::table localize(const sol::object& key, const sol::object& args, sol::this_state state) const;
+  message format(const sol::object& key, const sol::object& args) const;
 
   const catalog& translations_;
   language_id language_;

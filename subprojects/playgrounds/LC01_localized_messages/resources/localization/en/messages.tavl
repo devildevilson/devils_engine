@@ -1,0 +1,18 @@
+address_form = { character = { king = "Your Majesty" } }
+journal = {
+  relic_transfer = "%%{actor} → faction %%{recipient|quoted} · Relics transferred ×%%{count}"
+  introduced = "Introduce %%{actor.given_name:accusative} to the court."
+  maintenance = "Maintenance cost change: %%{amount|fixed:2} · Relic recovery chance: %%{chance|percent:2}"
+  relics_report = {
+    one = "%%{count} relic was found."
+    other = "%%{count} relics were found."
+  }
+  audience = {
+    formal = "Deliver the report to %%{actor.title} %%{actor.given_name}."
+    other = "Call for %%{actor.given_name}."
+  }
+}
+help = {
+  resolve = "Learn about %%resolve{resolve +10%}."
+  fallback = "This entry is only translated into English."
+}

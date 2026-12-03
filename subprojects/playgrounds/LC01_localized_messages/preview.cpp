@@ -356,7 +356,8 @@ void verify_preview(const lyricist::catalog& catalog, const lyricist::language_i
       shield_before_label = shield.points[0].x < label.x && shield.points[0].y >= label.y - 3;
     }
   }
-  const auto negative = require_text(nk, "-4").foreground;
+  const auto negative = require_text(nk, "-4.25").foreground;
+  (void)require_text(nk, "12.50%");
   if (!shield_before_label || negative.g <= negative.r) {
     utils::error{}("LC01 UI verification: expected shield before the opening quote and favorable negative value");
   }
@@ -369,12 +370,48 @@ void verify_preview(const lyricist::catalog& catalog, const lyricist::language_i
   click("«Дом Пепла»");
   (void)require_text(nk, "«Дом Пепла»  #2");
   click("Поменять знак");
-  const auto positive = require_text(nk, "4").foreground;
+  const auto positive = require_text(nk, "4.25").foreground;
   if (positive.r <= positive.g) utils::error{}("LC01 UI verification: expected unfavorable positive value");
   click("Скрыть фракцию");
   (void)require_text(nk, "«неизвестная");
+  (void)require_text(nk, "реликвия.");
+  (void)require_text(nk, "княгине");
+  (void)require_text(nk, "Ирине");
+  click("Следующее количество");
+  (void)require_text(nk, "реликвии.");
+  click("Следующее количество");
+  (void)require_text(nk, "реликвий.");
+  click("Сменить обращение");
+  (void)require_text(nk, "Позвать");
+  click("Ирину");
+  (void)require_text(nk, "Ирину  #1");
   click("English");
   (void)require_text(nk, "Majesty");
+  (void)require_text(nk, "relics");
+
+  auto& lua = preview.ui().script_state();
+  const auto probe = lua.safe_script(R"(
+    local key = l.key("journal.relics_report")
+    return function()
+      if nk.begin("localization", {0, 0, viewport_width, viewport_height}, nk.panel_flags.no_scrollbar) then
+        draw_message(l(key, {count = "3"}).fragments, {})
+        draw_message(l(key, {count = 3}).fragments, {})
+      end
+      nk.fin()
+    end
+  )",
+                                     preview.ui().script_env(), sol::script_pass_on_error, "@lc01_localization_error_probe");
+  bindings::rethrow_critical_error(lua.lua_state());
+  if (!probe.valid()) {
+    const sol::error error = probe;
+    utils::error{}("LC01 UI verification: localization error probe failed to load: {}", error.what());
+  }
+  preview.ui().set_entry_point(probe.get<sol::object>());
+  for (int i = 0; i < 4; ++i) {
+    frame({});
+    (void)require_text(nk, "[journal.relics_report]");
+    (void)require_text(nk, "relics");
+  }
 }
 
 int show_preview(const lyricist::catalog& catalog, const lyricist::language_id language, const uint32_t frames) {

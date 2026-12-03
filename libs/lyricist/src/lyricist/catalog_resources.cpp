@@ -13,10 +13,11 @@ namespace devils_engine::lyricist {
 
 catalog compile_resources(demiurg::module_system& modules, const catalog_schema& schema,
                           const std::string_view fallback, const std::span<const std::string_view> required_keys) {
+  constexpr std::string_view directory = "localization/";
   std::vector<demiurg::resource_candidate> files;
   modules.discover_resources(files);
-  std::erase_if(files, [](const auto& file) {
-    return !file.id.starts_with("localization/") || file.ext != "tavl";
+  std::erase_if(files, [directory](const auto& file) {
+    return !file.path.starts_with(directory) || file.ext != "tavl";
   });
   std::ranges::sort(files, {}, [](const auto& file) {
     return std::tie(file.module_priority, file.path);
@@ -25,11 +26,18 @@ catalog compile_resources(demiurg::module_system& modules, const catalog_schema&
   std::vector<catalog_layer> layers;
   std::map<std::tuple<uint32_t, std::string, std::string>, std::string> seen;
   for (const auto& file : files) {
-    if (file.list_index != UINT32_MAX) {
-      utils::error{}("lyricist module '{}' file '{}': expected language objects at the top level, got resource list",
+    const auto relative = std::string_view(file.path).substr(directory.size());
+    const auto slash = relative.find('/');
+    if (slash == relative.npos || slash == 0) {
+      utils::error{}("lyricist module '{}' file '{}': expected localization/<language>/<file>.tavl",
                      file.module_name, file.path);
     }
-    auto layer = read_catalog_tavl({std::string(file.module_name), file.path}, file.module->load_text(file.path));
+    const auto language = relative.substr(0, slash);
+    if (file.list_index != UINT32_MAX) {
+      utils::error{}("lyricist language '{}' module '{}' file '{}': expected translation keys at the top level, got resource list",
+                     language, file.module_name, file.path);
+    }
+    auto layer = read_catalog_tavl({std::string(file.module_name), file.path}, language, file.module->load_text(file.path));
     for (const auto& item : layer.translations) {
       const auto [it, inserted] = seen.try_emplace({file.module_priority, item.language, item.key}, file.path);
       if (!inserted) {

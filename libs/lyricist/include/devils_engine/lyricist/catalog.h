@@ -30,7 +30,8 @@ struct catalog_layer {
   std::vector<std::string> languages;
 };
 
-catalog_layer read_catalog_tavl(resource_source source, const std::string_view text);
+// One file contains message keys for the supplied language.
+catalog_layer read_catalog_tavl(resource_source source, std::string_view language, std::string_view text);
 
 enum class good_sign { neither,
                        positive,
@@ -41,14 +42,24 @@ enum class tone { neutral,
 
 struct argument_schema {
   std::string name;
-  std::string type; // "text", "integer" or a registered entity type
+  std::string type; // "text", "integer", "real", "choice" or a registered entity type
   good_sign benefit = good_sign::neither;
   bool required_in_translation = true;
+  std::vector<std::string> choices{}; // symbolic domain for "choice"
+};
+
+enum class selection_kind { plural,
+                            named };
+
+struct selection_schema {
+  selection_kind kind;
+  std::string argument;
 };
 
 struct message_schema {
   std::string key;
   std::vector<argument_schema> arguments;
+  std::optional<selection_schema> selection{};
 };
 
 struct entity_property {
@@ -82,7 +93,7 @@ struct entity_label {
 using entity_reader = std::function<entity_label(
   const entity_ref&, std::string_view property, std::string_view form, std::string_view language)>;
 
-using value = std::variant<std::string, int64_t, entity_ref>;
+using value = std::variant<std::string, int64_t, entity_ref, double>;
 
 struct text_style {
   bool bold = false;
@@ -101,6 +112,9 @@ struct fragment {
 struct message {
   std::string language; // template language
   std::vector<fragment> fragments;
+  std::string error{}; // populated for a runtime placeholder
+
+  static message placeholder(std::string_view key, std::string error, std::string_view language = {});
   std::string plain_text() const;
 };
 
@@ -115,11 +129,18 @@ public:
 
   std::optional<message_id> find(std::string_view key) const;
   std::optional<language_id> find_language(std::string_view language) const;
+  size_t message_count() const noexcept {
+    return entries_.size();
+  }
+  std::string_view key(message_id id) const;
   std::span<const argument_schema> arguments(message_id id) const;
   std::vector<std::string_view> fallback_keys(language_id language) const;
+  // With no arguments this reports the ordinary template or the "other" branch.
   const resource_source& source(language_id language, message_id id) const;
+  const resource_source& source(language_id language, message_id id, std::span<const value> values) const;
 
   // Arguments are in schema order. IDs belong to this catalog generation.
+  // Invalid runtime inputs return a renderable placeholder with a diagnostic.
   message format(language_id language, message_id id, std::span<const value> values = {},
                  const entity_reader& read_entity = {}) const;
 
@@ -130,6 +151,10 @@ private:
                          term,
                          argument };
 
+  enum class number_format { shortest,
+                             fixed,
+                             percent };
+
   struct instruction {
     operation op = operation::literal;
     size_t offset = 0;
@@ -139,30 +164,42 @@ private:
     size_t form = 0;
     bool quoted = false;
     text_style style{};
+    number_format number = number_format::shortest;
+    int decimals = 0;
   };
 
-  struct program {
+  struct compiled_template {
     std::string text;
     std::vector<instruction> code;
     size_t source = 0;
+  };
+
+  struct program {
+    std::optional<compiled_template> other;
+    std::vector<std::optional<compiled_template>> variants;
   };
 
   struct entry {
     std::string key;
     std::vector<argument_schema> arguments;
     std::vector<size_t> entity_types;
+    std::optional<size_t> selector{};
+    selection_kind selection = selection_kind::named;
   };
 
   struct language {
     std::string code;
-    std::vector<std::optional<program>> slots;
+    std::vector<program> slots;
   };
 
-  static program compile_template(const translation& input, const resource_source& source, size_t source_index,
-                                  const entry& definition, const catalog_schema& schema);
+  static compiled_template compile_template(const translation& input, const resource_source& source, size_t source_index,
+                                            const entry& definition, const catalog_schema& schema);
   const entry& definition(message_id id) const;
   const language& get_language(language_id id) const;
-  const program& select(language_id language, message_id id) const;
+  const language& template_language(language_id language, message_id id) const;
+  static std::string argument_error(const entry& definition, std::span<const value> values);
+  static const compiled_template& select(const language& language, message_id id, const entry& definition,
+                                         std::span<const value> values);
 
   std::map<std::string, message_id, std::less<>> keys_;
   std::vector<entry> entries_;

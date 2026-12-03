@@ -11,7 +11,13 @@ local language = initial_language
 local show_wrapping = true
 local narrow = false
 local show_faction = true
-local cost = -4
+local cost = -4.25
+local maintenance_key = l.key("journal.maintenance")
+local relics_report_key = l.key("journal.relics_report")
+local audience_key = l.key("journal.audience")
+local counts = {1, 2, 5, 11, 21}
+local count_index = 1
+local formal = true
 local selected
 
 local function button_row(height, labels)
@@ -35,8 +41,8 @@ end
 
 local function draw_basic_messages(terms)
   local pressed = button_row(32, {
-    localize(show_faction and "ui.hide_faction" or "ui.reveal_faction").text,
-    localize("ui.flip_sign").text,
+    l(show_faction and "ui.hide_faction" or "ui.reveal_faction").text,
+    l("ui.flip_sign").text,
   })
   if pressed == 1 then
     show_faction = not show_faction
@@ -44,15 +50,27 @@ local function draw_basic_messages(terms)
   elseif pressed == 2 then
     cost = -cost
   end
+  local grammar = button_row(32, {
+    l("ui.next_count").text,
+    l("ui.change_register").text,
+  })
+  if grammar == 1 then
+    count_index = count_index % #counts + 1
+  elseif grammar == 2 then
+    formal = not formal
+    selected = nil
+  end
 
-  draw_message(localize("address_form.character.king").fragments, terms)
-  draw_message(localize("help.resolve").fragments, terms)
-  local clicked = draw_message(localize("journal.relic_transfer", {
+  draw_message(l("address_form.character.king").fragments, terms)
+  draw_message(l("help.resolve").fragments, terms)
+  local clicked = draw_message(l("journal.relic_transfer", {
     actor = actor, count = 3, recipient = show_faction and faction or hidden_faction,
   }).fragments, terms)
-  clicked = draw_message(localize("journal.introduced", {actor = actor}).fragments, terms) or clicked
-  draw_message(localize("journal.maintenance", {count = cost}).fragments, terms)
-  draw_message(localize("help.fallback").fragments, terms)
+  clicked = draw_message(l("journal.introduced", {actor = actor}).fragments, terms) or clicked
+  draw_message(l(maintenance_key, {amount = cost, chance = 0.125}).fragments, terms)
+  draw_message(l(relics_report_key, {count = counts[count_index]}).fragments, terms)
+  clicked = draw_message(l(audience_key, {actor = actor, register = formal and "formal" or "familiar"}).fragments, terms) or clicked
+  draw_message(l("help.fallback").fragments, terms)
   return clicked
 end
 
@@ -63,18 +81,18 @@ local function draw_wrapping_examples(terms)
     return
   end
 
-  if draw_message_button(localize(narrow and "ui.wide" or "ui.narrow").fragments) then
+  if draw_message_button(l(narrow and "ui.wide" or "ui.narrow").fragments) then
     narrow = not narrow
   end
-  draw_message(localize("wrap.plain").fragments, terms)
-  draw_message(localize("wrap.styled").fragments, terms)
-  local clicked = draw_message(localize("wrap.portraits", {
+  draw_message(l("wrap.plain").fragments, terms)
+  draw_message(l("wrap.styled").fragments, terms)
+  local clicked = draw_message(l("wrap.portraits", {
     scout = actor, envoy = envoy, marshal = marshal,
   }).fragments, terms)
-  clicked = draw_message(localize("wrap.chronicle", {
+  clicked = draw_message(l("wrap.chronicle", {
     scout = actor, envoy = envoy, marshal = marshal, faction = faction,
   }).fragments, terms) or clicked
-  draw_message(localize("wrap.long_word").fragments, terms)
+  draw_message(l("wrap.long_word").fragments, terms)
   nk.group.fin()
   return clicked
 end
@@ -84,8 +102,8 @@ return function()
     nk.push_font(21)
     local pressed = button_row(34, {
       language == "ru" and "English" or "Русский",
-      localize("ui.basics").text,
-      localize("ui.wrapping").text,
+      l("ui.basics").text,
+      l("ui.wrapping").text,
     })
     if pressed == 1 then
       language = language == "ru" and "en" or "ru"
@@ -101,7 +119,7 @@ return function()
 
     nk.pop_font()
     nk.push_font(22)
-    local terms = {resolve = localize("ui.resolve_tip").text}
+    local terms = {resolve = l("ui.resolve_tip").text}
     local clicked
     if show_wrapping then
       clicked = draw_wrapping_examples(terms)

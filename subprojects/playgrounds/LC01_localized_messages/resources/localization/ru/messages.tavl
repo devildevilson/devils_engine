@@ -1,0 +1,17 @@
+address_form = { character = { king = "ваше величество" } }
+journal = {
+  relic_transfer = "Передача реликвий ×%%{count} · %%{actor} → фракция %%{recipient|quoted}"
+  introduced = "Представить двору %%{actor.given_name:accusative}."
+  maintenance = "Изменение расходов: %%{amount|fixed:2} · Шанс вернуть реликвию: %%{chance|percent:2}"
+  relics_report = {
+    one = "Найдена %%{count} реликвия."
+    few = "Найдены %%{count} реликвии."
+    many = "Найдено %%{count} реликвий."
+    other = "Реликвии · %%{count}"
+  }
+  audience = {
+    formal = "Передать доклад %%{actor.title:dative} %%{actor.given_name:dative}."
+    other = "Позвать %%{actor.given_name:accusative}."
+  }
+}
+help = { resolve = "Подробнее о %%resolve{стойкости +10%}." }

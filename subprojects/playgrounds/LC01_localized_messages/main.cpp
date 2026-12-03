@@ -14,18 +14,35 @@ lyricist::entity_label read_entity(const lyricist::entity_ref& ref, const std::s
                                    const std::string_view form, const std::string_view language) {
   const bool russian = language == "ru";
   if (ref.type == "character_ref") {
-    const bool accusative = form == "accusative";
-    if (ref.id == 4) {
-      if (property == "given_name") return {russian ? (accusative ? "Мару" : "Мара") : "Mara", ref.id, "envoy"};
-      return {russian ? "Мара Тихая" : "Mara the Quiet", ref.id, "envoy"};
+    struct character_labels {
+      uint64_t id;
+      const char* icon;
+      const char* label_ru;
+      const char* label_en;
+      std::array<const char*, 3> name_ru; // default, accusative, dative
+      const char* name_en;
+      const char* title_ru;
+      const char* title_dative_ru;
+      const char* title_en;
+    };
+    static constexpr character_labels characters[]{
+      {1, "portrait", "Ирина (вы)", "Irina (you)", {"Ирина", "Ирину", "Ирине"}, "Irina", "княгиня", "княгине", "Princess"},
+      {4, "envoy", "Мара Тихая", "Mara the Quiet", {"Мара", "Мару", "Маре"}, "Mara", "посланница", "посланнице", "Envoy"},
+      {5, "marshal", "Альрик Безземельный", "Alric the Landless", {"Альрик", "Альрика", "Альрику"}, "Alric", "маршал", "маршалу", "Marshal"}};
+    for (const auto& character : characters) {
+      if (ref.id != character.id) continue;
+      if (property == "given_name") {
+        const size_t index = form == "dative" ? 2 : form == "accusative" ? 1
+                                                                         : 0;
+        return {russian ? character.name_ru[index] : character.name_en, ref.id, character.icon};
+      }
+      if (property == "title") {
+        const auto title = form == "dative" ? character.title_dative_ru : character.title_ru;
+        return {russian ? title : character.title_en, {}, {}};
+      }
+      return {russian ? character.label_ru : character.label_en, ref.id, character.icon};
     }
-    if (ref.id == 5) {
-      if (property == "given_name") return {russian ? (accusative ? "Альрика" : "Альрик") : "Alric", ref.id, "marshal"};
-      return {russian ? "Альрик Безземельный" : "Alric the Landless", ref.id, "marshal"};
-    }
-    if (ref.id != 1) return {russian ? "неизвестный персонаж" : "unknown character", {}, {}};
-    if (property == "given_name") return {russian ? (accusative ? "Ирину" : "Ирина") : "Irina", ref.id, "portrait"};
-    return {russian ? "Ирина (вы)" : "Irina (you)", ref.id, "portrait"};
+    return {russian ? "неизвестный персонаж" : "unknown character", {}, {}};
   }
   if (ref.id != 2) return {russian ? "неизвестная фракция" : "unknown faction", {}, {}};
   return {russian ? "Дом Пепла" : "House of Ash", ref.id, "shield"};
@@ -36,17 +53,22 @@ namespace {
 const lyricist::catalog_schema schema{
   {{"journal.relic_transfer", {{"actor", "character_ref"}, {"count", "integer"}, {"recipient", "faction_ref"}}},
    {"journal.introduced", {{"actor", "character_ref"}}},
-   {"journal.maintenance", {{"count", "integer", lyricist::good_sign::negative}}},
+   {"journal.maintenance", {{"amount", "real", lyricist::good_sign::negative}, {"chance", "real"}}},
+   {"journal.relics_report", {{"count", "integer"}}, lyricist::selection_schema{lyricist::selection_kind::plural, "count"}},
+   {"journal.audience",
+    {{"actor", "character_ref"}, {.name = "register", .type = "choice", .choices = {"formal", "familiar"}}},
+    lyricist::selection_schema{lyricist::selection_kind::named, "register"}},
    {"wrap.portraits", {{"scout", "character_ref"}, {"envoy", "character_ref"}, {"marshal", "character_ref"}}},
    {"wrap.chronicle",
     {{"scout", "character_ref"}, {"envoy", "character_ref"}, {"marshal", "character_ref"}, {"faction", "faction_ref"}}}},
-  {{"character_ref", {{"", {}}, {"given_name", {"accusative"}}}}, {"faction_ref", {{"", {}}}}},
+  {{"character_ref", {{"", {}}, {"given_name", {"accusative", "dative"}}, {"title", {"dative"}}}},
+   {"faction_ref", {{"", {}}}}},
   {"resolve"}};
 
 constexpr std::string_view required_keys[]{
   "address_form.character.king", "help.resolve", "help.fallback", "ui.basics", "ui.wrapping", "ui.hide_faction",
-  "ui.reveal_faction", "ui.flip_sign", "ui.narrow", "ui.wide", "ui.resolve_tip", "wrap.plain", "wrap.styled",
-  "wrap.long_word"};
+  "ui.reveal_faction", "ui.flip_sign", "ui.next_count", "ui.change_register", "ui.narrow", "ui.wide", "ui.resolve_tip",
+  "wrap.plain", "wrap.styled", "wrap.long_word"};
 
 void verify(const lyricist::catalog& catalog, const lyricist::language_id language) {
   const auto id = *catalog.find("journal.relic_transfer");
