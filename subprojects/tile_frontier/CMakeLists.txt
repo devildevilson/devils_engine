@@ -6,7 +6,7 @@ project(
   LANGUAGES CXX C
 )
 
-set(PROJECT_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/subprojects/${PROJECT_NAME}")
+set(PROJECT_OUTPUT_DIRECTORY "${devils_engine_BINARY_DIR}/subprojects/${PROJECT_NAME}")
 
 set(PROJECT_EXTERNAL_DEPENDENCY_DIR ${CMAKE_CURRENT_LIST_DIR}/external)
 
@@ -224,7 +224,7 @@ if (DEVILS_ENGINE_BUILD_TESTS)
   devils_add_test(NAME tile_frontier_time_smoke COMMAND tile_frontier_time_smoke)
   set_tests_properties(tile_frontier_time_smoke PROPERTIES LABELS devils_engine)
 endif()
-include("${CMAKE_SOURCE_DIR}/cmake/devils_portable_runtime.cmake")
+include("${devils_engine_SOURCE_DIR}/cmake/devils_portable_runtime.cmake")
 devils_bundle_runtime_dependencies(${PROJECT_NAME})
 
 if (WIN32)
@@ -248,7 +248,7 @@ add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E rm -rf
     ${PROJECT_OUTPUT_DIRECTORY}/resources/modules/core/ui_states
   COMMAND ${CMAKE_COMMAND} -E copy_directory
-    ${CMAKE_SOURCE_DIR}/resources
+    ${devils_engine_SOURCE_DIR}/resources
     ${PROJECT_OUTPUT_DIRECTORY}/resources
 )
 
@@ -271,19 +271,19 @@ add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
 # копируем его в движковое дерево ПОСЛЕ копирования resources/ (порядок POST_BUILD сохраняется).
 add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_directory
-    ${CMAKE_SOURCE_DIR}/subprojects/tests/test_render_config
+    ${devils_engine_SOURCE_DIR}/subprojects/tests/test_render_config
     ${PROJECT_OUTPUT_DIRECTORY}/resources/engine/render_config
 )
 
 add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_directory
-    ${CMAKE_SOURCE_DIR}/subprojects/tests/shaders
+    ${devils_engine_SOURCE_DIR}/subprojects/tests/shaders
     ${PROJECT_OUTPUT_DIRECTORY}/shaders
 )
 
 add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_directory
-    ${CMAKE_SOURCE_DIR}/subprojects/tests/shaders
+    ${devils_engine_SOURCE_DIR}/subprojects/tests/shaders
     ${PROJECT_OUTPUT_DIRECTORY}/tests/shaders
 )
 
@@ -291,12 +291,12 @@ add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
 # Копии выше (shaders/, tests/shaders/) нужны для fs-fallback painter'а.
 add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_directory
-    ${CMAKE_SOURCE_DIR}/subprojects/tests/shaders
+    ${devils_engine_SOURCE_DIR}/subprojects/tests/shaders
     ${PROJECT_OUTPUT_DIRECTORY}/resources/engine/shaders
 )
 
 add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_directory
-    ${CMAKE_SOURCE_DIR}/resources/engine/shaders
+    ${devils_engine_SOURCE_DIR}/resources/engine/shaders
     ${PROJECT_OUTPUT_DIRECTORY}/resources/engine/shaders
 )

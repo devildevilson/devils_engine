@@ -6,7 +6,7 @@ project(
   LANGUAGES CXX C
 )
 
-set(TEST_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/subprojects/tests")
+set(TEST_OUTPUT_DIRECTORY "${devils_engine_BINARY_DIR}/subprojects/tests")
 
 function(devils_add_doctest target)
   add_executable(${target} doctest_main.cpp ${ARGN})
@@ -74,8 +74,8 @@ target_link_libraries(gameplay_timeline_test PRIVATE devils_engine::simul)
 devils_add_doctest(tile_frontier_config_test tile_frontier_config_test.cpp ../tile_frontier/src/core/config.cpp)
 target_link_libraries(tile_frontier_config_test PRIVATE devils_engine::utils devils_engine::input devils_engine::simul tavl)
 target_include_directories(tile_frontier_config_test PRIVATE
-  "${CMAKE_SOURCE_DIR}/subprojects/tile_frontier/include"
-  "${CMAKE_SOURCE_DIR}/subprojects/tile_frontier/include/core"
+  "${devils_engine_SOURCE_DIR}/subprojects/tile_frontier/include"
+  "${devils_engine_SOURCE_DIR}/subprojects/tile_frontier/include/core"
 )
 
 devils_add_doctest(thread_general_test thread_general_test.cpp)
@@ -159,8 +159,8 @@ if (DEVILS_NETWORK_GXX AND DEVILS_NETWORK_CLANGXX)
   devils_add_test(NAME utils_deterministic_cross_compiler_probe
     COMMAND ${CMAKE_COMMAND}
       -DPROBE_SOURCE=${CMAKE_CURRENT_LIST_DIR}/utils_deterministic_corpus.cpp
-      -DPROBE_EXTRA_SOURCE=${CMAKE_SOURCE_DIR}/libs/utils/src/utils/deterministic_math.cpp
-      -DPROBE_INCLUDE_DIR=${CMAKE_SOURCE_DIR}/libs/utils/include
+      -DPROBE_EXTRA_SOURCE=${devils_engine_SOURCE_DIR}/libs/utils/src/utils/deterministic_math.cpp
+      -DPROBE_INCLUDE_DIR=${devils_engine_SOURCE_DIR}/libs/utils/include
       -DPROBE_BINARY_DIR=${CMAKE_CURRENT_BINARY_DIR}/utils_deterministic_probe
       -DGXX=${DEVILS_NETWORK_GXX}
       -DCLANGXX=${DEVILS_NETWORK_CLANGXX}
@@ -270,7 +270,7 @@ target_link_libraries(prefab_test PRIVATE devils_engine::prefab)
 
 devils_add_doctest(spawn_script_test spawn_script_test.cpp)
 target_link_libraries(spawn_script_test PRIVATE devils_script tavl glm::glm devils_engine::aesthetics devils_engine::utils)
-target_include_directories(spawn_script_test PRIVATE "${CMAKE_SOURCE_DIR}/subprojects/tile_frontier/include")
+target_include_directories(spawn_script_test PRIVATE "${devils_engine_SOURCE_DIR}/subprojects/tile_frontier/include")
 
 devils_add_doctest(demiurg_resource_loader_test demiurg_resource_loader_test.cpp)
 target_link_libraries(demiurg_resource_loader_test PRIVATE devils_engine::demiurg devils_engine::utils)
@@ -371,7 +371,7 @@ target_link_libraries(originator_script_test PRIVATE devils_engine::originator d
 devils_add_doctest(gn02_formula_test gn02_formula_test.cpp fixtures/gn02_reference_tools.cpp)
 target_link_libraries(gn02_formula_test PRIVATE devils_engine::originator_script)
 target_compile_definitions(gn02_formula_test PRIVATE
-  GN02_FORMULA_ROOT="${CMAKE_SOURCE_DIR}/subprojects/playgrounds/GN02_planet_generator/resources/gn02/generator/scripts")
+  GN02_FORMULA_ROOT="${devils_engine_SOURCE_DIR}/subprojects/playgrounds/GN02_planet_generator/resources/gn02/generator/scripts")
 
 # Транслятор ds -> GLSL и сверка двух путей. Линкует и скриптовый слой, и painter: одна программа,
 # два исполнения. Часть с устройством ОХРАНЯЕМАЯ.
@@ -428,7 +428,7 @@ target_link_libraries(demiurg_profile_test PRIVATE devils_engine::demiurg miniz)
 find_package(Python3 QUIET COMPONENTS Interpreter)
 if (Python3_Interpreter_FOUND)
   devils_add_test(NAME module_profile_migration
-    COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/test_convert_module_profile.py)
+    COMMAND ${Python3_EXECUTABLE} ${devils_engine_SOURCE_DIR}/scripts/test_convert_module_profile.py)
   set_tests_properties(module_profile_migration PROPERTIES LABELS devils_engine)
 endif()
 
@@ -452,7 +452,7 @@ if (UNIX AND NOT APPLE)
   add_executable(sound_cpu_probe sound_cpu_probe.cpp)
   target_link_libraries(sound_cpu_probe PRIVATE devils_engine::sound devils_engine::utils devils_engine::options)
   target_compile_definitions(sound_cpu_probe PRIVATE
-    SOUND_PROBE_MP3="${CMAKE_SOURCE_DIR}/subprojects/tile_frontier/resources/modules/core/sounds/ambient/soundreality-ambient-spring-forest-323801.mp3")
+    SOUND_PROBE_MP3="${devils_engine_SOURCE_DIR}/subprojects/tile_frontier/resources/modules/core/sounds/ambient/soundreality-ambient-spring-forest-323801.mp3")
   set_target_properties(sound_cpu_probe PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${TEST_OUTPUT_DIRECTORY}/bin")
 endif()
 
@@ -461,16 +461,16 @@ devils_add_doctest(simul_configuration_layers_test simul_configuration_layers_te
   ../tile_frontier/src/core/app_config_resource.cpp)
 target_link_libraries(simul_configuration_layers_test PRIVATE devils_engine::simul)
 target_include_directories(simul_configuration_layers_test PRIVATE
-  "${CMAKE_SOURCE_DIR}/subprojects/tile_frontier/include"
-  "${CMAKE_SOURCE_DIR}/subprojects/tile_frontier/include/core")
+  "${devils_engine_SOURCE_DIR}/subprojects/tile_frontier/include"
+  "${devils_engine_SOURCE_DIR}/subprojects/tile_frontier/include/core")
 target_compile_definitions(simul_configuration_layers_test PRIVATE
-  ENGINE_CONFIG_TEST_ROOT="${CMAKE_SOURCE_DIR}/resources/")
+  ENGINE_CONFIG_TEST_ROOT="${devils_engine_SOURCE_DIR}/resources/")
 
 # Public usage requirements: no options/aggregate target is added by these consumers.
 add_custom_target(devils_public_headers)
 foreach(library IN ITEMS demiurg input sound visage)
-  file(GLOB public_headers CONFIGURE_DEPENDS RELATIVE "${CMAKE_SOURCE_DIR}/libs/${library}/include/"
-    "${CMAKE_SOURCE_DIR}/libs/${library}/include/devils_engine/${library}/*.h")
+  file(GLOB public_headers CONFIGURE_DEPENDS RELATIVE "${devils_engine_SOURCE_DIR}/libs/${library}/include/"
+    "${devils_engine_SOURCE_DIR}/libs/${library}/include/devils_engine/${library}/*.h")
   foreach(header IN LISTS public_headers)
     get_filename_component(header_name "${header}" NAME_WE)
     set(check_target "public_header_${library}_${header_name}")
@@ -516,7 +516,7 @@ endforeach()
 
 if(Python3_Interpreter_FOUND)
   devils_add_test(NAME test_build_dependencies_contract
-    COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_test_build_dependencies.py ${CMAKE_BINARY_DIR}
+    COMMAND ${Python3_EXECUTABLE} ${devils_engine_SOURCE_DIR}/scripts/check_test_build_dependencies.py ${devils_engine_BINARY_DIR}
       --manifest "${DEVILS_ENGINE_TEST_ARTIFACTS}" --config "$<CONFIG>" --ctest "${CMAKE_CTEST_COMMAND}")
   set_tests_properties(test_build_dependencies_contract PROPERTIES LABELS devils_engine)
 endif()

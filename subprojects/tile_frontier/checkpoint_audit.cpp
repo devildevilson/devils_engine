@@ -107,7 +107,8 @@ void parse_world_sections(const std::span<const std::byte> raw,
                           const std::size_t base, const std::size_t size,
                           std::vector<section>& result) {
   aesthetics::serial::reader reader{raw.subspan(base, size)};
-  if (reader.u32() != aesthetics::serial::snapshot_magic)
+  const auto magic = reader.u32();
+  if (magic != aesthetics::serial::snapshot_magic && magic != aesthetics::serial::snapshot_allocator_magic)
     utils::error{}("checkpoint world section has invalid magic");
   static_cast<void>(reader.u32());
   static_cast<void>(reader.u64());
@@ -115,6 +116,13 @@ void parse_world_sections(const std::span<const std::byte> raw,
   if (removed_count > size / sizeof(aesthetics::entityid_t))
     utils::error{}("checkpoint world section has invalid removed-entity count");
   for (std::uint64_t i = 0; i < removed_count; ++i) static_cast<void>(reader.u32());
+  if (magic == aesthetics::serial::snapshot_allocator_magic) {
+    const auto extra_count = reader.u32();
+    constexpr auto entry_size = sizeof(aesthetics::entityid_t) + sizeof(std::uint8_t);
+    if (!reader.ok || extra_count > (size - reader.pos) / entry_size)
+      utils::error{}("checkpoint world section has invalid allocator metadata count");
+    reader.skip(extra_count * entry_size);
+  }
   const std::uint32_t block_count = reader.u32();
   if (!reader.ok) utils::error{}("checkpoint world header is truncated");
   result.push_back(section{world_header_section, "world.header", base, reader.pos});

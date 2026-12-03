@@ -14,7 +14,7 @@ target_link_libraries(PHY04_reference_frames_viewer PRIVATE phy04_simulation phy
   devils_engine::playground_cli devils_engine::playground_common
   devils_engine::input devils_engine::options devils_engine::utils)
 set_target_properties(PHY04_reference_frames PHY04_reference_frames_viewer PROPERTIES
-  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/subprojects/playgrounds/PHY04_reference_frames/bin")
+  RUNTIME_OUTPUT_DIRECTORY "${devils_engine_BINARY_DIR}/subprojects/playgrounds/PHY04_reference_frames/bin")
 
 if (DEVILS_ENGINE_BUILD_TESTS)
   devils_add_test(NAME PHY04_reference_frames_verify COMMAND PHY04_reference_frames --verify)

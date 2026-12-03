@@ -2,19 +2,14 @@ cmake_minimum_required(VERSION 3.30)
 
 include(FetchContent)
 
-if (NOT CMAKE_BUILD_TYPE AND NOT CMAKE_GENERATOR MATCHES "Visual Studio|Xcode|Ninja Multi-Config")
-  set(CMAKE_BUILD_TYPE Debug CACHE STRING "Build type" FORCE)
+if (CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)
+  if (NOT CMAKE_BUILD_TYPE AND NOT CMAKE_GENERATOR MATCHES "Visual Studio|Xcode|Ninja Multi-Config")
+    set(CMAKE_BUILD_TYPE Debug CACHE STRING "Build type" FORCE)
+  endif()
+  set(CMAKE_CONFIGURATION_TYPES Debug Release MinSizeRel RelWithDebInfo CACHE STRING "Build configurations" FORCE)
 endif()
 
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
-
-set(CMAKE_CONFIGURATION_TYPES
-  Debug
-  Release
-  MinSizeRel
-  RelWithDebInfo
-  CACHE STRING "Build configurations" FORCE
-)
 
 project(
   devils_engine
@@ -30,7 +25,7 @@ set(CMAKE_POLICY_DEFAULT_CMP0077 NEW)
 # that). Dependencies that pin a standard unconditionally keep theirs: Jolt, FastNoise2, fastsimd
 # (C++17), so causal physics and noise do not change compiler mode with this line.
 # Extensions stay at CMake's default (gnu++23 on GCC/Clang), as our targets already compiled.
-if (NOT DEFINED CMAKE_CXX_STANDARD)
+if (NOT DEFINED CMAKE_CXX_STANDARD OR CMAKE_CXX_STANDARD LESS 23)
   set(CMAKE_CXX_STANDARD 23)
 endif()
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -56,8 +51,9 @@ set(PROJECT_EXTERNAL_DEPENDENCY_DIR ${CMAKE_CURRENT_LIST_DIR}/external)
 # devils_engine::options (compile/link flags + header-only include dirs) lives
 # in libs/options and is added below, after FetchContent_MakeAvailable().
 
-option(DEVILS_ENGINE_BUILD_TESTS "Build devils_engine tests" ON)
+option(DEVILS_ENGINE_BUILD_TESTS "Build devils_engine tests" ${PROJECT_IS_TOP_LEVEL})
 option(DEVILS_ENGINE_BUILD_VENDOR_TESTS "Build tests provided by third-party dependencies" OFF)
+option(DEVILS_ENGINE_BUILD_EXAMPLES "Build bundled projects and playgrounds" ${PROJECT_IS_TOP_LEVEL})
 
 # --- target architecture ------------------------------------------------------
 # Single project-level ISA selector. AVX is the current baseline; override with:
@@ -99,7 +95,7 @@ endif()
 # Lua, zstd, OpenSSL, GLFW, shaderc, zlib, libpng, freetype (with whatever it was built with), ogg,
 # opus and opusfile; libavif for screenshots. The rest comes from FetchContent below.
 
-set(BUILD_TESTING ${DEVILS_ENGINE_BUILD_VENDOR_TESTS} CACHE BOOL "Build tests for third-party dependencies" FORCE)
+set(BUILD_TESTING ${DEVILS_ENGINE_BUILD_VENDOR_TESTS})
 
 set(FETCHCONTENT_FULLY_DISCONNECTED OFF)
 set(CMAKE_SKIP_INSTALL_ALL_DEPENDENCY ON)
@@ -610,7 +606,7 @@ endif()
 #add_compile_definitions("DEVILS_ENGINE_ENGINE_NAME=\"${DEVILS_ENGINE_NAME}\"")
 
 # Link each target with other targets or add options, etc.
-include("${CMAKE_SOURCE_DIR}/cmake/devils_tests.cmake")
+include("${devils_engine_SOURCE_DIR}/cmake/devils_tests.cmake")
 
 # Lua 5.4 for sol2, which does not support 5.5. One target for every consumer (bindings,
 # originator, visage). Linux: strictly lua5.4 through pkg-config, because find_package(Lua) picks
@@ -668,9 +664,9 @@ add_library(devils_engine INTERFACE)
 target_link_libraries(devils_engine INTERFACE devils_engine::lyricist devils_engine::network devils_engine::catalogue devils_engine::resolve devils_engine::acumen devils_engine::act devils_engine::demiurg devils_engine::bindings devils_engine::input devils_engine::painter devils_engine::sound devils_engine::utils devils_engine::mood devils_engine::simul devils_engine::flow devils_engine::aesthetics devils_engine::visage devils_engine::options)
 add_library(devils_engine::devils_plane ALIAS devils_engine)
 
-# First external gameplay consumer. It intentionally starts as a headless combat kernel; the full
-# app/render/UI shell will be added only after the discrete pipeline contract is proven here.
-add_subdirectory(subprojects/cardgame "${CMAKE_BINARY_DIR}/cmake/subprojects/cardgame")
+if (DEVILS_ENGINE_BUILD_EXAMPLES OR DEVILS_ENGINE_BUILD_TESTS)
+  add_subdirectory(subprojects/cardgame "${devils_engine_BINARY_DIR}/cmake/subprojects/cardgame")
+endif()
 
 if (DEVILS_ENGINE_BUILD_TESTS)
   # Manifest of test executables, read by test_build_dependencies_contract. A multi-config
@@ -678,15 +674,17 @@ if (DEVILS_ENGINE_BUILD_TESTS)
   # its own $<TARGET_FILE> paths, so there each configuration gets its own manifest.
   get_property(DEVILS_ENGINE_MULTI_CONFIG GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
   if (DEVILS_ENGINE_MULTI_CONFIG)
-    set(DEVILS_ENGINE_TEST_ARTIFACTS "${CMAKE_BINARY_DIR}/devils_engine_test_artifacts_$<CONFIG>.tsv")
+    set(DEVILS_ENGINE_TEST_ARTIFACTS "${devils_engine_BINARY_DIR}/devils_engine_test_artifacts_$<CONFIG>.tsv")
   else()
-    set(DEVILS_ENGINE_TEST_ARTIFACTS "${CMAKE_BINARY_DIR}/devils_engine_test_artifacts.tsv")
+    set(DEVILS_ENGINE_TEST_ARTIFACTS "${devils_engine_BINARY_DIR}/devils_engine_test_artifacts.tsv")
   endif()
-  add_subdirectory(subprojects/tests "${CMAKE_BINARY_DIR}/cmake/subprojects/tests")
+  add_subdirectory(subprojects/tests "${devils_engine_BINARY_DIR}/cmake/subprojects/tests")
 endif()
-add_subdirectory(subprojects/tile_frontier "${CMAKE_BINARY_DIR}/cmake/subprojects/tile_frontier")
-add_subdirectory(subprojects/frontier_online "${CMAKE_BINARY_DIR}/cmake/subprojects/frontier_online")
-add_subdirectory(subprojects/playgrounds "${CMAKE_BINARY_DIR}/cmake/subprojects/playgrounds")
+if (DEVILS_ENGINE_BUILD_EXAMPLES OR DEVILS_ENGINE_BUILD_TESTS)
+  add_subdirectory(subprojects/tile_frontier "${devils_engine_BINARY_DIR}/cmake/subprojects/tile_frontier")
+  add_subdirectory(subprojects/frontier_online "${devils_engine_BINARY_DIR}/cmake/subprojects/frontier_online")
+  add_subdirectory(subprojects/playgrounds "${devils_engine_BINARY_DIR}/cmake/subprojects/playgrounds")
+endif()
 
 if (DEVILS_ENGINE_BUILD_TESTS)
   get_property(DEVILS_ENGINE_DOCTEST_TARGETS GLOBAL PROPERTY DEVILS_ENGINE_TEST_TARGETS)
@@ -708,7 +706,7 @@ if (DEVILS_ENGINE_BUILD_TESTS)
   # Build prerequisites independently when running a selected CTest subset.
   add_custom_target(devils_engine_test_binaries DEPENDS ${DEVILS_ENGINE_TEST_DEPENDENCIES})
   add_custom_target(devils_engine_test
-    COMMAND ${CMAKE_CTEST_COMMAND} --test-dir ${CMAKE_BINARY_DIR} --output-on-failure -L devils_engine
+    COMMAND ${CMAKE_CTEST_COMMAND} --test-dir ${devils_engine_BINARY_DIR} --output-on-failure -L devils_engine
     DEPENDS devils_engine_test_binaries
     USES_TERMINAL
     COMMENT "Running devils_engine tests"
@@ -717,7 +715,7 @@ endif()
 
 if (DEVILS_ENGINE_BUILD_VENDOR_TESTS)
   add_custom_target(devils_engine_vendor_test
-    COMMAND ${CMAKE_CTEST_COMMAND} --test-dir ${CMAKE_BINARY_DIR} --output-on-failure -LE devils_engine
+    COMMAND ${CMAKE_CTEST_COMMAND} --test-dir ${devils_engine_BINARY_DIR} --output-on-failure -LE devils_engine
     USES_TERMINAL
     COMMENT "Running third-party dependency tests"
   )

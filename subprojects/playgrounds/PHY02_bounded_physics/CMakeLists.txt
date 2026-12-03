@@ -8,7 +8,7 @@ target_link_libraries(PHY02_bounded_physics PRIVATE
   devils_engine::playground_cli)
 
 set_target_properties(PHY02_bounded_physics PROPERTIES
-  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/subprojects/playgrounds/PHY02_bounded_physics/bin")
+  RUNTIME_OUTPUT_DIRECTORY "${devils_engine_BINARY_DIR}/subprojects/playgrounds/PHY02_bounded_physics/bin")
 
 if (DEVILS_ENGINE_BUILD_TESTS)
   devils_add_test(NAME PHY02_bounded_physics_verify

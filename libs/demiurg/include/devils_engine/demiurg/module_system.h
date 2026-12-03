@@ -14,6 +14,7 @@
 #include "resource_manifest.h"
 
 #include "module_profile.h"
+#include "zip_module.h"
 
 namespace devils_engine {
 namespace demiurg {
@@ -39,7 +40,7 @@ public:
     uint32_t priority = 0;
   };
 
-  explicit module_system(std::string path);
+  explicit module_system(std::string path, zip_limits archive_limits = {});
   ~module_system() noexcept;
 
   std::string path() const;
@@ -61,6 +62,7 @@ private:
   void rebuild_fingerprint();
 
   std::string _path;
+  zip_limits archive_limits;
   std::string modules_list_name;
   std::vector<std::unique_ptr<module_interface>> modules;
   std::vector<loaded_module> loaded_module_list;

@@ -9,7 +9,7 @@ target_link_libraries(NET06_in_memory_transport PRIVATE
   devils_engine::options)
 
 set_target_properties(NET06_in_memory_transport PROPERTIES
-  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/subprojects/playgrounds/NET06_in_memory_transport/bin")
+  RUNTIME_OUTPUT_DIRECTORY "${devils_engine_BINARY_DIR}/subprojects/playgrounds/NET06_in_memory_transport/bin")
 
 if (DEVILS_ENGINE_BUILD_TESTS)
   devils_add_test(NAME NET06_in_memory_transport_verify

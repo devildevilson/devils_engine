@@ -5,7 +5,7 @@ project(GN09_local_adventure VERSION 0.1.0 LANGUAGES CXX)
 # Потоковый подводный мир: биомы, сеть главных узлов, пещеры, аванпосты, поверхность чанков.
 # Все правила генерации — ресурсы originator в resources/gn09_next (TAVL/Lua/DS); они читаются
 # из дерева исходников, как у других площадок. C++ загружает цепочку, проверяет и показывает мир.
-set(gn09_bin_dir "${CMAKE_BINARY_DIR}/subprojects/playgrounds/GN09_local_adventure/bin")
+set(gn09_bin_dir "${devils_engine_BINARY_DIR}/subprojects/playgrounds/GN09_local_adventure/bin")
 set(gn09_resource_root "${CMAKE_CURRENT_SOURCE_DIR}/resources")
 
 # Консольная программа: проверки, отчёты, SVG, замеры потока чанков.

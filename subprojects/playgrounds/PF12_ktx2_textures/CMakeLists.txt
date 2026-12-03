@@ -4,7 +4,7 @@ target_link_libraries(PF12_ktx2_textures PRIVATE
   devils_engine::playground_cli devils_engine::playground_resources devils_engine::demiurg
   devils_engine::utils ktx PNG::PNG Vulkan::Headers)
 set_target_properties(PF12_ktx2_textures PROPERTIES
-  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/subprojects/playgrounds/PF12_ktx2_textures/bin")
+  RUNTIME_OUTPUT_DIRECTORY "${devils_engine_BINARY_DIR}/subprojects/playgrounds/PF12_ktx2_textures/bin")
 
 if(DEVILS_ENGINE_BUILD_TESTS)
   devils_add_test(NAME PF12_ktx2_roundtrip COMMAND "${CMAKE_COMMAND}"

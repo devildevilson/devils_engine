@@ -20,7 +20,7 @@ target_compile_definitions(PF05_scene_effects PRIVATE
 target_include_directories(PF05_scene_effects PRIVATE "${nuklear_SOURCE_DIR}")
 
 set_target_properties(PF05_scene_effects PROPERTIES
-  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/subprojects/playgrounds/PF05_scene_effects/bin"
+  RUNTIME_OUTPUT_DIRECTORY "${devils_engine_BINARY_DIR}/subprojects/playgrounds/PF05_scene_effects/bin"
 )
 
 add_custom_command(TARGET PF05_scene_effects POST_BUILD

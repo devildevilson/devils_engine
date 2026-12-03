@@ -42,14 +42,14 @@ constexpr size_t make_mask(const size_t bits) noexcept {
 }
 
 constexpr size_t entityid_version_bits = DEVILS_ENGINE_AESTHETICS_VERSION_BITS;
+constexpr auto maximum_entity_version = uint32_t(make_mask(entityid_version_bits));
 using entityid_t = DEVILS_ENGINE_AESTHETICS_ENTITY_ID_SIZE;
 constexpr entityid_t invalid_entityid = entityid_t(make_mask(sizeof(entityid_t) * CHAR_BIT));
 constexpr size_t maximum_entities = make_mask(sizeof(entityid_t) * CHAR_BIT - entityid_version_bits);
 static_assert(invalid_entityid == UINT32_MAX);
 
 constexpr entityid_t make_entityid(const size_t index, const uint32_t version) noexcept {
-  constexpr size_t mask = make_mask(entityid_version_bits);
-  return entityid_t((index << entityid_version_bits) | (size_t(version) & mask));
+  return entityid_t((index << entityid_version_bits) | (version & maximum_entity_version));
 }
 
 constexpr size_t get_entityid_index(const entityid_t id) noexcept {
@@ -57,8 +57,7 @@ constexpr size_t get_entityid_index(const entityid_t id) noexcept {
 }
 
 constexpr size_t get_entityid_version(const entityid_t id) noexcept {
-  constexpr size_t mask = make_mask(entityid_version_bits);
-  return size_t(id) & mask;
+  return id & maximum_entity_version;
 }
 
 constexpr bool is_invalid_entityid(const entityid_t id) noexcept {

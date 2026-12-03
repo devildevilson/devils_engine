@@ -44,6 +44,7 @@ public:
   // Задать/заменить желаемое состояние ресурса (уровень FSM; cold/warm/hot = 0/1/2, но
   // многошаговые ресурсы имеют больше уровней). target клампится к res->final_state().
   // Побеждает последний вызов. Идемпотентно; если ресурс уже в target — запрос игнорируется.
+  // Обнаруженный цикл зависимостей отклоняет весь запрос до изменения очереди.
   void request(resource_interface* res, int32_t target);
 
   // Свести по одному шагу каждый незавершённый ресурс к его target на вызывающем потоке.
@@ -66,11 +67,6 @@ private:
   };
 
   std::vector<entry> entries;
-  // текущий путь DFS внутри request() — для ДИАГНОСТИКИ циклов зависимостей (контракт требует DAG).
-  // Повторное появление ресурса на этом пути = цикл (в отличие от уже заведённой записи в entries,
-  // которая означает независимый более ранний запрос, а не цикл). Пуст между вызовами request().
-  std::vector<resource_interface*> visiting_;
-
   entry* find(resource_interface* res) noexcept;
   void request_impl(resource_interface* res, int32_t target);
   size_t update_impl(std::vector<external_job>& out);

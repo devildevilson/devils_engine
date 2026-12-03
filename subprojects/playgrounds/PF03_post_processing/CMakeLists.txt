@@ -19,7 +19,7 @@ target_compile_definitions(PF03_post_processing PRIVATE
 )
 
 set_target_properties(PF03_post_processing PROPERTIES
-  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/subprojects/playgrounds/PF03_post_processing/bin"
+  RUNTIME_OUTPUT_DIRECTORY "${devils_engine_BINARY_DIR}/subprojects/playgrounds/PF03_post_processing/bin"
 )
 
 add_custom_command(TARGET PF03_post_processing POST_BUILD

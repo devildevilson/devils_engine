@@ -15,7 +15,7 @@ target_link_libraries(NETLAB01_multi_process PRIVATE
   devils_engine::options)
 
 set_target_properties(NETLAB01_multi_process PROPERTIES
-  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/subprojects/playgrounds/NETLAB01_multi_process/bin")
+  RUNTIME_OUTPUT_DIRECTORY "${devils_engine_BINARY_DIR}/subprojects/playgrounds/NETLAB01_multi_process/bin")
 
 # This target exists to be CARRIED to machines which cannot build, so its link
 # profile is part of what it is rather than a packaging afterthought.

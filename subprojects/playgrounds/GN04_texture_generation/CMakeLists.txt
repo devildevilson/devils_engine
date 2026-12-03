@@ -24,7 +24,7 @@ target_link_libraries(GN04_texture_generation PRIVATE
   devils_engine::options)
 
 set_target_properties(GN04_texture_generation PROPERTIES
-  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/subprojects/playgrounds/GN04_texture_generation/bin")
+  RUNTIME_OUTPUT_DIRECTORY "${devils_engine_BINARY_DIR}/subprojects/playgrounds/GN04_texture_generation/bin")
 
 if (DEVILS_ENGINE_BUILD_TESTS)
   # Проверка ОХРАНЯЕМАЯ изнутри: без устройства она печатает это и выходит успешно, потому что

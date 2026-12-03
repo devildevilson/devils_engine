@@ -28,7 +28,14 @@
 */
 
 namespace devils_engine {
+namespace utils::serial {
+class writer;
+}
 namespace aesthetics {
+class world;
+namespace serial {
+void dump_world(const world*, utils::serial::writer&);
+}
 
 class world {
 public:
@@ -479,13 +486,12 @@ public:
     class world* m_world;
   };
 
-  // снимок состояния генератора id: всё, что НЕ выводится из компонентов.
-  // множество живых энтити восстанавливается из блоков компонентов (у каждой
-  // хотя бы один компонент), а вот счётчик свежих индексов и free-list версий -
-  // только отсюда, чтобы созданные ПОСЛЕ загрузки энтити не коллизились.
+  // Состояние генератора ID, включая выданные слоты без компонентов.
   struct snapshot_state {
     size_t cur_index = 0;
     std::vector<entityid_t> removed_entities;
+    std::vector<entityid_t> retired_entities;
+    std::vector<entityid_t> recycled_entities;
   };
 
   world() noexcept;
@@ -499,11 +505,13 @@ public:
   // все живые сущности (переиспользованные из free-list индексы < этой величины). Дёшево — без
   // копии, в отличие от save_state(): нужно, чтобы засайзить плотные per-entity структуры
   // (message_buffer) на главном потоке до параллельной фазы.
-  size_t index_capacity() const noexcept { return cur_index; }
+  size_t index_capacity() const noexcept { return slot_generations.size(); }
   std::span<const entityid_t> removed_entity_ids() const noexcept { return removed_entities; }
 
-  snapshot_state save_state() const; // определены в impl-блоке ниже
-  void load_state(const snapshot_state& s);
+  snapshot_state save_state() const;
+  [[nodiscard]] bool load_state(const snapshot_state& s);
+  // During staged checkpoint restore, components establish generations omitted by older snapshots.
+  [[nodiscard]] bool restore_component_id(entityid_t id) noexcept;
   // Publishes already constructed component/allocator state in one non-failing commit while keeping
   // this world's address, event subscriptions and owned systems stable.  Queries and other subscribers
   // may hold pointers to this object, so replacing the complete world object is not a valid snapshot
@@ -630,7 +638,28 @@ public:
   void copy_underlying(std::vector<uint32_t>& sparce, std::vector<T>& tight) const;
 
 private:
-  size_t cur_index;
+  friend void serial::dump_world(const world*, utils::serial::writer&);
+
+  static constexpr entityid_t unobserved_generation = invalid_entityid;
+  static constexpr entityid_t free_slot = invalid_entityid - 1;
+  static constexpr entityid_t retired_slot = invalid_entityid - 2;
+  static_assert(maximum_entity_version < retired_slot);
+
+  bool accepts_component_id(entityid_t id) const noexcept;
+
+  template <typename Visitor>
+  void visit_versioned_slots(Visitor&& visit) const {
+    for (size_t index = 0; index < index_capacity(); ++index) {
+      const auto generation = slot_generations[index];
+      if (generation == retired_slot) {
+        visit(make_entityid(index, maximum_entity_version), true);
+      } else if (generation != 0 && generation <= maximum_entity_version) {
+        visit(make_entityid(index, generation), false);
+      }
+    }
+  }
+
+  std::vector<entityid_t> slot_generations;
   std::vector<entityid_t> removed_entities;
   std::vector<std::unique_ptr<component_storage>> containers;
   std::vector<std::vector<accurate_remover*>> subscribers;
@@ -1309,6 +1338,7 @@ bool world::is_allocators_exist() const {
 
 template <typename T>
 T* world::create(const entityid_t id) {
+  if (!accepts_component_id(id)) return nullptr;
   auto stor = get_or_create_allocator<T>();
   auto ptr = stor->create_comp(id);
   if (ptr == nullptr) {
@@ -1320,6 +1350,7 @@ T* world::create(const entityid_t id) {
 
 template <typename T, typename... Args>
 T* world::create(const entityid_t id, Args&&... args) {
+  if (!accepts_component_id(id)) return nullptr;
   auto stor = get_or_create_allocator<T>();
   auto ptr = stor->create_comp(id, std::forward<Args>(args)...);
   if (ptr == nullptr) {
@@ -2098,37 +2129,108 @@ void world::entity::clear() {
   m_world->clear(m_id);
 }
 
-world::world() noexcept : cur_index(0) {}
+void world::entity::remove() {
+  m_world->remove_entity(m_id);
+}
+
+world::world() noexcept = default;
 entityid_t world::gen_entityid() {
   if (removed_entities.empty()) {
-    const auto ent = make_entityid(cur_index, 0);
-    cur_index += 1;
-    return ent;
+    const auto index = index_capacity();
+    if (index >= maximum_entities) {
+      utils::error{}("aesthetics: cannot allocate entity index {} (slot limit {})", index, maximum_entities);
+    }
+    slot_generations.push_back(0);
+    return make_entityid(index, 0);
   }
 
-  auto prev_ent = removed_entities.back();
+  const auto prev_ent = removed_entities.back();
   removed_entities.pop_back();
-  return make_entityid(get_entityid_index(prev_ent), get_entityid_version(prev_ent) + 1);
+  const auto index = get_entityid_index(prev_ent);
+  const auto generation = uint32_t(get_entityid_version(prev_ent) + 1);
+  slot_generations[index] = generation;
+  return make_entityid(index, generation);
 }
 
 world::snapshot_state world::save_state() const {
-  return snapshot_state{cur_index, removed_entities};
+  snapshot_state result{index_capacity(), removed_entities, {}, {}};
+  visit_versioned_slots([&](const entityid_t id, const bool retired) {
+    (retired ? result.retired_entities : result.recycled_entities).push_back(id);
+  });
+  return result;
 }
-void world::load_state(const snapshot_state& s) {
-  cur_index = s.cur_index;
-  removed_entities = s.removed_entities;
+
+bool world::load_state(const snapshot_state& s) {
+  if (s.cur_index > maximum_entities || s.removed_entities.size() > s.cur_index ||
+      s.retired_entities.size() > s.cur_index - s.removed_entities.size() ||
+      s.recycled_entities.size() > s.cur_index - s.removed_entities.size() - s.retired_entities.size()) return false;
+
+  std::vector<entityid_t> generations(s.cur_index, unobserved_generation);
+  std::vector<entityid_t> free_ids;
+  free_ids.reserve(s.removed_entities.size());
+
+  const auto assign = [&](const entityid_t id, const entityid_t slot) {
+    const auto index = get_entityid_index(id);
+    if (index >= generations.size() || generations[index] != unobserved_generation) return false;
+    generations[index] = slot;
+    return true;
+  };
+  for (const auto id : s.removed_entities) {
+    // Version 1 could save a slot just before it wrapped. Retire it during restore.
+    const auto slot = get_entityid_version(id) == maximum_entity_version ? retired_slot : free_slot;
+    if (!assign(id, slot)) return false;
+    if (slot == free_slot) free_ids.push_back(id);
+  }
+  for (const auto id : s.retired_entities) {
+    if (get_entityid_version(id) != maximum_entity_version || !assign(id, retired_slot)) return false;
+  }
+  for (const auto id : s.recycled_entities) {
+    const auto generation = uint32_t(get_entityid_version(id));
+    if (generation == 0 || !assign(id, generation)) return false;
+  }
+
+  slot_generations = std::move(generations);
+  removed_entities = std::move(free_ids);
+  return true;
+}
+
+bool world::restore_component_id(const entityid_t id) noexcept {
+  const auto index = get_entityid_index(id);
+  if (index >= index_capacity()) return false;
+  auto& generation = slot_generations[index];
+  if (generation == unobserved_generation) generation = uint32_t(get_entityid_version(id));
+  return generation == get_entityid_version(id);
+}
+
+bool world::accepts_component_id(const entityid_t id) const noexcept {
+  if (is_invalid_entityid(id)) return false;
+  const auto index = get_entityid_index(id);
+  if (index >= index_capacity()) return true; // Component storage also accepts caller-owned IDs.
+  const auto generation = slot_generations[index];
+  return get_entityid_version(id) == (generation == unobserved_generation ? 0 : generation);
 }
 
 void world::replace_state(world&& staged) {
-  cur_index = staged.cur_index;
+  slot_generations = std::move(staged.slot_generations);
   removed_entities = std::move(staged.removed_entities);
   containers = std::move(staged.containers);
   emit(snapshot_loaded_event{});
 }
 
 void world::remove_entity(const entityid_t id) {
-  clear(id);
-  removed_entities.push_back(id);
+  const auto index = get_entityid_index(id);
+  if (index >= index_capacity() || !accepts_component_id(id)) return;
+
+  const auto previous = slot_generations[index];
+  const bool retire = get_entityid_version(id) == maximum_entity_version;
+  slot_generations[index] = retire ? retired_slot : free_slot;
+  try {
+    clear(id);
+    if (!retire) removed_entities.push_back(id);
+  } catch (...) {
+    slot_generations[index] = previous;
+    throw;
+  }
 }
 
 world::entity::components_arr world::find_components(const entityid_t id) {

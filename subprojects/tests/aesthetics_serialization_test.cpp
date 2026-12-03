@@ -154,6 +154,91 @@ TEST_CASE("snapshot round-trips components, entity refs and generator state [aes
   }
 }
 
+TEST_CASE("snapshot preserves componentless recycled IDs and retired slots [aesthetics::serial]") {
+  using namespace aesthetics;
+  world source;
+  const auto first = source.gen_entityid();
+  const auto second = source.gen_entityid();
+  const auto third = source.gen_entityid();
+  auto retired = first;
+  for (uint32_t generation = 1; generation <= maximum_entity_version; ++generation) {
+    source.remove_entity(retired);
+    retired = source.gen_entityid();
+  }
+  source.remove_entity(retired);
+  source.remove_entity(second);
+  const auto recycled = source.gen_entityid();
+  CHECK(recycled == make_entityid(1, 1));
+  source.remove_entity(third);
+
+  const auto bytes = serial::dump_world(&source);
+  serial::reader header{bytes};
+  CHECK(header.u32() == serial::snapshot_allocator_magic);
+
+  world restored;
+  serial::reader input{bytes};
+  REQUIRE(serial::load_world(&restored, input));
+  CHECK(serial::dump_world(&restored) == bytes);
+  CHECK(restored.create<pos>(first) == nullptr);
+  CHECK(restored.create<pos>(second) == nullptr);
+  CHECK(restored.gen_entityid() == make_entityid(2, 1));
+  restored.remove_entity(recycled);
+  CHECK(restored.gen_entityid() == make_entityid(1, 2));
+  CHECK(restored.gen_entityid() == make_entityid(3, 0));
+}
+
+TEST_CASE("legacy checkpoint validates allocator membership without changing valid bytes [aesthetics::serial]") {
+  using namespace aesthetics;
+  world source;
+  const auto first = source.gen_entityid();
+  const auto second = source.gen_entityid();
+  const auto third = source.gen_entityid();
+  source.remove_entity(first);
+  const auto recycled = source.gen_entityid();
+  REQUIRE(source.create<pos>(recycled) != nullptr);
+  source.remove_entity(second);
+  source.remove_entity(third);
+
+  auto bytes = serial::dump_world(&source);
+  serial::reader header{bytes};
+  REQUIRE(header.u32() == serial::snapshot_magic);
+  header.skip(sizeof(uint32_t) + 2 * sizeof(uint64_t));
+  const auto first_free = header.position();
+
+  world restored;
+  serial::reader input{bytes};
+  REQUIRE(serial::load_world(&restored, input));
+  CHECK(serial::dump_world(&restored) == bytes);
+
+  SUBCASE("duplicate or out of range entries leave the destination unchanged") {
+    serial::writer patch{bytes};
+    patch.patch_u32(first_free + sizeof(entityid_t), second);
+    serial::reader duplicate{bytes};
+    CHECK_FALSE(serial::load_world(&restored, duplicate));
+
+    patch.patch_u32(first_free + sizeof(entityid_t), make_entityid(3, 0));
+    serial::reader out_of_range{bytes};
+    CHECK_FALSE(serial::load_world(&restored, out_of_range));
+    CHECK(restored.gen_entityid() == make_entityid(2, 1));
+    CHECK(restored.gen_entityid() == make_entityid(1, 1));
+  }
+  SUBCASE("a component cannot claim a free slot") {
+    serial::writer patch{bytes};
+    patch.patch_u32(first_free, recycled);
+    serial::reader conflicting{bytes};
+    CHECK_FALSE(serial::load_world(&restored, conflicting));
+    CHECK(restored.exists(recycled));
+  }
+  SUBCASE("a legacy free slot about to wrap becomes retired") {
+    serial::writer patch{bytes};
+    patch.patch_u32(first_free, make_entityid(1, maximum_entity_version));
+    serial::reader legacy{bytes};
+    REQUIRE(serial::load_world(&restored, legacy));
+    CHECK(restored.gen_entityid() == make_entityid(2, 1));
+    CHECK(restored.gen_entityid() == make_entityid(3, 0));
+  }
+}
+
 TEST_CASE("schema/magic guard rejects incompatible snapshot without throwing [aesthetics::serial]") {
   aesthetics::world w;
   w.create<pos>(w.gen_entityid(), pos{7, 8});

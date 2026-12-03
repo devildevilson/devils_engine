@@ -735,6 +735,45 @@ TEST_CASE("resource_loader waits for dependencies before CPU-heavy pipeline prep
   CHECK(pipeline.compile_cpu_count == 1);
 }
 
+TEST_CASE("a dependency cycle refuses the whole request and names the chain [demiurg]") {
+  cpu_ready_resource first;
+  cpu_ready_resource second;
+  staged_pipeline_resource queued;
+  first.id = "test/first";
+  second.id = "test/second";
+  first.add_dependency(&queued);
+  first.add_dependency(&second);
+  second.add_dependency(&first);
+
+  demiurg::resource_loader loader;
+  loader.request(&queued, 1);
+  CHECK_THROWS_WITH_AS(loader.request(&first, first.final_state()),
+                      doctest::Contains("test/first -> test/second -> test/first"), utils::critical_error);
+  CHECK(loader.pending_count() == 1);
+  std::vector<demiurg::resource_loader::external_job> jobs;
+  CHECK(loader.update(jobs) == 1);
+  CHECK(loader.update(jobs) == 0);
+  CHECK(jobs.empty());
+  CHECK(queued.state() == 1); // the rejected request did not promote the queued dependency
+  CHECK(first.load_count == 0);
+  CHECK(second.load_count == 0);
+
+  first.dependencies = {&second};
+  second.dependencies.clear();
+  loader.request(&first, first.final_state());
+  CHECK(loader.update(jobs) == 2);
+  CHECK(loader.update(jobs) == 1);
+  CHECK(loader.update(jobs) == 0);
+  CHECK(first.usable());
+  CHECK(second.usable());
+
+  cpu_ready_resource self;
+  self.id = "test/self";
+  self.add_dependency(&self);
+  demiurg::synchronous_loader synchronous;
+  CHECK_THROWS_WITH_AS(synchronous.load(&self), doctest::Contains("test/self -> test/self"), utils::critical_error);
+}
+
 TEST_CASE("synchronous_loader settles CPU steps and dependencies on the caller [demiurg]") {
   cpu_ready_resource shader_source;
   staged_pipeline_resource pipeline;

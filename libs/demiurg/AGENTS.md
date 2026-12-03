@@ -16,6 +16,9 @@ Modules, registry, stable resource handles, staged load/unload. `module_system.h
 - Registry/override порядок определяет identity ресурса до исполнения Lua; не обходить modules
   прямым чтением файлов в production consumers.
 - Resource dependencies и external GPU steps gate-ят публикацию usable state.
+- Граф зависимостей фиксирован на время загрузки. Цикл завершается `utils::error` с цепочкой
+  до изменения очереди. ZIP проверяет размер каждой записи и сумму объявленных распакованных
+  байтов при открытии. Потребитель может задать `zip_limits` через `module_system`.
 - Грузит владелец реестра: поток ассетов через `resource_loader` или, без потока,
   `synchronous_loader`. Потребители не зовут `load()` в цикле `while (!usable())`, а проверяют
   готовность: `require<T>(id, role)` / `require_usable(res, role)`. Наборы — каталоги
@@ -45,4 +48,4 @@ F-04/F-05 исправлены: ZIP проверяет byte counts/short read/CR
 extension и проверяет поиск до разыменования. Профили — versioned TAVL (module_profile.h),
 единый reader/writer для listing и system, atomic publication. Пути относительны modules root,
 порядок modules сохраняется. Legacy JSON мигрирует scripts/convert_module_profile.py; скрытого
-fallback нет. Проверка — demiurg_profile_test. Dependency cycle warn/skip остаётся задачей аудита.
+fallback нет. Проверка — demiurg_profile_test.

@@ -9,7 +9,7 @@ target_link_libraries(NET07_replication_baselines PRIVATE
   devils_engine::options)
 
 set_target_properties(NET07_replication_baselines PROPERTIES
-  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/subprojects/playgrounds/NET07_replication_baselines/bin")
+  RUNTIME_OUTPUT_DIRECTORY "${devils_engine_BINARY_DIR}/subprojects/playgrounds/NET07_replication_baselines/bin")
 
 if (DEVILS_ENGINE_BUILD_TESTS)
   devils_add_test(NAME NET07_replication_baselines_verify

@@ -18,7 +18,7 @@ target_compile_definitions(PF02_shadows PRIVATE
 )
 
 set_target_properties(PF02_shadows PROPERTIES
-  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/subprojects/playgrounds/PF02_shadows/bin"
+  RUNTIME_OUTPUT_DIRECTORY "${devils_engine_BINARY_DIR}/subprojects/playgrounds/PF02_shadows/bin"
 )
 
 add_custom_command(TARGET PF02_shadows POST_BUILD

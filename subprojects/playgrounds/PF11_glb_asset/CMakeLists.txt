@@ -9,7 +9,7 @@ target_compile_definitions(PF11_glb_asset PRIVATE
   PF11_RESOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/resources"
   PF11_DEFAULT_MODEL="${PROJECT_SOURCE_DIR}/exclude/cyber_girl.glb")
 set_target_properties(PF11_glb_asset PROPERTIES
-  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/subprojects/playgrounds/PF11_glb_asset/bin")
+  RUNTIME_OUTPUT_DIRECTORY "${devils_engine_BINARY_DIR}/subprojects/playgrounds/PF11_glb_asset/bin")
 
 if(DEVILS_ENGINE_BUILD_TESTS)
   foreach(scene IN ITEMS demo singular)

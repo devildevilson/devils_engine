@@ -1,5 +1,6 @@
 #include "devils_engine/utils/log.h"
 #include <algorithm>
+#include <string>
 
 #include "catalogue_domain.h"
 #include "devils_engine/catalogue/logging.h"
@@ -28,45 +29,59 @@ void resource_loader::request(resource_interface* res, int32_t target) {
 }
 
 void resource_loader::request_impl(resource_interface* res, int32_t target) {
-  if (res == nullptr) {
-    return;
-  }
+  if (res == nullptr) return;
 
-  // target не может превышать эффективный потолок ресурса (учёт warm_and_hot_same / top_state)
   target = std::min(std::max(target, 0), res->final_state());
-
-  // Диагностика ЦИКЛА: res уже на текущем пути DFS зависимостей → граф не DAG. (Уже заведённая
-  // запись в entries — это НЕ цикл, а независимый более ранний запрос; она ловится find() ниже.)
-  for (auto* v : visiting_) {
-    if (v == res) {
-      utils::warn("demiurg: dependency cycle detected at resource '{}'; the dependency graph must be a DAG, branch skipped", res->id);
-      return;
-    }
-  }
-
   if (auto* e = find(res)) {
-    e->target = target; // последний запрос побеждает; зависимости уже заведены при первом request
+    e->target = target;
     DE_LOG(catalogue::log_domain::demiurg, flow, "resource_loader: retarget '{}' -> {}", res->id, target);
     return;
   }
+  if (res->state() == target) return;
 
-  // Уже в нужном состоянии и ничего не делаем — нет смысла заводить запись.
-  // (его зависимости к этому моменту тоже usable — иначе он бы сюда не добрался.)
-  if (res->state() == target) {
-    return;
+  std::vector<entry> planned;
+  std::vector<resource_interface*> path;
+  const auto collect = [&](auto&& self, resource_interface* current, const int32_t level) -> void {
+    const auto cycle = std::ranges::find(path, current);
+    if (cycle != path.end()) {
+      std::string chain;
+      for (auto it = cycle; it != path.end(); ++it) {
+        chain.append((*it)->id);
+        chain.append(" -> ");
+      }
+      chain.append(current->id);
+      utils::error{}("demiurg: dependency cycle while requesting '{}': {}", res->id, chain);
+    }
+    const auto previous = std::ranges::find(planned, current, &entry::res);
+    if (previous != planned.end()) {
+      previous->target = level;
+      return;
+    }
+    const bool queued = find(current) != nullptr;
+    if (!queued && current->state() == level) return;
+    planned.push_back(entry{current, level, false});
+    if (queued) return;
+
+    path.push_back(current);
+    for (auto* dep : current->dependencies) {
+      if (dep == nullptr) utils::error{}("demiurg: resource '{}' has a null dependency", current->id);
+      self(self, dep, dep->final_state());
+    }
+    path.pop_back();
+  };
+  collect(collect, res, target);
+
+  // Preserve the queue and the targets of already queued resources if validation fails.
+  for (const auto& change : planned) {
+    if (auto* existing = find(change.res)) {
+      existing->target = change.target;
+      DE_LOG(catalogue::log_domain::demiurg, flow, "resource_loader: retarget '{}' -> {}", change.res->id, change.target);
+    } else {
+      entries.push_back(change);
+      DE_LOG(catalogue::log_domain::demiurg, flow, "resource_loader: request '{}' level {} -> {}",
+             change.res->id, change.res->state(), change.target);
+    }
   }
-
-  entries.push_back(entry{res, target, false});
-  DE_LOG(catalogue::log_domain::demiurg, flow, "resource_loader: request '{}' level {} -> {}", res->id, res->state(), target);
-
-  // Обеспечим зависимости: каждую доводим до usable (её final_state). visiting_ помечает текущий путь
-  // DFS (для детекции цикла выше); pop после обхода. Рекурсия также завершается на уже заведённых
-  // записях (find выше) — предполагается DAG.
-  visiting_.push_back(res);
-  for (auto* dep : res->dependencies) {
-    request(dep, dep->final_state());
-  }
-  visiting_.pop_back();
 }
 
 size_t resource_loader::update(std::vector<external_job>& out) {

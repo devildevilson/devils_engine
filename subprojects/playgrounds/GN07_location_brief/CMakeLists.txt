@@ -26,7 +26,7 @@ target_link_libraries(GN07_location_brief PRIVATE
   tavl)
 
 set_target_properties(GN07_location_brief PROPERTIES
-  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/subprojects/playgrounds/GN07_location_brief/bin")
+  RUNTIME_OUTPUT_DIRECTORY "${devils_engine_BINARY_DIR}/subprojects/playgrounds/GN07_location_brief/bin")
 
 if (DEVILS_ENGINE_BUILD_TESTS)
   set(GN07_BRIEFS ${CMAKE_CURRENT_SOURCE_DIR}/resources/gn07/briefs)

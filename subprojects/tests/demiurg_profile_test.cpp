@@ -165,3 +165,29 @@ TEST_CASE("ZIP modules read deflate entries and name an unsupported compression 
     CHECK(std::string(e.what()).find("method 93") != std::string::npos);
   }
 }
+
+TEST_CASE("ZIP module budgets reject declared decoded sizes before publication") {
+  temporary_root root("zip_limits");
+  const auto path = root.path / "bounded.zip";
+  make_zip(path, MZ_DEFAULT_LEVEL, {{"first.txt", std::string(512, 'a')}, {"second.txt", std::string(512, 'b')}});
+  REQUIRE(std::filesystem::file_size(path) < 511);
+
+  demiurg::zip_module entry_limited(path.generic_string(), "entry", {511, 1024});
+  CHECK_THROWS_WITH_AS(entry_limited.open(), doctest::Contains("512 uncompressed bytes, entry limit is 511"),
+                      utils::critical_error);
+  CHECK_FALSE(entry_limited.is_openned());
+
+  make_zip(root.path / "first.zip");
+  demiurg::module_system archives(root.path.generic_string(), {512, 1023});
+  archives.load_modules({{"first.zip", "", ""}, {"bounded.zip", "", ""}});
+  for (int attempt = 0; attempt < 2; ++attempt) {
+    CHECK_THROWS_WITH_AS(archives.open_modules(), doctest::Contains("limit 1023 at entry 'second.txt'"),
+                        utils::critical_error);
+  }
+
+  demiurg::zip_module exact(path.generic_string(), "exact", {512, 1024});
+  REQUIRE_NOTHROW(exact.open());
+  std::string decoded;
+  exact.load_text("second.txt", decoded);
+  CHECK(decoded == std::string(512, 'b'));
+}

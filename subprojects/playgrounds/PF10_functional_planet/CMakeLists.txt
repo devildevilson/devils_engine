@@ -22,7 +22,7 @@ target_compile_definitions(PF10_functional_planet PRIVATE
 )
 
 set_target_properties(PF10_functional_planet PROPERTIES
-  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/subprojects/playgrounds/PF10_functional_planet/bin"
+  RUNTIME_OUTPUT_DIRECTORY "${devils_engine_BINARY_DIR}/subprojects/playgrounds/PF10_functional_planet/bin"
 )
 
 add_custom_command(TARGET PF10_functional_planet POST_BUILD

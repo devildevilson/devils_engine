@@ -18,7 +18,7 @@ target_compile_definitions(PF04_stencil_effects PRIVATE
 )
 
 set_target_properties(PF04_stencil_effects PROPERTIES
-  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/subprojects/playgrounds/PF04_stencil_effects/bin"
+  RUNTIME_OUTPUT_DIRECTORY "${devils_engine_BINARY_DIR}/subprojects/playgrounds/PF04_stencil_effects/bin"
 )
 
 add_custom_command(TARGET PF04_stencil_effects POST_BUILD

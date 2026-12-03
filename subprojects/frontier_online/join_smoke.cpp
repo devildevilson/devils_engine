@@ -346,7 +346,7 @@ void check_protocol_v4_contract() {
   CHECK(fnet::decode_player_intent(proposal, restored));
   CHECK(restored.payload.spawn.target.x == 100000.5);
   CHECK(restored.payload.spawn.target.y == -70000.25);
-  CHECK(fnet::protocol_version == 6);
+  CHECK(fnet::protocol_version == 7);
   // Замороженное значение: отпечаток объявления меняется только вместе с ревизией схемы.
   // murmur3_32 по {revision 2, kind 1, axes 2, absolute 1, shift 6, fraction 10,
   // payload revision 3, food kind 1, food bytes 25, join kind 2, join bytes 1, leave kind 3,

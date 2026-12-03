@@ -29,7 +29,7 @@ namespace network = devils_engine::network;
 
 // Версия протокола стенда. Растёт при ЛЮБОМ изменении байтов ниже.
 // DS 2 changes seeded causal scripts, including the actor GOAP course roll.
-inline constexpr uint32_t protocol_version = 6;
+inline constexpr uint32_t protocol_version = 7; // ECS generations no longer wrap on reuse.
 
 // Числовой профиль. Пока это «родной float, профиль не зафиксирован»: NUM-01..04 ещё не пройдены,
 // поэтому совпадение поля означает только, что обе стороны ЗАЯВИЛИ одно и то же, и не является

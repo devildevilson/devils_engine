@@ -30,7 +30,7 @@ target_link_libraries(GN06_dungeon_layout PRIVATE
   tavl)
 
 set_target_properties(GN06_dungeon_layout PROPERTIES
-  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/subprojects/playgrounds/GN06_dungeon_layout/bin")
+  RUNTIME_OUTPUT_DIRECTORY "${devils_engine_BINARY_DIR}/subprojects/playgrounds/GN06_dungeon_layout/bin")
 
 if (DEVILS_ENGINE_BUILD_TESTS)
   # Два генератора — две проверки: у норы и у здания разные обещания, и зелёный прогон одного ничего

@@ -33,7 +33,7 @@ target_link_libraries(GN02_planet_generator PRIVATE
   VulkanMemoryAllocator-Hpp::VulkanMemoryAllocator-Hpp)
 
 set_target_properties(GN02_planet_generator PROPERTIES
-  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/subprojects/playgrounds/GN02_planet_generator/bin")
+  RUNTIME_OUTPUT_DIRECTORY "${devils_engine_BINARY_DIR}/subprojects/playgrounds/GN02_planet_generator/bin")
 
 if (DEVILS_ENGINE_BUILD_TESTS)
   # Разрешение проверки — 49152 клетки, и это НИЖНЯЯ граница модели, а не выбор ради скорости.

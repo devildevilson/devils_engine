@@ -6,7 +6,7 @@ project(
   LANGUAGES CXX C
 )
 
-set(PROJECT_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/subprojects/${PROJECT_NAME}")
+set(PROJECT_OUTPUT_DIRECTORY "${devils_engine_BINARY_DIR}/subprojects/${PROJECT_NAME}")
 
 # ─────────────────────────────────────────────────────────────────────────────────────────────
 # Раскол на два слоя — главное содержание первого среза (SERVER-01).
@@ -201,7 +201,7 @@ endif()
 # client's resource copy. Both Linux roles use this one executable; the Windows build of the same
 # target supplies the third machine's executable. Each packaging script starts from an empty
 # staging tree and carries the shared libraries along (cmake/package_runtime.cmake).
-include("${CMAKE_SOURCE_DIR}/cmake/devils_portable_runtime.cmake")
+include("${devils_engine_SOURCE_DIR}/cmake/devils_portable_runtime.cmake")
 devils_set_local_rpath(frontier_online_server)
 set(FRONTIER_SYSTEM_RUNTIME_LIBS "")
 if (MSVC)
@@ -403,10 +403,10 @@ set(FRONTIER_ONLINE_RESOURCE_OUT "${PROJECT_OUTPUT_DIRECTORY}/resources")
 # Штамп лежит внутри синхронизируемого каталога: удалили каталог руками — синхронизация повторится.
 set(FRONTIER_ONLINE_RESOURCE_STAMP "${FRONTIER_ONLINE_RESOURCE_OUT}/.frontier_online_synced")
 file(GLOB_RECURSE FRONTIER_ONLINE_RESOURCE_INPUTS CONFIGURE_DEPENDS
-  "${CMAKE_SOURCE_DIR}/resources/engine/shaders/*"
+  "${devils_engine_SOURCE_DIR}/resources/engine/shaders/*"
   "${CMAKE_CURRENT_LIST_DIR}/resources/*"
-  "${CMAKE_SOURCE_DIR}/subprojects/tests/test_render_config/*"
-  "${CMAKE_SOURCE_DIR}/subprojects/tests/shaders/*")
+  "${devils_engine_SOURCE_DIR}/subprojects/tests/test_render_config/*"
+  "${devils_engine_SOURCE_DIR}/subprojects/tests/shaders/*")
 # Список входов — тоже зависимость: удалённый из исходников файл не делает штамп устаревшим (его
 # время больше не сравнивается), а этот файл переписывается, только когда список изменился.
 list(JOIN FRONTIER_ONLINE_RESOURCE_INPUTS "\n" FRONTIER_ONLINE_RESOURCE_LIST)
@@ -425,12 +425,12 @@ add_custom_command(OUTPUT "${FRONTIER_ONLINE_RESOURCE_STAMP}"
   # config/* (предварительные числа для тестов и площадок) проекту не нужны: топологию и правила
   # мира он задаёт в коде (runtime_bootstrap, world_rules.h), настройки игрока лежат в корне.
   COMMAND ${CMAKE_COMMAND} -E copy_directory
-    "${CMAKE_SOURCE_DIR}/subprojects/tests/test_render_config"
+    "${devils_engine_SOURCE_DIR}/subprojects/tests/test_render_config"
     "${FRONTIER_ONLINE_RESOURCE_OUT}/engine/render_config"
   COMMAND ${CMAKE_COMMAND} -E copy_directory
-    "${CMAKE_SOURCE_DIR}/subprojects/tests/shaders" "${FRONTIER_ONLINE_RESOURCE_OUT}/engine/shaders"
+    "${devils_engine_SOURCE_DIR}/subprojects/tests/shaders" "${FRONTIER_ONLINE_RESOURCE_OUT}/engine/shaders"
   COMMAND ${CMAKE_COMMAND} -E copy_directory
-    "${CMAKE_SOURCE_DIR}/resources/engine/shaders" "${FRONTIER_ONLINE_RESOURCE_OUT}/engine/shaders"
+    "${devils_engine_SOURCE_DIR}/resources/engine/shaders" "${FRONTIER_ONLINE_RESOURCE_OUT}/engine/shaders"
   COMMAND ${CMAKE_COMMAND} -E touch "${FRONTIER_ONLINE_RESOURCE_STAMP}"
   DEPENDS ${FRONTIER_ONLINE_RESOURCE_INPUTS} "${FRONTIER_ONLINE_RESOURCE_LIST_FILE}"
   COMMENT "frontier_online: sync resources next to the binaries"

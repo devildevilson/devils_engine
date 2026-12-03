@@ -19,7 +19,7 @@ target_link_libraries(GN01_generator_contract PRIVATE
   devils_engine::options)
 
 set_target_properties(GN01_generator_contract PROPERTIES
-  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/subprojects/playgrounds/GN01_generator_contract/bin")
+  RUNTIME_OUTPUT_DIRECTORY "${devils_engine_BINARY_DIR}/subprojects/playgrounds/GN01_generator_contract/bin")
 
 if (DEVILS_ENGINE_BUILD_TESTS)
   devils_add_test(NAME GN01_generator_contract_verify

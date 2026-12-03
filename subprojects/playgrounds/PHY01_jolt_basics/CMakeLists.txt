@@ -9,7 +9,7 @@ target_link_libraries(PHY01_jolt_basics PRIVATE
   devils_engine::options)
 
 set_target_properties(PHY01_jolt_basics PROPERTIES
-  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/subprojects/playgrounds/PHY01_jolt_basics/bin")
+  RUNTIME_OUTPUT_DIRECTORY "${devils_engine_BINARY_DIR}/subprojects/playgrounds/PHY01_jolt_basics/bin")
 
 if (DEVILS_ENGINE_BUILD_TESTS)
   devils_add_test(NAME PHY01_jolt_basics_verify

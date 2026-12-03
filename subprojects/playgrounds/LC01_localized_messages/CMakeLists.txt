@@ -19,7 +19,7 @@ target_compile_definitions(LC01_localized_messages PRIVATE
   LC01_SHARED_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/../common/resources"
 )
 set_target_properties(LC01_localized_messages PROPERTIES
-  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/subprojects/playgrounds/LC01_localized_messages/bin"
+  RUNTIME_OUTPUT_DIRECTORY "${devils_engine_BINARY_DIR}/subprojects/playgrounds/LC01_localized_messages/bin"
 )
 
 if (DEVILS_ENGINE_BUILD_TESTS)

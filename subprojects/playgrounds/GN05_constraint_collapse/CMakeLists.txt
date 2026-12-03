@@ -19,7 +19,7 @@ target_link_libraries(GN05_constraint_collapse PRIVATE
   devils_engine::options)
 
 set_target_properties(GN05_constraint_collapse PROPERTIES
-  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/subprojects/playgrounds/GN05_constraint_collapse/bin")
+  RUNTIME_OUTPUT_DIRECTORY "${devils_engine_BINARY_DIR}/subprojects/playgrounds/GN05_constraint_collapse/bin")
 
 if (DEVILS_ENGINE_BUILD_TESTS)
   devils_add_test(NAME GN05_constraint_collapse_verify

@@ -32,7 +32,7 @@ target_link_libraries(GN03_streaming_volume PRIVATE
   VulkanMemoryAllocator-Hpp::VulkanMemoryAllocator-Hpp)
 
 set_target_properties(GN03_streaming_volume PROPERTIES
-  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/subprojects/playgrounds/GN03_streaming_volume/bin")
+  RUNTIME_OUTPUT_DIRECTORY "${devils_engine_BINARY_DIR}/subprojects/playgrounds/GN03_streaming_volume/bin")
 
 if (DEVILS_ENGINE_BUILD_TESTS)
   # Проверка идёт на РАЗРЕШЕНИИ ПО УМОЛЧАНИЮ: чанк — единица генерации, и мельчить его в проверке

@@ -32,7 +32,7 @@ target_compile_definitions(PF09_territory_zoning PRIVATE
 )
 
 set_target_properties(PF09_territory_zoning PROPERTIES
-  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/subprojects/playgrounds/PF09_territory_zoning/bin"
+  RUNTIME_OUTPUT_DIRECTORY "${devils_engine_BINARY_DIR}/subprojects/playgrounds/PF09_territory_zoning/bin"
 )
 
 add_custom_command(TARGET PF09_territory_zoning POST_BUILD

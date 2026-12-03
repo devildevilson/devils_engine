@@ -11,9 +11,15 @@
 
 namespace devils_engine {
 namespace demiurg {
+
+struct zip_limits {
+  uint64_t max_entry_bytes = uint64_t{256} * 1024 * 1024;
+  uint64_t max_archive_bytes = uint64_t{1} * 1024 * 1024 * 1024; // sum of uncompressed entry sizes
+};
+
 class zip_module : public module_interface {
 public:
-  zip_module(std::string root, std::string name) noexcept;
+  zip_module(std::string root, std::string name, zip_limits limits = {}) noexcept;
   ~zip_module() noexcept;
 
   std::string_view name() const;
@@ -30,6 +36,7 @@ public:
 private:
   void* native_handle;
   std::string module_name;
+  zip_limits limits;
 };
 } // namespace demiurg
 } // namespace devils_engine

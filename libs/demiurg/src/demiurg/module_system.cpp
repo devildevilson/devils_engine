@@ -146,7 +146,8 @@ std::string module_display_name(const std::string_view id) {
 
 } // namespace
 
-module_system::module_system(std::string path) : _path(std::move(path)) {
+module_system::module_system(std::string path, const zip_limits limits)
+  : _path(std::move(path)), archive_limits(limits) {
   rebuild_fingerprint();
 }
 module_system::~module_system() noexcept {}
@@ -233,7 +234,7 @@ void module_system::load_modules(std::vector<list_entry> paths) {
     if (is_directory) {
       modules.push_back(std::make_unique<folder_module>(full_entry_path, name));
     } else {
-      modules.push_back(std::make_unique<zip_module>(full_entry_path, name));
+      modules.push_back(std::make_unique<zip_module>(full_entry_path, name, archive_limits));
     }
 
     loaded_module_list.push_back(loaded_module{
@@ -253,8 +254,17 @@ void module_system::load_default_modules() {
 }
 
 void module_system::open_modules() {
-  for (const auto& ptr : modules) {
-    ptr->open();
+  size_t opened = 0;
+  try {
+    for (const auto& ptr : modules) {
+      ptr->open();
+      ++opened;
+    }
+  } catch (...) {
+    while (opened != 0) {
+      modules[--opened]->close();
+    }
+    throw;
   }
 }
 

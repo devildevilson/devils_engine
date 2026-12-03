@@ -54,6 +54,19 @@ Presentation:
 `libs/flow` уже оформлен как CMake target; 3D/skeletal часть пока вне первого
 среза.
 
+### Подключение в свой CMake-проект
+
+```cmake
+add_subdirectory(external/devils_engine EXCLUDE_FROM_ALL)
+target_link_libraries(my_game PRIVATE devils_engine::utils)
+```
+
+Можно линковать отдельные библиотеки или `devils_engine::devils_plane`. При вложенном подключении
+тесты и комплектные проекты выключены по умолчанию. `DEVILS_ENGINE_BUILD_EXAMPLES=ON` добавляет
+проекты и площадки, `DEVILS_ENGINE_BUILD_TESTS=ON` также добавляет их интеграционные тесты.
+При сборке из корня движка обе опции по умолчанию включены. Системные зависимости перечислены
+в корневом `CMakeLists.txt` и в манифесте `vcpkg.json` для Windows.
+
 ## libs/options
 
 `options` - это не C++ библиотека, а CMake-слой. Он нужен, чтобы не размазывать

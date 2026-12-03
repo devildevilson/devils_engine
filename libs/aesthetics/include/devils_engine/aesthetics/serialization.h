@@ -31,6 +31,7 @@ using utils::serial::serialize;
 using utils::serial::writer;
 
 constexpr std::uint32_t snapshot_magic = UINT32_C(0xDE5A0001);
+constexpr std::uint32_t snapshot_allocator_magic = UINT32_C(0xDE5A0002);
 using snapshot_loaded_event = aesthetics::snapshot_loaded_event;
 
 template <typename T>
@@ -70,8 +71,7 @@ void load_one(world* value, reader& input) {
     deserialize(input, id);
     deserialize(input, component);
     const auto index = get_entityid_index(id);
-    if (!input.good() || is_invalid_entityid(id) || index >= value->index_capacity() ||
-        (i != 0 && index <= previous_index)) {
+    if (!input.good() || (i != 0 && index <= previous_index) || !value->restore_component_id(id)) {
       input.ok = false;
       return;
     }
@@ -94,6 +94,7 @@ public:
     dump_fn dump;
     load_fn load;
     size_fn est;
+    std::size_t type_id;
   };
 
   static const std::vector<entry>& table() noexcept;
@@ -119,8 +120,7 @@ public:
 
     entries.insert(position,
                    entry{hash, utils::serial::detail::layout_hash<T>(), name,
-                         &dump_one<T>, &load_one<T>, &estimate_one<T>});
-    aesthetics::component_type_id<T>();
+                         &dump_one<T>, &load_one<T>, &estimate_one<T>, aesthetics::component_type_id<T>()});
     return true;
   }
 

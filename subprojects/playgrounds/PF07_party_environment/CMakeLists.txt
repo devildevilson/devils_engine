@@ -32,7 +32,7 @@ target_compile_definitions(PF07_party_environment PRIVATE
 )
 
 set_target_properties(PF07_party_environment PROPERTIES
-  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/subprojects/playgrounds/PF07_party_environment/bin"
+  RUNTIME_OUTPUT_DIRECTORY "${devils_engine_BINARY_DIR}/subprojects/playgrounds/PF07_party_environment/bin"
 )
 
 add_custom_command(TARGET PF07_party_environment POST_BUILD

@@ -8,7 +8,7 @@ add_executable(PHY03_ragdoll main.cpp)
 target_link_libraries(PHY03_ragdoll PRIVATE phy03_simulation
   devils_engine::playground_cli devils_engine::options devils_engine::utils)
 set_target_properties(PHY03_ragdoll PROPERTIES
-  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/subprojects/playgrounds/PHY03_ragdoll/bin")
+  RUNTIME_OUTPUT_DIRECTORY "${devils_engine_BINARY_DIR}/subprojects/playgrounds/PHY03_ragdoll/bin")
 
 if (DEVILS_ENGINE_BUILD_TESTS)
   devils_add_test(NAME PHY03_ragdoll_verify COMMAND PHY03_ragdoll --verify)
@@ -29,4 +29,4 @@ target_link_libraries(PHY03_ragdoll_viewer PRIVATE phy03_primitive_view
   devils_engine::playground_cli devils_engine::playground_common
   devils_engine::input devils_engine::options devils_engine::utils)
 set_target_properties(PHY03_ragdoll_viewer PROPERTIES
-  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/subprojects/playgrounds/PHY03_ragdoll/bin")
+  RUNTIME_OUTPUT_DIRECTORY "${devils_engine_BINARY_DIR}/subprojects/playgrounds/PHY03_ragdoll/bin")

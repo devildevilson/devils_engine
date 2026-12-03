@@ -52,7 +52,7 @@ resource_interface::resource_interface() noexcept
     _state(0) {}
 
 void resource_interface::add_dependency(resource_interface* dep) {
-  if (dep != nullptr && dep != this) {
+  if (dep != nullptr) {
     dependencies.push_back(dep);
   }
 }

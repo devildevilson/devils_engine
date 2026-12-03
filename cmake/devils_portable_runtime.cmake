@@ -16,7 +16,7 @@ function(devils_bundle_runtime_dependencies target)
       COMMAND ${CMAKE_COMMAND}
         -DDEVILS_RUNTIME_FILE=$<TARGET_FILE:${target}>
         -DDEVILS_RUNTIME_OUTPUT_DIR=$<TARGET_FILE_DIR:${target}>
-        -P "${CMAKE_SOURCE_DIR}/cmake/devils_copy_runtime_dependencies.cmake"
+        -P "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/devils_copy_runtime_dependencies.cmake"
       COMMENT "Copying Linux runtime dependencies for ${target}"
       VERBATIM
     )

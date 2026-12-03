@@ -116,6 +116,43 @@ TEST_CASE("world reconstructs raw iterator entity versions from sparse storage [
   CHECK(ids[0] == new_id);
 }
 
+TEST_CASE("entity removal only recycles the current issued generation [aesthetics::world]") {
+  aesthetics::world world;
+  const auto first = world.gen_entityid();
+  world.remove_entity(first); // an issued ID with no components still owns a slot
+  world.remove_entity(first);
+  CHECK(world.removed_entity_ids().size() == 1);
+
+  const auto current = world.gen_entityid();
+  REQUIRE(aesthetics::get_entityid_index(current) == aesthetics::get_entityid_index(first));
+  REQUIRE(world.create<position>(current, 1) != nullptr);
+  world.remove_entity(first);
+  world.remove_entity(aesthetics::invalid_entityid);
+  world.remove_entity(aesthetics::make_entityid(100, 0));
+  CHECK(world.exists(current));
+  CHECK(world.removed_entity_ids().empty());
+  CHECK(world.create<marker>(first) == nullptr);
+  CHECK(world.gen_entityid() != current);
+
+  world.get_entity(current).remove();
+  CHECK_FALSE(world.exists(current));
+  CHECK(world.gen_entityid() == aesthetics::make_entityid(aesthetics::get_entityid_index(current), 2));
+}
+
+TEST_CASE("entity slots retire after the highest generation [aesthetics::world]") {
+  aesthetics::world world;
+  auto id = world.gen_entityid();
+  for (uint32_t generation = 1; generation <= aesthetics::maximum_entity_version; ++generation) {
+    world.remove_entity(id);
+    id = world.gen_entityid();
+    REQUIRE(id == aesthetics::make_entityid(0, generation));
+  }
+  world.remove_entity(id);
+  CHECK(world.removed_entity_ids().empty());
+  CHECK(world.create<marker>(aesthetics::make_entityid(0, 0)) == nullptr);
+  CHECK(world.gen_entityid() == aesthetics::make_entityid(1, 0));
+}
+
 TEST_CASE("const world views allow component mutation without changing world membership [aesthetics::world]") {
   aesthetics::world world;
   const auto id = world.gen_entityid();

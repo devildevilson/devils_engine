@@ -19,7 +19,7 @@ target_compile_definitions(PF06_submarine_light_room PRIVATE
 )
 
 set_target_properties(PF06_submarine_light_room PROPERTIES
-  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/subprojects/playgrounds/PF06_submarine_light_room/bin"
+  RUNTIME_OUTPUT_DIRECTORY "${devils_engine_BINARY_DIR}/subprojects/playgrounds/PF06_submarine_light_room/bin"
 )
 
 add_custom_command(TARGET PF06_submarine_light_room POST_BUILD

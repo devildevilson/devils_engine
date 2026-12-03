@@ -51,7 +51,7 @@ uint32_t component_registry::fingerprint() noexcept {
 
 std::size_t estimate_size(const world* w) {
   component_registry::freeze();
-  std::size_t total = 64; // заголовок + gen_state
+  std::size_t total = 64 + w->removed_entity_ids().size() * sizeof(entityid_t);
   for (const auto& e : component_registry::table()) {
     total += 8 + e.est(w); // +8: hash+len блока
   }
@@ -67,6 +67,8 @@ std::vector<std::byte> dump_world(const world* w) {
 }
 
 void dump_world(const world* w, writer& wr) {
+  const auto& table = component_registry::table();
+  const auto magic_pos = wr.pos();
   wr.u32(snapshot_magic);
   wr.u32(component_registry::fingerprint());
 
@@ -77,7 +79,21 @@ void dump_world(const world* w, writer& wr) {
     wr.u32(id);
   }
 
-  const auto& table = component_registry::table();
+  uint32_t extra_count = 0;
+  size_t extra_count_pos = 0;
+  w->visit_versioned_slots([&](const entityid_t id, const bool retired) {
+    if (!retired && std::ranges::any_of(table, [&](const auto& e) { return w->raw_has(id, e.type_id); })) return;
+    if (extra_count == 0) {
+      wr.patch_u32(magic_pos, snapshot_allocator_magic);
+      extra_count_pos = wr.pos();
+      wr.u32(0);
+    }
+    wr.u32(id);
+    wr.u8(uint8_t(retired));
+    ++extra_count;
+  });
+  if (extra_count != 0) wr.patch_u32(extra_count_pos, extra_count);
+
   wr.u32(uint32_t(table.size()));
 
   for (const auto& e : table) {
@@ -98,8 +114,9 @@ std::optional<world> stage_world(reader& r) {
   const uint32_t magic = r.u32();
   const uint32_t fp = r.u32();
   // несовпадение -> восстановимо (чужой/старый/битый сейв): warn + false, не исключение.
-  if (!r.ok || magic != snapshot_magic) {
-    utils::warn("bad snapshot magic: 0x{:08x} (expected 0x{:08x})", magic, snapshot_magic);
+  if (!r.ok || (magic != snapshot_magic && magic != snapshot_allocator_magic)) {
+    utils::warn("bad snapshot magic: 0x{:08x} (expected 0x{:08x} or 0x{:08x})",
+                magic, snapshot_magic, snapshot_allocator_magic);
     return std::nullopt;
   }
   if (fp != component_registry::fingerprint()) {
@@ -121,7 +138,24 @@ std::optional<world> stage_world(reader& r) {
     utils::warn("snapshot: truncated generator state");
     return std::nullopt;
   }
-  staged.load_state(st);
+  if (magic == snapshot_allocator_magic) {
+    const auto count = r.u32();
+    if (!r.good() || count == 0 || count > st.cur_index - st.removed_entities.size() ||
+        count > (r.size() - r.position()) / (sizeof(entityid_t) + sizeof(uint8_t))) return std::nullopt;
+    size_t previous_index = 0;
+    for (uint32_t i = 0; i < count; ++i) {
+      const auto id = r.u32();
+      const auto retired = r.u8();
+      const auto entity_index = get_entityid_index(id);
+      if (retired > 1 || (i != 0 && entity_index <= previous_index)) return std::nullopt;
+      (retired != 0 ? st.retired_entities : st.recycled_entities).push_back(id);
+      previous_index = entity_index;
+    }
+  }
+  if (!staged.load_state(st)) {
+    utils::warn("snapshot: invalid ECS allocator state for {} issued slots", st.cur_index);
+    return std::nullopt;
+  }
 
   const uint32_t block_count = r.u32();
   const auto& table = component_registry::table();
@@ -148,6 +182,10 @@ std::optional<world> stage_world(reader& r) {
     }
   }
 
+  if (std::ranges::any_of(st.recycled_entities, [&](const entityid_t id) { return staged.exists(id); })) {
+    utils::warn("snapshot: redundant ECS allocator generation for an entity with components");
+    return std::nullopt;
+  }
   return staged;
 }
 

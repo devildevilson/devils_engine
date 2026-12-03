@@ -35,7 +35,7 @@ target_compile_definitions(PF08_weather_effects PRIVATE
 )
 
 set_target_properties(PF08_weather_effects PROPERTIES
-  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/subprojects/playgrounds/PF08_weather_effects/bin"
+  RUNTIME_OUTPUT_DIRECTORY "${devils_engine_BINARY_DIR}/subprojects/playgrounds/PF08_weather_effects/bin"
 )
 
 add_custom_command(TARGET PF08_weather_effects POST_BUILD
