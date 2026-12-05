@@ -684,6 +684,7 @@ if (DEVILS_ENGINE_BUILD_EXAMPLES OR DEVILS_ENGINE_BUILD_TESTS)
   add_subdirectory(subprojects/tile_frontier "${devils_engine_BINARY_DIR}/cmake/subprojects/tile_frontier")
   add_subdirectory(subprojects/frontier_online "${devils_engine_BINARY_DIR}/cmake/subprojects/frontier_online")
   add_subdirectory(subprojects/playgrounds "${devils_engine_BINARY_DIR}/cmake/subprojects/playgrounds")
+  add_subdirectory(subprojects/submarine_coop "${devils_engine_BINARY_DIR}/cmake/subprojects/submarine_coop")
 endif()
 
 if (DEVILS_ENGINE_BUILD_TESTS)

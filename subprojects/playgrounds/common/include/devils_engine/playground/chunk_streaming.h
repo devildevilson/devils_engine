@@ -128,6 +128,9 @@ struct chunk_mesh {
   // Сущности чанка живут вместе с ним: выгрузка чанка — это и их выгрузка. Владелец здесь чанк, а не
   // мир, и это прямое следствие правила «сущность лежит по ключу чанка плюс смещение».
   std::vector<chunk_prop> props;
+  // Optional companion data prepared with this mesh. Delivery runs on the pop_ready caller
+  // outside the queue lock. Discarded chunks destroy the data without delivering it.
+  std::function<void()> deliver;
   double field_milliseconds = 0.0;
   double surface_milliseconds = 0.0;
   // Сколько биомов участвовало в этом чанке. Цена биомов равна их числу В ЧАНКЕ, а не в мире,

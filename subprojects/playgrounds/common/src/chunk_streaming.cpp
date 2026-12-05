@@ -281,6 +281,7 @@ void chunk_streamer::worker_loop() {
     }
     mesh.vertices.clear();
     mesh.key = key;
+    mesh.deliver = {};
     generate(key, mesh);
 
     const std::lock_guard lock(mutex_);
@@ -316,16 +317,23 @@ bool chunk_streamer::present(const originator::chunk_key& key) const {
 }
 
 bool chunk_streamer::pop_ready(chunk_mesh& out) {
-  const std::lock_guard lock(mutex_);
-  if (ready_.empty()) {
-    return false;
+  {
+    const std::lock_guard lock(mutex_);
+    if (ready_.empty()) {
+      return false;
+    }
+    out = std::move(ready_.front());
+    ready_.pop_front();
+    const auto found = state_.find(out.key);
+    if (found != state_.end()) {
+      found->second = uint8_t(chunk_state::present);
+      ++present_;
+    }
   }
-  out = std::move(ready_.front());
-  ready_.pop_front();
-  const auto found = state_.find(out.key);
-  if (found != state_.end()) {
-    found->second = uint8_t(chunk_state::present);
-    ++present_;
+  if (out.deliver) {
+    auto deliver = std::move(out.deliver);
+    out.deliver = {};
+    deliver();
   }
   return true;
 }

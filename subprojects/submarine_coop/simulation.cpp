@@ -1,0 +1,675 @@
+#include "simulation.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <exception>
+#include <unordered_map>
+#include <utility>
+
+#include <Jolt/Jolt.h>
+#include <Jolt/Core/JobSystemSingleThreaded.h>
+#include <Jolt/Core/TempAllocator.h>
+#include <Jolt/Physics/Body/BodyCreationSettings.h>
+#include <Jolt/Physics/Body/BodyFilter.h>
+#include <Jolt/Physics/Character/CharacterVirtual.h>
+#include <Jolt/Physics/Collision/BroadPhase/BroadPhaseLayerInterfaceTable.h>
+#include <Jolt/Physics/Collision/BroadPhase/ObjectVsBroadPhaseLayerFilterTable.h>
+#include <Jolt/Physics/Collision/CastResult.h>
+#include <Jolt/Physics/Collision/CollideShape.h>
+#include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
+#include <Jolt/Physics/Collision/ContactListener.h>
+#include <Jolt/Physics/Collision/ObjectLayerPairFilterTable.h>
+#include <Jolt/Physics/Collision/RayCast.h>
+#include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
+#include <Jolt/Physics/Collision/Shape/BoxShape.h>
+#include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
+#include <Jolt/Physics/Collision/Shape/MeshShape.h>
+#include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
+#include <Jolt/Physics/PhysicsSystem.h>
+
+#include "devils_engine/utils/error.h"
+#include "runtime.h"
+
+namespace submarine_coop {
+namespace {
+
+namespace originator = devils_engine::originator;
+namespace utils = devils_engine::utils;
+using originator::chunk_key;
+
+constexpr JPH::ObjectLayer rock_layer = 0;
+constexpr JPH::ObjectLayer hull_layer = 1;
+constexpr float mass_kg = 12000.0f;
+constexpr float brake_acceleration = 6.0f;
+constexpr float mesh_margin = 0.4f;
+constexpr float stop_margin = 0.15f;
+constexpr uint32_t capture_ticks = 66;
+constexpr uint32_t berth_fixture_slots = 12;
+constexpr float lookahead_seconds = 0.7f;
+constexpr int64_t origin_radius_chunks = 4;
+const glm::vec3 hull_half_extent{5.0f, 1.45f, 1.85f};
+static_assert(chunk_span == gn09_next::chunk_cells);
+
+struct contacts : JPH::ContactListener {
+  bool touched = false;
+
+  void OnContactAdded(const JPH::Body&, const JPH::Body&, const JPH::ContactManifold&,
+                      JPH::ContactSettings&) override {
+    touched = true;
+  }
+
+  void OnContactPersisted(const JPH::Body&, const JPH::Body&, const JPH::ContactManifold&,
+                          JPH::ContactSettings&) override {
+    touched = true;
+  }
+};
+
+JPH::Vec3 fp(const glm::vec3 v) { return {v.x, v.y, v.z}; }
+glm::vec3 vector(const JPH::Vec3Arg v) { return {v.GetX(), v.GetY(), v.GetZ()}; }
+glm::quat rotation(const JPH::QuatArg q) { return {q.GetW(), q.GetX(), q.GetY(), q.GetZ()}; }
+JPH::Quat rotation(const glm::quat& q) { return {q.x, q.y, q.z, q.w}; }
+
+glm::dvec3 position(const originator::const_field_accessor& field, const size_t i) {
+  return {field.get(i, 0), field.get(i, 1), field.get(i, 2)};
+}
+
+struct cooked_chunk {
+  chunk_key key;
+  JPH::RefConst<JPH::Shape> shape;
+  double milliseconds = 0.0;
+};
+
+cooked_chunk cook(const chunk_key& key, const originator::generator_result& chunk) {
+  const auto began = std::chrono::steady_clock::now();
+  const auto origin = chunks::absolute_position({key, {}}, chunk_span);
+  JPH::TriangleList triangles;
+  for (const std::string_view buffer : {"surface", "structure_surface"}) {
+    const auto points = chunk.field(buffer, "position");
+    if (points.count() % 3 != 0) {
+      utils::error{}("submarine_coop chunk ({}, {}, {}) {}: {} vertices do not form triangles",
+                     key.x, key.y, key.z, buffer, points.count());
+    }
+    triangles.reserve(triangles.size() + points.count() / 3);
+    for (size_t i = 0; i < points.count(); i += 3) {
+      const auto a = fp(glm::vec3(position(points, i) - origin));
+      const auto b = fp(glm::vec3(position(points, i + 1) - origin));
+      const auto c = fp(glm::vec3(position(points, i + 2) - origin));
+      if (buffer == "surface") {
+        // GN09 winds the density surface towards positive density (rock). Jolt needs the water face.
+        triangles.emplace_back(a, c, b);
+      } else {
+        // The station generator already winds its wall boxes outwards.
+        triangles.emplace_back(a, b, c);
+      }
+    }
+  }
+
+  cooked_chunk result{key, nullptr, 0.0};
+  if (!triangles.empty()) {
+    const JPH::MeshShapeSettings settings(triangles);
+    if (!settings.mIndexedTriangles.empty()) {
+      const auto shape = settings.Create();
+      if (shape.HasError()) {
+        utils::error{}("submarine_coop chunk ({}, {}, {}): Jolt rejected {} triangles ({})",
+                       key.x, key.y, key.z, triangles.size(), shape.GetError().c_str());
+      }
+      result.shape = shape.Get();
+    }
+  }
+  result.milliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
+  return result;
+}
+
+JPH::RefConst<JPH::ConvexHullShape> build_hull() {
+  struct ring { float along; float scale; };
+  constexpr std::array rings{ring{-1.0f, 0.38f}, ring{-0.58f, 1.0f}, ring{0.58f, 1.0f}, ring{1.0f, 0.38f}};
+  JPH::Array<JPH::Vec3> points;
+  for (const auto [along, scale] : rings) {
+    for (int side = 0; side < 8; ++side) {
+      const float angle = float(side) * (JPH::JPH_PI / 4);
+      points.emplace_back(along * hull_half_extent.x,
+                          std::sin(angle) * scale * hull_half_extent.y,
+                          std::cos(angle) * scale * hull_half_extent.z);
+    }
+  }
+  const auto result = JPH::ConvexHullShapeSettings(points).Create();
+  if (result.HasError()) utils::error{}("submarine_coop hull: {}", result.GetError().c_str());
+  return static_cast<const JPH::ConvexHullShape*>(result.Get().GetPtr());
+}
+
+glm::vec3 clamp_length(const glm::vec3 value, const float limit) {
+  const auto length = glm::length(value);
+  return length > limit ? value * (limit / length) : value;
+}
+
+}
+
+launch_site starting_site(gn09_next::runtime& world, const uint64_t seed) {
+  const auto start = world.start(seed, 0, 0);
+  launch_site site{{{}, {start[0], start[1], start[2]}}, 0.0f};
+  chunks::rebase(site.position, chunk_span);
+  const glm::dvec3 centre{start[0], start[1], start[2]};
+  const auto terrain = world.chain().get("terrain", seed, gn09_next::key(0, 0));
+  const auto a = terrain->field("passages", "a");
+  const auto b = terrain->field("passages", "b");
+  double nearest = 2.0;
+  for (size_t i = 0; i < a.count(); ++i) {
+    const auto first = position(a, i);
+    const auto second = position(b, i);
+    const bool forward = glm::length(first - centre) < glm::length(second - centre);
+    const auto distance = glm::length((forward ? first : second) - centre);
+    const auto direction = (second - first) * (forward ? 1.0 : -1.0);
+    if (distance < nearest && std::hypot(direction.x, direction.z) > std::abs(direction.y)) {
+      nearest = distance;
+      site.heading = heading_of(direction);
+    }
+  }
+  return site;
+}
+
+struct simulation::implementation {
+  gn09_next::runtime& world;
+  uint64_t seed;
+  chunks::chunk_window window;
+  chunk_key origin;
+
+  JPH::BroadPhaseLayerInterfaceTable broad{2, 2};
+  JPH::ObjectLayerPairFilterTable pairs{2};
+  std::unique_ptr<JPH::ObjectVsBroadPhaseLayerFilterTable> broad_filter;
+  contacts contact;
+  JPH::PhysicsSystem physics;
+  JPH::JobSystemSingleThreaded jobs{JPH::cMaxPhysicsJobs};
+  JPH::TempAllocatorImpl scratch{8 * 1024 * 1024};
+
+  JPH::RefConst<JPH::ConvexHullShape> shape = build_hull();
+  float hull_radius = 0.0f;
+  float yaw_inertia = 0.0f;
+  JPH::BodyID hull_id;
+  hull_state state;
+  physics_stats stats;
+  std::vector<std::array<glm::vec3, 3>> triangles;
+  std::vector<cooked_chunk> delivered;
+  std::unordered_map<chunk_key, JPH::BodyID, chunks::chunk_key_hash> resident;
+  bool berthed = false;
+  struct capture {
+    hull_state from;
+    launch_site target;
+    uint32_t tick = 0;
+  };
+  std::optional<capture> docking;
+  std::vector<JPH::BodyID> berth_fixtures;
+  JPH::Ref<JPH::CharacterVirtual> pedestrian;
+  std::optional<outpost_walker> walker;
+
+  implementation(gn09_next::runtime& world, const uint64_t seed, const launch_site& start,
+                 const chunks::chunk_window window)
+      : world(world), seed(seed), window(window), origin(start.position.key) {
+    this->window.centre = origin;
+    state.position = start.position;
+    state.rotation = heading_rotation(start.heading);
+    broad.MapObjectToBroadPhaseLayer(rock_layer, JPH::BroadPhaseLayer(0));
+    broad.MapObjectToBroadPhaseLayer(hull_layer, JPH::BroadPhaseLayer(1));
+    pairs.EnableCollision(rock_layer, hull_layer);
+    broad_filter = std::make_unique<JPH::ObjectVsBroadPhaseLayerFilterTable>(broad, 2, pairs, 2);
+    const auto body_capacity = uint32_t(window.volume() + 1 + berth_fixture_slots);
+    physics.Init(body_capacity, 0, body_capacity, 1024, broad, *broad_filter, pairs);
+    physics.SetContactListener(&contact);
+    resident.reserve(window.volume());
+    for (uint32_t i = 0; i < shape->GetNumPoints(); ++i) {
+      hull_radius = std::max(hull_radius, shape->GetPoint(i).Length());
+    }
+    for (uint32_t i = 0; i < shape->GetNumFaces(); ++i) {
+      std::vector<uint32_t> indices(shape->GetNumVerticesInFace(i));
+      shape->GetFaceVertices(i, uint32_t(indices.size()), indices.data());
+      const auto a = vector(shape->GetPoint(indices[0]));
+      for (size_t j = 1; j + 1 < indices.size(); ++j) {
+        triangles.push_back({a, vector(shape->GetPoint(indices[j])), vector(shape->GetPoint(indices[j + 1]))});
+      }
+    }
+  }
+
+  ~implementation() {
+    for (const auto id : berth_fixtures) remove(id);
+    for (const auto& [key, id] : resident) remove(id);
+    remove(hull_id);
+  }
+
+  JPH::BodyInterface& bodies() { return physics.GetBodyInterface(); }
+  void remove(const JPH::BodyID id) {
+    if (id.IsInvalid()) return;
+    bodies().RemoveBody(id);
+    bodies().DestroyBody(id);
+  }
+
+  glm::vec3 local(const chunks::local_frame& p) const {
+    return chunks::chunk_offset(p.key, origin, chunk_span) + glm::vec3(p.position);
+  }
+
+  chunk_key stream_centre() const { return walker ? walker->feet.key : state.position.key; }
+
+  bool ready(const chunks::local_frame& point, const double radius) const {
+    auto low = chunks::local_frame{point.key, point.position - glm::dvec3(radius)};
+    auto high = chunks::local_frame{point.key, point.position + glm::dvec3(radius)};
+    chunks::rebase(low, chunk_span);
+    chunks::rebase(high, chunk_span);
+    for (int64_t z = low.key.z; z <= high.key.z; ++z)
+      for (int64_t y = low.key.y; y <= high.key.y; ++y)
+        for (int64_t x = low.key.x; x <= high.key.x; ++x)
+          if (!resident.contains(chunk_key{x, y, z})) return false;
+    return true;
+  }
+
+  std::optional<float> surface_hit(const glm::vec3& from, const glm::vec3& offset) const {
+    const JPH::RRayCast ray(fp(from), fp(offset));
+    JPH::ClosestHitCollisionCollector<JPH::CastRayCollector> hit;
+    JPH::RayCastSettings settings;
+    settings.SetBackFaceMode(JPH::EBackFaceMode::CollideWithBackFaces);
+    const JPH::IgnoreSingleBodyFilter without_hull(hull_id);
+    physics.GetNarrowPhaseQuery().CastRay(ray, settings, hit, {}, {}, without_hull);
+    if (hit.HadHit()) return hit.mHit.mFraction;
+    return std::nullopt;
+  }
+
+  void publish_chunks() {
+    const auto began = std::chrono::steady_clock::now();
+    const auto centre = stream_centre();
+    const bool moved = window.centre != centre;
+    if (moved) {
+      window.centre = centre;
+      for (auto it = resident.begin(); it != resident.end();) {
+        if (window.contains(it->first)) {
+          ++it;
+          continue;
+        }
+        if (!it->second.IsInvalid()) --stats.static_bodies;
+        remove(it->second);
+        ++stats.unloaded;
+        it = resident.erase(it);
+      }
+    }
+    if (delivered.empty() && !moved) return;
+    for (const auto& chunk : delivered) {
+      if (!window.contains(chunk.key) || resident.contains(chunk.key)) continue;
+      JPH::BodyID id;
+      if (chunk.shape != nullptr) {
+        const auto p = fp(chunks::chunk_offset(chunk.key, origin, chunk_span));
+        JPH::BodyCreationSettings settings(chunk.shape, p, JPH::Quat::sIdentity(), JPH::EMotionType::Static, rock_layer);
+        settings.mFriction = 0.4f;
+        id = bodies().CreateAndAddBody(settings, JPH::EActivation::DontActivate);
+        if (id.IsInvalid()) {
+          utils::error{}("submarine_coop chunk ({}, {}, {}): static body exceeds capacity {}",
+                         chunk.key.x, chunk.key.y, chunk.key.z, window.volume() + 1);
+        }
+        ++stats.static_bodies;
+      }
+      resident.emplace(chunk.key, id);
+      ++stats.published;
+      stats.worst_cooking_ms = std::max(stats.worst_cooking_ms, chunk.milliseconds);
+    }
+    delivered.clear();
+    stats.resident = resident.size();
+    stats.worst_publication_ms = std::max(stats.worst_publication_ms,
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count());
+  }
+
+  float gap_to_unready() const {
+    // A yaw-independent hull radius and distance in the infinity norm bound motion even
+    // when a contact redirects the boat or the pilot turns while braking.
+    const float scan = hull_radius + mesh_margin + stop_margin + max_speed * lookahead_seconds
+                       + max_speed * max_speed / (2 * brake_acceleration);
+    const auto& p = state.position;
+    auto low = chunks::local_frame{p.key, p.position - glm::dvec3(scan)};
+    auto high = chunks::local_frame{p.key, p.position + glm::dvec3(scan)};
+    chunks::rebase(low, chunk_span);
+    chunks::rebase(high, chunk_span);
+    float nearest = scan;
+    for (int64_t z = low.key.z; z <= high.key.z; ++z) {
+      for (int64_t y = low.key.y; y <= high.key.y; ++y) {
+        for (int64_t x = low.key.x; x <= high.key.x; ++x) {
+          const chunk_key key{x, y, z};
+          if (resident.contains(key)) continue;
+          const glm::vec3 delta = chunks::chunk_offset(key, p.key, chunk_span) - glm::vec3(p.position);
+          const auto distance = glm::max(delta, -delta - glm::vec3(chunk_span));
+          nearest = std::min(nearest, std::max({distance.x, distance.y, distance.z, 0.0f}));
+        }
+      }
+    }
+    return nearest - hull_radius - mesh_margin;
+  }
+
+  void check_launch() {
+    // A triangle-free chunk can be full of rock. Probe the launch volume against the original field
+    // as well as the published shapes (which also include the station walls).
+    const auto centre = chunks::absolute_position(state.position, chunk_span);
+    std::unordered_map<chunk_key, std::shared_ptr<const originator::primitive_field>, chunks::chunk_key_hash> fields;
+    for (int x = -5; x <= 5; ++x) {
+      for (int y = -2; y <= 2; ++y) {
+        for (int z = -2; z <= 2; ++z) {
+          const auto offset = hull_half_extent * glm::vec3(float(x) / 5, float(y) / 2, float(z) / 2);
+          const auto p = centre + glm::dvec3(state.rotation * offset);
+          chunks::local_frame frame{{}, p};
+          chunks::rebase(frame, chunk_span);
+          auto& field = fields[frame.key];
+          if (!field) {
+            field = world.chain().field("landscape", seed, gn09_next::key(frame.key.x, frame.key.y, frame.key.z), "solid");
+          }
+          if (field->value({p.x, p.y, p.z}).value >= 0.0) {
+            utils::error{}("submarine_coop seed {}: launch volume crosses rock at ({:.2f}, {:.2f}, {:.2f})",
+                           seed, p.x, p.y, p.z);
+          }
+        }
+      }
+    }
+
+    const auto p = fp(local(state.position));
+    const auto q = rotation(state.rotation);
+    JPH::CollideShapeSettings settings;
+    settings.mBackFaceMode = JPH::EBackFaceMode::CollideWithBackFaces;
+    JPH::AnyHitCollisionCollector<JPH::CollideShapeCollector> collision;
+    physics.GetNarrowPhaseQuery().CollideShape(shape, JPH::Vec3::sOne(), JPH::RMat44::sRotationTranslation(q, p),
+                                             settings, p, collision);
+    if (collision.HadHit()) {
+      utils::error{}("submarine_coop seed {}: hull overlaps published collision at ({:.2f}, {:.2f}, {:.2f})",
+                     seed, centre.x, centre.y, centre.z);
+    }
+  }
+
+  void launch() {
+    check_launch();
+    JPH::BodyCreationSettings settings(shape, fp(local(state.position)), rotation(state.rotation),
+                                      JPH::EMotionType::Dynamic, hull_layer);
+    settings.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
+    settings.mMassPropertiesOverride.mMass = mass_kg;
+    settings.mMotionQuality = JPH::EMotionQuality::LinearCast;
+    settings.mEnhancedInternalEdgeRemoval = true;
+    settings.mAllowedDOFs = JPH::EAllowedDOFs::TranslationX | JPH::EAllowedDOFs::TranslationY |
+                            JPH::EAllowedDOFs::TranslationZ | JPH::EAllowedDOFs::RotationY;
+    settings.mMaxLinearVelocity = max_speed;
+    settings.mMaxAngularVelocity = 0.8f;
+    settings.mAllowSleeping = false;
+    settings.mLinearDamping = 0.0f;
+    settings.mAngularDamping = 0.0f;
+    settings.mFriction = 0.24f;
+    hull_id = bodies().CreateAndAddBody(settings, JPH::EActivation::Activate);
+    if (hull_id.IsInvalid()) utils::error{}("submarine_coop: unable to allocate hull in {} body slots", window.volume() + 1);
+    yaw_inertia = 1.0f / bodies().GetInverseInertia(hull_id)(1, 1);
+    stats.launched = true;
+  }
+
+  void shift_origin() {
+    const auto shift = chunks::chunk_offset(state.position.key, origin, chunk_span);
+    if (std::max({std::abs(shift.x), std::abs(shift.y), std::abs(shift.z)}) < origin_radius_chunks * chunk_span) return;
+    origin = state.position.key;
+    const auto move = [&](const JPH::BodyID id) {
+      bodies().SetPosition(id, bodies().GetPosition(id) - fp(shift), JPH::EActivation::DontActivate);
+    };
+    for (const auto& [key, id] : resident) {
+      if (!id.IsInvalid()) move(id);
+    }
+    move(hull_id);
+    ++stats.origin_shifts;
+  }
+
+  void step(const helm& command) {
+    publish_chunks();
+    if (berthed) {
+      state.linear_velocity = state.angular_velocity = glm::vec3(0);
+      ++state.tick;
+      return;
+    }
+    if (docking) {
+      advance_berth();
+      return;
+    }
+    const float gap = gap_to_unready();
+    if (!stats.launched) {
+      if (gap < stop_margin) return;
+      launch();
+    }
+    const auto forward = state.rotation * glm::vec3(1, 0, 0);
+    const float available = std::max(0.0f, gap - stop_margin);
+    // v*t covers preparation before braking. Solving v*t + v*v/(2*a) <= available
+    // gives the speed limit while approaching a missing part of the window.
+    constexpr float lead = brake_acceleration * lookahead_seconds;
+    stats.clearance_speed = std::clamp(std::sqrt(lead * lead + 2 * brake_acceleration * available) - lead,
+                                       0.0f, max_speed);
+    if (stats.clearance_speed < 0.10f) stats.clearance_speed = 0.0f;
+
+    const float thrust = command.thrust * (command.thrust >= 0 ? max_speed : 3.0f);
+    const auto requested = command.powered ? forward * thrust + glm::vec3(0, command.vertical_thrust * 2.5f, 0) : glm::vec3(0);
+    const auto target = clamp_length(requested, command.brake ? 0.0f : stats.clearance_speed);
+    const auto velocity = vector(bodies().GetLinearVelocity(hull_id));
+    const bool braking = command.brake || stats.clearance_speed < glm::length(velocity);
+    const bool coasting = (!command.powered || command.coast) && !braking;
+    const auto acceleration = coasting ? -coasting_drag * velocity :
+      clamp_length((target - velocity) * (braking ? 5.0f : 1.8f), braking ? brake_acceleration : 3.0f);
+    // The first hull is always submerged. Buoyancy balances gravity; the velocity response
+    // supplies water resistance and the bounded thrust of this prototype.
+    bodies().AddForce(hull_id, (fp(acceleration) - physics.GetGravity()) * mass_kg);
+    // A positive rudder turns to starboard, which is a negative rotation about +Y.
+    const float yaw_rate = command.brake || !command.powered ? 0.0f : -command.rudder * 0.65f;
+    const float yaw_change = yaw_rate - bodies().GetAngularVelocity(hull_id).GetY();
+    bodies().AddTorque(hull_id, JPH::Vec3(0, std::clamp(yaw_change * (coasting ? .85f : 4.0f), -1.8f, 1.8f) * yaw_inertia, 0));
+
+    contact.touched = false;
+    const auto result = physics.Update(tick_seconds, 1, &scratch, &jobs);
+    if (result != JPH::EPhysicsUpdateError::None) {
+      utils::error{}("submarine_coop physics tick {}: Jolt update flags {}", state.tick + 1, uint32_t(result));
+    }
+    ++state.tick;
+    if (contact.touched) ++stats.contact_ticks;
+    const auto pose = bodies().GetCenterOfMassTransform(hull_id);
+    state.position = {origin, glm::dvec3(vector(pose.GetTranslation()))};
+    chunks::rebase(state.position, chunk_span);
+    state.rotation = rotation(pose.GetQuaternion());
+    state.linear_velocity = vector(bodies().GetLinearVelocity(hull_id));
+    state.angular_velocity = vector(bodies().GetAngularVelocity(hull_id));
+    if (gap_to_unready() < -mesh_margin) {
+      utils::error{}("submarine_coop tick {}: hull reached unpublished collision near chunk ({}, {}, {})",
+                     state.tick, state.position.key.x, state.position.key.y, state.position.key.z);
+    }
+    shift_origin();
+  }
+
+  void stop_hull(const JPH::EMotionType type) {
+    bodies().SetLinearAndAngularVelocity(hull_id, JPH::Vec3::sZero(), JPH::Vec3::sZero());
+    bodies().SetMotionType(hull_id, type, JPH::EActivation::Activate);
+    state.linear_velocity = state.angular_velocity = glm::vec3(0);
+  }
+
+  float heading_error(const float heading) const {
+    return std::remainder(heading - heading_of(state.rotation * glm::vec3(1, 0, 0)), 2 * JPH::JPH_PI);
+  }
+
+  bool can_berth(const launch_site& target) const {
+    return stats.launched && !berthed && !docking && ready(target.position, hull_radius + .8) &&
+           glm::distance(chunks::absolute_position(state.position, chunk_span),
+                         chunks::absolute_position(target.position, chunk_span)) <= berth_range &&
+           std::abs(heading_error(target.heading)) <= berth_yaw_range && glm::length(state.linear_velocity) <= .50f &&
+           glm::length(state.angular_velocity) <= .22f;
+  }
+
+  bool capture_clear(const chunks::local_frame& frame, const glm::quat& orientation) const {
+    if (!ready(frame, hull_radius + mesh_margin)) return false;
+    const auto p = fp(local(frame));
+    JPH::CollideShapeSettings settings;
+    settings.mBackFaceMode = JPH::EBackFaceMode::CollideWithBackFaces;
+    JPH::AnyHitCollisionCollector<JPH::CollideShapeCollector> hit;
+    physics.GetNarrowPhaseQuery().CollideShape(shape, JPH::Vec3::sOne(),
+        JPH::RMat44::sRotationTranslation(rotation(orientation), p), settings, p, hit, {}, {},
+        JPH::IgnoreSingleBodyFilter(hull_id));
+    return !hit.HadHit();
+  }
+
+  bool begin_berth(const launch_site& target) {
+    if (!can_berth(target) || !capture_clear(target.position, heading_rotation(target.heading))) return false;
+    docking = capture{state, target};
+    bodies().SetMotionType(hull_id, JPH::EMotionType::Kinematic, JPH::EActivation::Activate);
+    return true;
+  }
+
+  void advance_berth() {
+    auto& capture = *docking;
+    const float t = float(++capture.tick) / float(capture_ticks);
+    const double fraction = t * t * (2 - t);
+    const auto from = chunks::absolute_position(capture.from.position, chunk_span);
+    const auto target = chunks::absolute_position(capture.target.position, chunk_span);
+    chunks::local_frame frame{{}, from + (target - from) * fraction};
+    chunks::rebase(frame, chunk_span);
+    const auto orientation = glm::slerp(capture.from.rotation, heading_rotation(capture.target.heading), float(fraction));
+    if (!capture_clear(frame, orientation)) {
+      docking.reset();
+      stop_hull(JPH::EMotionType::Dynamic);
+    } else {
+      state.linear_velocity = (local(frame) - local(state.position)) / tick_seconds;
+      const auto turn = glm::conjugate(state.rotation) * orientation;
+      state.angular_velocity = {0, 2 * std::atan2(turn.y, turn.w) / tick_seconds, 0};
+      state.position = frame;
+      state.rotation = orientation;
+      bodies().SetPositionAndRotation(hull_id, fp(local(frame)), rotation(orientation), JPH::EActivation::DontActivate);
+      if (capture.tick == capture_ticks) {
+        docking.reset();
+        berthed = true;
+      }
+    }
+    ++state.tick;
+  }
+
+  bool release_berth() {
+    if (!berthed || walker || gap_to_unready() < stop_margin) return false;
+    for (const auto id : berth_fixtures) remove(id);
+    berth_fixtures.clear();
+    stop_hull(JPH::EMotionType::Dynamic);
+    berthed = false;
+    return true;
+  }
+
+  void install_berth_fixtures(const std::span<const fixture> items, const glm::vec3 cabin_origin) {
+    if (!berthed || !berth_fixtures.empty() || items.size() > berth_fixture_slots)
+      utils::error{}("submarine_coop berth: cannot install {} fixtures", items.size());
+    const auto cabin = local(state.position) + state.rotation * cabin_origin;
+    for (const auto& item : items) {
+      const JPH::BodyCreationSettings settings(new JPH::BoxShape(fp(item.half), .012f),
+          fp(cabin + state.rotation * item.centre), rotation(state.rotation), JPH::EMotionType::Static, rock_layer);
+      const auto id = bodies().CreateAndAddBody(settings, JPH::EActivation::DontActivate);
+      if (id.IsInvalid()) utils::error{}("submarine_coop berth: fixture {} could not be published", berth_fixtures.size());
+      berth_fixtures.push_back(id);
+    }
+  }
+
+  bool enter_outpost(const outpost_walker& pose) {
+    if (!berthed || walker || !ready(pose.feet, 2.0)) return false;
+    constexpr float radius = .29f, cylinder = .58f;
+    const JPH::RotatedTranslatedShapeSettings capsule(JPH::Vec3(0, radius + cylinder, 0), JPH::Quat::sIdentity(),
+                                                      new JPH::CapsuleShape(cylinder, radius));
+    const auto shape = capsule.Create();
+    if (shape.HasError()) utils::error{}("submarine_coop outpost walker capsule: {}", shape.GetError().c_str());
+    const auto broad_filter = physics.GetDefaultBroadPhaseLayerFilter(hull_layer);
+    const auto layer_filter = physics.GetDefaultLayerFilter(hull_layer);
+    const auto p = fp(local(pose.feet));
+    JPH::AllHitCollisionCollector<JPH::CollideShapeCollector> overlap;
+    physics.GetNarrowPhaseQuery().CollideShape(shape.Get(), JPH::Vec3::sOne(),
+        JPH::RMat44::sTranslation(p + shape.Get()->GetCenterOfMass()), {}, p, overlap, broad_filter, layer_filter);
+    // The capsule may already share a contact with the matching threshold floor.
+    // Jolt's skin allows that shallow contact on either side of the handoff.
+    for (const auto& hit : overlap.mHits) {
+      if (hit.mPenetrationDepth > .026f) return false;
+    }
+    JPH::CharacterVirtualSettings settings;
+    settings.mShape = shape.Get();
+    settings.mCharacterPadding = .018f;
+    settings.mSupportingVolume = JPH::Plane(JPH::Vec3::sAxisY(), -radius);
+    pedestrian = new JPH::CharacterVirtual(&settings, p, JPH::Quat::sIdentity(), 0, &physics);
+    pedestrian->SetLinearVelocity(fp(pose.velocity));
+    pedestrian->RefreshContacts(broad_filter, layer_filter, {}, {}, scratch);
+    walker = pose;
+    return true;
+  }
+
+  void walk_outpost(const float forward, const float right, const float turn_delta, const float pitch_delta) {
+    if (!walker) return;
+    walker->heading = std::remainder(walker->heading + turn_delta, 2 * JPH::JPH_PI);
+    walker->pitch = std::clamp(walker->pitch + pitch_delta, -1.43f, 1.43f);
+    const auto heading = heading_direction(walker->heading);
+    const auto requested = heading * forward + starboard_of(heading) * right;
+    const auto desired = clamp_length(requested, 1.0f) * 2.65f;
+    glm::vec3 previous{walker->velocity.x, 0, walker->velocity.z};
+    auto velocity = previous + clamp_length(desired - previous, 15 * tick_seconds);
+    const float speed = glm::length(velocity);
+    if (speed > .01f) {
+      // Keep the walking capsule on a deck near open shafts and the wet end of the lock.
+      auto ahead = walker->feet;
+      ahead.position += glm::dvec3(velocity * (tick_seconds + .24f / speed) + glm::vec3(0, .28f, 0));
+      chunks::rebase(ahead, chunk_span);
+      if (!ready(ahead, 2.0) || !surface_hit(local(ahead), {0, -.92f, 0})) velocity = glm::vec3(0);
+    }
+    const auto gravity = physics.GetGravity();
+    const float fall_speed = pedestrian->IsSupported() ? pedestrian->GetGroundVelocity().GetY() :
+                                                        pedestrian->GetLinearVelocity().GetY();
+    pedestrian->SetLinearVelocity(fp(velocity) + JPH::Vec3(0, fall_speed + gravity.GetY() * tick_seconds, 0));
+    JPH::CharacterVirtual::ExtendedUpdateSettings step;
+    step.mWalkStairsStepUp = JPH::Vec3(0, .34f, 0);
+    step.mStickToFloorStepDown = JPH::Vec3(0, -.3f, 0);
+    pedestrian->ExtendedUpdate(tick_seconds, gravity, step, physics.GetDefaultBroadPhaseLayerFilter(hull_layer),
+                               physics.GetDefaultLayerFilter(hull_layer), {}, {}, scratch);
+    walker->feet = {origin, glm::dvec3(vector(JPH::Vec3(pedestrian->GetPosition())))};
+    chunks::rebase(walker->feet, chunk_span);
+    walker->velocity = vector(pedestrian->GetLinearVelocity());
+  }
+};
+
+simulation::simulation(const jolt_runtime&, gn09_next::runtime& world, const uint64_t seed, const launch_site& start,
+                       const chunks::chunk_window window)
+    : impl_(std::make_unique<implementation>(world, seed, start, window)) {}
+simulation::~simulation() = default;
+
+chunks::generator_factory simulation::factory() {
+  return impl_->world.factory(impl_->seed, [state = impl_.get()](const originator::generator_result& chunk,
+                                                               chunks::chunk_mesh& mesh) {
+    try {
+      mesh.deliver = [state, cooked = cook(mesh.key, chunk)] { state->delivered.push_back(cooked); };
+    } catch (...) {
+      mesh.deliver = [failure = std::current_exception()] { std::rethrow_exception(failure); };
+    }
+  });
+}
+
+void simulation::tick(const helm& controls) { impl_->step(controls); }
+const hull_state& simulation::hull() const { return impl_->state; }
+const physics_stats& simulation::stats() const { return impl_->stats; }
+const std::vector<std::array<glm::vec3, 3>>& simulation::hull_triangles() const { return impl_->triangles; }
+
+bool simulation::can_berth(const launch_site& target) const { return impl_->can_berth(target); }
+bool simulation::capturing() const { return impl_->docking.has_value(); }
+bool simulation::berthed() const { return impl_->berthed; }
+bool simulation::begin_berth(const launch_site& target) { return impl_->begin_berth(target); }
+bool simulation::release_berth() { return impl_->release_berth(); }
+void simulation::install_berth_fixtures(const std::span<const fixture> items, const glm::vec3 cabin_origin) {
+  impl_->install_berth_fixtures(items, cabin_origin);
+}
+bool simulation::enter_outpost(const outpost_walker& pose) { return impl_->enter_outpost(pose); }
+void simulation::leave_outpost() {
+  impl_->pedestrian = nullptr;
+  impl_->walker.reset();
+}
+void simulation::walk_outpost(const float forward, const float right, const float turn_delta, const float pitch_delta) {
+  impl_->walk_outpost(forward, right, turn_delta, pitch_delta);
+}
+const std::optional<outpost_walker>& simulation::walker() const { return impl_->walker; }
+chunk_key simulation::stream_centre() const { return impl_->stream_centre(); }
+
+float simulation::camera_fraction(const glm::vec3& offset) const {
+  const auto hit = impl_->surface_hit(impl_->local(hull().position), offset);
+  return hit ? std::clamp(*hit - 0.25f / glm::length(offset), 0.0f, 1.0f) : 1.0f;
+}
+
+std::optional<glm::dvec3> simulation::echo(const glm::vec3& offset) const {
+  if (!stats().launched) return std::nullopt;
+  const auto hit = impl_->surface_hit(impl_->local(hull().position), offset);
+  if (!hit) return std::nullopt;
+  return chunks::absolute_position(hull().position, chunk_span) + glm::dvec3(*hit * offset);
+}
+
+
+}

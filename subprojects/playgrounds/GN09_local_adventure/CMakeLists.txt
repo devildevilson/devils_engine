@@ -8,24 +8,26 @@ project(GN09_local_adventure VERSION 0.1.0 LANGUAGES CXX)
 set(gn09_bin_dir "${devils_engine_BINARY_DIR}/subprojects/playgrounds/GN09_local_adventure/bin")
 set(gn09_resource_root "${CMAKE_CURRENT_SOURCE_DIR}/resources")
 
-# Консольная программа: проверки, отчёты, SVG, замеры потока чанков.
-add_executable(GN09_next src/main.cpp src/runtime.cpp)
-target_compile_definitions(GN09_next PRIVATE GN09_RESOURCE_ROOT="${gn09_resource_root}")
-target_link_libraries(GN09_next PRIVATE
-  devils_engine::playground_cli
+add_library(gn09_world STATIC src/runtime.cpp)
+target_include_directories(gn09_world PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_compile_definitions(gn09_world PRIVATE GN09_RESOURCE_ROOT="${gn09_resource_root}")
+target_link_libraries(gn09_world PUBLIC
   devils_engine::playground_streaming
   devils_engine::originator
   devils_engine::originator_config
-  devils_engine::originator_lua
   devils_engine::originator_primitives
-  devils_engine::utils
-  glm::glm)
+  devils_engine::demiurg
+  PRIVATE devils_engine::originator_lua devils_engine::utils)
+
+# Консольная программа: проверки, отчёты, SVG, замеры потока чанков.
+add_executable(GN09_next src/main.cpp)
+target_link_libraries(GN09_next PRIVATE gn09_world devils_engine::playground_cli devils_engine::utils glm::glm)
 set_target_properties(GN09_next PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${gn09_bin_dir}")
 
 # Просмотрщик: оболочка камеры, арены и render graph из playground_chunk_viewer (общая с GN03).
-add_executable(GN09_next_viewer src/viewer.cpp src/runtime.cpp)
-target_compile_definitions(GN09_next_viewer PRIVATE GN09_RESOURCE_ROOT="${gn09_resource_root}")
+add_executable(GN09_next_viewer src/viewer.cpp)
 target_link_libraries(GN09_next_viewer PRIVATE
+  gn09_world
   devils_engine::playground_cli
   devils_engine::playground_chunk_viewer
   devils_engine::playground_common

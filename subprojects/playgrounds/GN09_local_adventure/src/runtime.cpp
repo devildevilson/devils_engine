@@ -4,6 +4,7 @@
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
+#include <utility>
 #include "devils_engine/originator/script_host.h"
 #include "devils_engine/originator/script_shape.h"
 namespace gn09_next {
@@ -113,9 +114,9 @@ std::array<double, 3> runtime::start(uint64_t seed, int64_t x, int64_t z) {
 o::result_ptr runtime::chunk(uint64_t seed, const o::chunk_key& at) {
   return chain_->get(generator_, seed, key(at.x, at.y, at.z));
 }
-devils_engine::gn03::generator_factory runtime::factory(uint64_t seed) {
-  return [this, seed] {
-    return [this, seed](const o::chunk_key& at, devils_engine::gn03::chunk_mesh& mesh) {
+devils_engine::gn03::generator_factory runtime::factory(uint64_t seed, chunk_companion prepare) {
+  return [this, seed, prepare = std::move(prepare)] {
+    return [this, seed, prepare](const o::chunk_key& at, devils_engine::gn03::chunk_mesh& mesh) {
       const auto began = std::chrono::steady_clock::now();
       const auto result = chunk(seed, at);
       const auto biome = size_t(result->field("chunk_meta", "biome").get(0));
@@ -123,6 +124,7 @@ devils_engine::gn03::generator_factory runtime::factory(uint64_t seed) {
       mesh.key = at;
       mesh.vertices.clear();
       mesh.props.clear();
+      if (prepare) prepare(*result, mesh);
       for (const char* buffer : {"surface", "structure_surface"}) {
         const auto p = result->field(buffer, "position"), n = result->field(buffer, "normal"),
                    shade = result->field(buffer, "shade");

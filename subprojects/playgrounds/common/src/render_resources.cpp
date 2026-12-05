@@ -17,7 +17,17 @@ namespace devils_engine::playground {
 render_resources::render_resources(const std::filesystem::path& local, const std::filesystem::path& shared,
                                    const std::initializer_list<std::string_view> text_directories,
                                    std::vector<std::pair<uint32_t, uint32_t>> overlay_charsets)
-  : session_(local) {
+  : render_resources({local, shared}, text_directories, std::move(overlay_charsets)) {}
+
+render_resources::render_resources(const std::initializer_list<std::filesystem::path> modules,
+                                   const std::initializer_list<std::string_view> text_directories,
+                                   std::vector<std::pair<uint32_t, uint32_t>> overlay_charsets)
+  : render_resources(std::span<const std::filesystem::path>(modules), text_directories, std::move(overlay_charsets)) {}
+
+render_resources::render_resources(const std::span<const std::filesystem::path> modules,
+                                   const std::initializer_list<std::string_view> text_directories,
+                                   std::vector<std::pair<uint32_t, uint32_t>> overlay_charsets)
+  : session_(modules.empty() ? std::filesystem::current_path() : modules.front()) {
   auto& registry = session_.registry();
   registry.register_type<painter::render_config_source>("render_config", "tavl");
   registry.register_type<painter::glsl_source_file>("shaders", "glsl");
@@ -25,7 +35,7 @@ render_resources::render_resources(const std::filesystem::path& local, const std
   registry.register_type<painter::gpu_texture_resource, visage::font_resource>("fonts", "ttf", std::move(overlay_charsets));
   session_.register_text("ui", "lua");
   for (const auto directory : text_directories) session_.register_text(std::string(directory));
-  session_.parse({local, shared});
+  session_.parse(modules);
 }
 
 painter::render_config_storage render_resources::prepare(painter::graphics_base& graphics) {

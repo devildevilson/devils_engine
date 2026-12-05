@@ -38,7 +38,7 @@ void resource_session::register_text(std::string directory, std::string extensio
   registry_.register_type<text_resource>(std::move(directory), std::move(extensions));
 }
 
-void resource_session::parse(const std::initializer_list<std::filesystem::path> module_paths) {
+void resource_session::parse(const std::span<const std::filesystem::path> module_paths) {
   std::vector<demiurg::module_system::list_entry> entries;
   for (const auto& path : module_paths) {
     if (path.empty()) continue;

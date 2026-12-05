@@ -24,6 +24,13 @@
   depth = { test = true, write = true, compare = greater }
   raster = { cull = none, front_face = ccw, polygon = fill, line_width = 1.0 }
 }
+// Небольшие фигуры контроллера используют тот же формат вершин и пишут глубину.
+{
+  name = scene_triangle_material
+  shaders = { vertex = "line.vert.glsl", fragment = "line.frag.glsl" }
+  depth = { test = true, write = true, compare = greater }
+  raster = { cull = none, front_face = ccw, polygon = fill, line_width = 1.0 }
+}
 // Отладочные линии видны поверх пещеры двумя проходами: тусклый — без глубины, сквозь стены;
 // яркий — с глубиной, но без записи, чтобы не заслонять себя и рельеф.
 {

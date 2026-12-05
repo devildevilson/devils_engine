@@ -240,6 +240,14 @@ void key_callback(GLFWwindow* window, const int key, const int scancode, const i
   }
 }
 
+void scene_key_callback(GLFWwindow*, int, const int scancode, const int action, int) noexcept {
+  input::events::update_key(scancode, action);
+}
+
+void scene_mouse_callback(GLFWwindow*, const int button, const int action, int) noexcept {
+  input::events::update_mouse_button(button, action);
+}
+
 void framebuffer_callback(GLFWwindow*, const int width, const int height) noexcept {
   pending_width = width > 0 ? uint32_t(width) : 0u;
   pending_height = height > 0 ? uint32_t(height) : 0u;
@@ -464,19 +472,22 @@ int run_viewer(const viewer_options& options, const factory_builder& builder) {
 
   int exit_code = 0;
   {
-    playground::render_resources resources(std::string(PLAYGROUND_CHUNK_VIEWER_RESOURCE_ROOT) + "/", PLAYGROUND_COMMON_RESOURCE_ROOT);
+    auto modules = options.scene ? options.scene->modules : std::vector<std::filesystem::path>{};
+    modules.emplace_back(PLAYGROUND_CHUNK_VIEWER_RESOURCE_ROOT);
+    modules.emplace_back(PLAYGROUND_COMMON_RESOURCE_ROOT);
+    playground::render_resources resources{std::span<const std::filesystem::path>(modules)};
     painter::graphics_base base(instance, device, physical.handle, painter::presentation_engine_type::main);
     base.create_allocator();
     base.create_command_pool(queues.graphics);
     base.create_descriptor_pool();
 
-    const std::string resource_root = std::string(PLAYGROUND_CHUNK_VIEWER_RESOURCE_ROOT) + "/";
     const std::string cache_path = utils::cache_folder() + "gn03_streaming_volume.pipeline_cache";
     base.get_or_create_pipeline_cache(cache_path);
-    base.set_startup_graph("gn03_volume");
+    const std::string graph_name = options.scene ? options.scene->graph : "gn03_volume";
+    base.set_startup_graph(graph_name);
     auto render_config = resources.prepare(base);
     if (base.commit_parsed_resources(render_config) != 0) {
-      utils::error{}("GN03 could not commit the render graph from '{}'", resource_root);
+      utils::error{}("GN03 could not commit render graph '{}'", graph_name);
     }
     if (options.uncapped || options.async_present) {
       base.set_present_mode(painter::physical_device_present_mode::values::mailbox,
@@ -485,9 +496,9 @@ int run_viewer(const viewer_options& options, const factory_builder& builder) {
     base.set_surface(surface_handle, options.width, options.height);
     base.resize_viewport(options.width, options.height);
     base.populate_constant_default_values();
-    const uint32_t graph = base.find_render_graph("gn03_volume");
+    const uint32_t graph = base.find_render_graph(graph_name);
     if (graph == painter::invalid_resource_slot) {
-      utils::error{}("GN03 render graph was not found");
+      utils::error{}("GN03 render graph '{}' was not found", graph_name);
     }
     base.change_render_graph(graph);
 
@@ -503,6 +514,8 @@ int run_viewer(const viewer_options& options, const factory_builder& builder) {
       playground::overlay_description{
         options.overlay_title, options.overlay_summary, options.overlay_controls});
     bind_texture_descriptor(base, assets);
+    const auto scene_upload = options.scene && options.scene->setup
+      ? options.scene->setup(resources, base, assets) : viewer_scene::frame_upload{};
 
     // Арена не может быть больше объявленного буфера. Объявление живёт в конфиге графа, потому что
     // это цена по видеопамяти, и генератор с площадкой здесь одинаковы: свою стоимость надо назвать
@@ -628,7 +641,13 @@ int run_viewer(const viewer_options& options, const factory_builder& builder) {
     bind_key("mark", "key_r");
     bind_key("lines_mode", "key_l");
     escape_key = input::glfw_key_from_canonical("escape");
-    input::set_window_callback(window, &key_callback);
+    if (options.scene && options.scene->bind_input) {
+      options.scene->bind_input();
+      input::set_window_callback(window, &scene_key_callback);
+      input::set_window_callback(window, &scene_mouse_callback);
+    } else {
+      input::set_window_callback(window, &key_callback);
+    }
     input::set_framebuffer_size_callback(window, &framebuffer_callback);
     input::set_cursor_input_mode(window, DEVILS_ENGINE_INPUT_CURSOR_DISABLED);
     input::set_raw_mouse_motion(window);
@@ -680,7 +699,7 @@ int run_viewer(const viewer_options& options, const factory_builder& builder) {
     static constexpr std::array<const char*, 4> mode_names{{"shaded", "normals", "slope", "biome"}};
     size_t mode = std::min(options.mode, mode_names.size() - 1);
     bool grid_visible = options.grid;
-    bool overlay_visible = true;
+    bool overlay_visible = options.initial_overlay;
     size_t setting = 0;
     bool settings_dirty = false;
     size_t rejected_chunks = 0;
@@ -714,6 +733,7 @@ int run_viewer(const viewer_options& options, const factory_builder& builder) {
     size_t active_over_budget = 0;
     double active_frame_ms = 0.0, active_worst_ms = 0.0;
     std::vector<double> active_frame_samples;
+    std::string title_suffix;
 
     while (!input::should_close(window)) {
       const auto frame_start = std::chrono::steady_clock::now();
@@ -740,57 +760,73 @@ int run_viewer(const viewer_options& options, const factory_builder& builder) {
       motion.look_delta = {float(next_mouse_x - mouse_x), float(next_mouse_y - mouse_y)};
       mouse_x = next_mouse_x;
       mouse_y = next_mouse_y;
-      // ПОЛЁТ ПО ЗАПИСИ. Заменяет ввод целиком, а не добавляется к нему: замер обязан быть
-      // повторяемым, а полёт, наигранный руками, каждый раз идёт другой дорогой — сравнивать два
-      // таких прогона нельзя.
-      if (options.flight_speed > 0.0) {
-        motion = playground::camera_motion{};
-        motion.forward = flight_started ? 1.0f : 0.0f;
-        camera.pitch = 0.0f;
-        camera.yaw = 0.35f;
-        if (options.flight_turn_seconds > 0 && flight_started) {
-          const double elapsed = std::chrono::duration<double>(now - flight_began).count();
-          camera.yaw += float(std::floor(elapsed / options.flight_turn_seconds)) * 1.57079632679f;
+      controlled_view controlled;
+      const float aspect = float(std::max(pending_width, 1u)) / float(std::max(pending_height, 1u));
+      if (options.control) {
+        controlled = options.control(motion, dt, aspect);
+        if (controlled.close) break;
+        if (controlled.title_suffix != title_suffix) {
+          title_suffix = controlled.title_suffix;
+          const auto title = title_suffix.empty() ? options.window_title
+            : std::format("{} | {}", options.window_title, title_suffix);
+          input::set_window_title(window, title);
         }
-        camera.move_speed = float(options.flight_speed);
-      }
-      // Взгляд применяется камерой, а движение НАКАПЛИВАЕТСЯ ЗДЕСЬ, в double. Порядок тот же, что у
-      // `update`: сначала взгляд, потом смещение по новому направлению.
-      camera.look(motion);
-      // ШАГ ПОЛЁТА ОГРАНИЧЕН СВЕРХУ, и это условие сравнимости замеров. Чистые часы делают прогоны
-      // несравнимыми в одну сторону (быстрый прогон за те же 2500 кадров пролетает меньше мира, то
-      // есть выбрасывает меньше чанков), а чистые кадры — в другую (кадр дешевле, значит мир едет
-      // быстрее реального времени, и генератор перестаёт успевать вовсе). Ограничение сверху при
-      // темпе в шестьдесят кадров даёт и одну дорогу, и одну скорость относительно генератора.
-      const float step_dt = options.flight_speed > 0.0 && !options.realtime_flight ? std::min(dt, 1.0f / 60.0f) : dt;
-      glm::dvec3 moved = glm::dvec3(camera.displacement(motion, step_dt));
-      if (glm::length(moved) > 0.0) heading = glm::normalize(moved);
-      if (options.guard_radius >= 0 && glm::length(moved) > 0.0) {
-        const glm::dvec3 next = observer.position + moved;
-        const originator::chunk_key target{observer.key.x + int64_t(std::floor(next.x / chunk_span)),
-                                           observer.key.y + int64_t(std::floor(next.y / chunk_span)),
-                                           observer.key.z + int64_t(std::floor(next.z / chunk_span))};
-        if (!(target == observer.key)) {
-          bool ready = true;
-          const int64_t r = options.guard_radius;
-          for (int64_t z = -r; z <= r && ready; ++z)
-            for (int64_t y = -r; y <= r && ready; ++y)
-              for (int64_t x = -r; x <= r && ready; ++x) {
-                ready = streamer->present({target.x + x, target.y + y, target.z + z});
-              }
-          if (!ready) {
-            moved = glm::dvec3(0.0);
-            ++profile.held_frames;
+        observer = controlled.eye;
+        camera.yaw = controlled.yaw;
+        camera.pitch = controlled.pitch;
+      } else {
+        // ПОЛЁТ ПО ЗАПИСИ. Заменяет ввод целиком, а не добавляется к нему: замер обязан быть
+        // повторяемым, а полёт, наигранный руками, каждый раз идёт другой дорогой — сравнивать два
+        // таких прогона нельзя.
+        if (options.flight_speed > 0.0) {
+          motion = playground::camera_motion{};
+          motion.forward = flight_started ? 1.0f : 0.0f;
+          camera.pitch = 0.0f;
+          camera.yaw = 0.35f;
+          if (options.flight_turn_seconds > 0 && flight_started) {
+            const double elapsed = std::chrono::duration<double>(now - flight_began).count();
+            camera.yaw += float(std::floor(elapsed / options.flight_turn_seconds)) * 1.57079632679f;
+          }
+          camera.move_speed = float(options.flight_speed);
+        }
+        // Взгляд применяется камерой, а движение НАКАПЛИВАЕТСЯ ЗДЕСЬ, в double. Порядок тот же, что у
+        // `update`: сначала взгляд, потом смещение по новому направлению.
+        camera.look(motion);
+        // ШАГ ПОЛЁТА ОГРАНИЧЕН СВЕРХУ, и это условие сравнимости замеров. Чистые часы делают прогоны
+        // несравнимыми в одну сторону (быстрый прогон за те же 2500 кадров пролетает меньше мира, то
+        // есть выбрасывает меньше чанков), а чистые кадры — в другую (кадр дешевле, значит мир едет
+        // быстрее реального времени, и генератор перестаёт успевать вовсе). Ограничение сверху при
+        // темпе в шестьдесят кадров даёт и одну дорогу, и одну скорость относительно генератора.
+        const float step_dt = options.flight_speed > 0.0 && !options.realtime_flight ? std::min(dt, 1.0f / 60.0f) : dt;
+        glm::dvec3 moved = glm::dvec3(camera.displacement(motion, step_dt));
+        if (glm::length(moved) > 0.0) heading = glm::normalize(moved);
+        if (options.guard_radius >= 0 && glm::length(moved) > 0.0) {
+          const glm::dvec3 next = observer.position + moved;
+          const originator::chunk_key target{observer.key.x + int64_t(std::floor(next.x / chunk_span)),
+                                             observer.key.y + int64_t(std::floor(next.y / chunk_span)),
+                                             observer.key.z + int64_t(std::floor(next.z / chunk_span))};
+          if (!(target == observer.key)) {
+            bool ready = true;
+            const int64_t r = options.guard_radius;
+            for (int64_t z = -r; z <= r && ready; ++z)
+              for (int64_t y = -r; y <= r && ready; ++y)
+                for (int64_t x = -r; x <= r && ready; ++x) {
+                  ready = streamer->present({target.x + x, target.y + y, target.z + z});
+                }
+            if (!ready) {
+              moved = glm::dvec3(0.0);
+              ++profile.held_frames;
+            }
           }
         }
-      }
-      observer.position += moved;
-      if (options.realtime_flight) flight_distance += glm::length(moved);
+        observer.position += moved;
+        if (options.realtime_flight) flight_distance += glm::length(moved);
 
-      // ВЫХОД ИЗ ЧАНКА: ключ меняется, а позиция заворачивается внутрь. Это и есть весь механизм
-      // плавающего начала координат — ни арену, ни таблицу пересчитывать не нужно, потому что
-      // таблица и так пишется каждый кадр, а вершины лежат в координатах своих чанков.
-      rebase(observer, chunk_span);
+        // ВЫХОД ИЗ ЧАНКА: ключ меняется, а позиция заворачивается внутрь. Это и есть весь механизм
+        // плавающего начала координат — ни арену, ни таблицу пересчитывать не нужно, потому что
+        // таблица и так пишется каждый кадр, а вершины лежат в координатах своих чанков.
+        rebase(observer, chunk_span);
+      }
       camera.position = glm::vec3(observer.position);
 
       if (pressed_once("mode_next", 0)) {
@@ -823,7 +859,7 @@ int run_viewer(const viewer_options& options, const factory_builder& builder) {
       }
 
       bool rebuild = false;
-      if (pressed_once("new_seed", 6)) {
+      if (!options.control && pressed_once("new_seed", 6)) {
         // Хеш, а не +1: соседние зёрна дают похожие первые решения, и «другой мир» получается
         // подозрительно знакомым.
         uint64_t next = seed + 0x9e3779b97f4a7c15ull;
@@ -832,7 +868,7 @@ int run_viewer(const viewer_options& options, const factory_builder& builder) {
         seed = (next ^ (next >> 31)) & 0x7fffffffull;
         rebuild = true;
       }
-      if (pressed_once("apply", 7) && settings_dirty) {
+      if (!options.control && pressed_once("apply", 7) && settings_dirty) {
         rebuild = true;
       }
 
@@ -855,11 +891,12 @@ int run_viewer(const viewer_options& options, const factory_builder& builder) {
       }
 
       // Окно чанков переставляется только при СМЕНЕ ключа: пересчёт списка на каждый кадр означал бы
-      // сортировку сотен ключей ради того же самого набора. Ключ камеры — он же и есть центр окна,
-      // потому что окно теперь трёхмерно во все стороны.
-      if (!(observer.key == window_state.centre)) {
+      // сортировку сотен ключей ради того же самого набора. Обычно окно следует за камерой,
+      // а внешний контроллер может выбрать центр независимо от неё.
+      const auto stream_centre = options.control ? controlled.stream_centre : observer.key;
+      if (!(stream_centre == window_state.centre)) {
         const phase_clock clock(profile, frame_phase::window);
-        window_state.centre = observer.key;
+        window_state.centre = stream_centre;
         streamer->set_window(window_state);
         ++profile.chunk_steps;
         if (options.prefetch_layers != 0 && glm::length(heading) > 0.0) {
@@ -993,7 +1030,6 @@ int run_viewer(const viewer_options& options, const factory_builder& builder) {
       // именно изменился: четыре тысячи векторов это 64 килобайта.
       // Матрица кадра считается ДО таблицы смещений, потому что таблица теперь отвечает и на вопрос
       // «виден ли чанк»: живая строка и видимая строка — одно и то же поле.
-      const float aspect = float(std::max(pending_width, 1u)) / float(std::max(pending_height, 1u));
       const float near_plane = options.near_plane;
       const auto view = camera.view();
       const auto projection = playground::infinite_reverse_z_projection(glm::radians(70.0f), aspect, near_plane);
@@ -1077,7 +1113,7 @@ int run_viewer(const viewer_options& options, const factory_builder& builder) {
       // Взаимодействие идёт ПОСЛЕ сборки кадра, потому что «ближайшая» известна только после неё, и
       // изменение склада увидит следующий кадр — так же, как его увидит вернувшийся чанк.
       static constexpr float reach = 12.0f;
-      if (nearest_found && nearest_distance <= reach) {
+      if (!options.scene && nearest_found && nearest_distance <= reach) {
         if (pressed_once("collect", 8)) {
           memory.take(nearest_id);
         }
@@ -1116,20 +1152,35 @@ int run_viewer(const viewer_options& options, const factory_builder& builder) {
           line_seed = seed;
           line_requested = true;
         }
-        const glm::dvec3 origin = world_observer - observer.position;
-        line_vertices.clear();
+      }
+      line_vertices.clear();
+      const glm::dvec3 origin = absolute_position({observer.key, {}}, chunk_span);
+      if (controlled.triangles.size() > line_vertex_limit / 3) {
+        utils::error{}("GN03 scene: {} triangles exceed the shared vertex limit of {}",
+                       controlled.triangles.size(), line_vertex_limit / 3);
+      }
+      for (const auto& triangle : controlled.triangles) {
+        const auto colour = std::bit_cast<float>(triangle.colour);
+        for (const auto& point : triangle.points) line_vertices.emplace_back(glm::vec3(point - origin), colour);
+      }
+      const auto triangle_count = uint32_t(line_vertices.size());
+      if (lines_mode > 0) {
         for (const debug_line& line : world_lines) {
           if (line_vertices.size() + 2 > line_vertex_limit) break;
           const float colour = std::bit_cast<float>(line.colour);
           line_vertices.emplace_back(glm::vec3(line.a - origin), colour);
           line_vertices.emplace_back(glm::vec3(line.b - origin), colour);
         }
+      }
+      if (!line_vertices.empty()) {
         write_buffer(base, "line_vertices", line_vertices.data(), line_vertices.size() * sizeof(glm::vec4));
       }
-      const uint32_t line_count = lines_mode > 0 ? uint32_t(line_vertices.size()) : 0u;
-      const VkDrawIndirectCommand line_command{line_count, 1u, 0u, 0u};
+      const uint32_t line_count = uint32_t(line_vertices.size()) - triangle_count;
+      const VkDrawIndirectCommand triangle_command{triangle_count, 1u, 0u, 0u};
+      const VkDrawIndirectCommand line_command{line_count, 1u, triangle_count, 0u};
+      const VkDrawIndirectCommand line_xray_command{lines_mode == 2 ? line_count : 0u, 1u, triangle_count, 0u};
+      base.write_constant_data(base.find_constant("triangle_draw"), triangle_command);
       base.write_constant_data(base.find_constant("line_draw"), line_command);
-      const VkDrawIndirectCommand line_xray_command{lines_mode == 2 ? line_count : 0u, 1u, 0u, 0u};
       base.write_constant_data(base.find_constant("line_xray_draw"), line_xray_command);
 
       camera_block block{};
@@ -1149,20 +1200,29 @@ int run_viewer(const viewer_options& options, const factory_builder& builder) {
         // положении камеры в её чанке, а последний слой окна остаётся запасом на подгрузку.
         const double inner = double(std::min(window_state.horizontal_radius,
                                               window_state.vertical_radius) - 1) * chunk_span;
-        const float fog_end = options.fog_distance > 0.0f
+        float fog_end = options.fog_distance > 0.0f
           ? std::min(options.fog_distance, float(inner)) : float(inner);
+        if (controlled.fog_distance) {
+          const auto eye = chunk_offset(observer.key, window_state.centre, chunk_span) + glm::vec3(observer.position);
+          const glm::vec3 extent(float(window_state.horizontal_radius) * float(chunk_span),
+                                 float(window_state.vertical_radius) * float(chunk_span),
+                                 float(window_state.horizontal_radius) * float(chunk_span));
+          const auto edge = glm::min(extent + eye, extent + glm::vec3(chunk_span) - eye);
+          const float covered = std::max(1.0f, std::min({edge.x, edge.y, edge.z}) - float(options.cell_size));
+          fog_end = std::clamp(*controlled.fog_distance, 1.0f, covered);
+        }
         block.atmosphere[0] = glm::vec4(options.water_colour[0], options.water_colour[1],
                                         options.water_colour[2], 1.0f);
-        block.atmosphere[1] = glm::vec4(0.7f * fog_end, fog_end, options.lamp_range, options.lamp);
+        block.atmosphere[1] = glm::vec4(0.7f * fog_end, fog_end, options.lamp_range, controlled.lamp.value_or(options.lamp));
         block.atmosphere[2] = glm::vec4(options.ambient, options.fog_density, 0.0f, 0.0f);
       }
       block.atmosphere[2].z = options.rock_palette ? 1.0f : 0.0f;
       write_buffer(base, "camera_buffer", &block, sizeof(block));
 
-      const VkDrawIndirectCommand surface_command{uint32_t(arena.high_water()), 1u, 0u, 0u};
+      const VkDrawIndirectCommand surface_command{controlled.draw_chunks ? uint32_t(arena.high_water()) : 0u, 1u, 0u, 0u};
       base.write_constant_data(base.find_constant("surface_draw"), surface_command);
       // Двенадцать вершин на веху, экземпляров — сколько сущностей в окне.
-      const VkDrawIndirectCommand prop_command{12u, uint32_t(prop_instances.size()), 0u, 0u};
+      const VkDrawIndirectCommand prop_command{12u, controlled.draw_chunks ? uint32_t(prop_instances.size()) : 0u, 0u, 0u};
       base.write_constant_data(base.find_constant("prop_draw"), prop_command);
       base.update_event();
 
@@ -1210,6 +1270,7 @@ int run_viewer(const viewer_options& options, const factory_builder& builder) {
                                      current.range.minimum, current.range.maximum,
                                      settings_dirty ? "(Enter to apply)" : ""));
       }
+      if (!controlled.status.empty()) detail.insert(detail.begin(), controlled.status);
       overlay.set_detail_lines(detail);
 
       {
@@ -1217,11 +1278,12 @@ int run_viewer(const viewer_options& options, const factory_builder& builder) {
         const uint64_t delta_us = uint64_t(std::max(dt, 1.0e-6f) * 1.0e6f);
         const uint64_t stamp_us = uint64_t(seconds * 1.0e6);
         overlay.update(delta_us, stamp_us);
-        write_overlay(base, overlay, overlay_visible);
+        write_overlay(base, overlay, overlay_visible && controlled.draw_overlay);
       }
 
       {
         const phase_clock clock(profile, frame_phase::submit);
+        if (scene_upload) scene_upload(base, observer, pending_width, pending_height);
         context.prepare();
         context.draw();
         base.submit_frame();

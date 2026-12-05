@@ -20,6 +20,13 @@
   command = "draw constant prop_draw"
 }
 {
+  name = draw_scene_triangles
+  material = scene_triangle_material
+  geometry = scene_triangle_geometry
+  sets = [ line_data ]
+  command = "draw constant triangle_draw"
+}
+{
   name = draw_lines_xray
   material = line_xray_material
   geometry = line_geometry

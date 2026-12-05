@@ -1,0 +1,15 @@
+{
+  name = draw_deck_ui
+  material = deck_ui_material
+  geometry = deck_ui_geometry
+  command = "draw_ui deck_ui_vertices deck_ui_indices deck_ui_commands"
+  sets = [ deck_ui_camera, deck_ui_data, deck_ui_textures, deck_sonar_textures ]
+  push_constants = [ deck_ui_push ]
+  blending = { scene_color = { enable = true, color = "src_alpha add one_minus_src_alpha", alpha = "one add one_minus_src_alpha" } }
+}
+{
+  name = draw_deck_sonar
+  material = deck_sonar_material
+  command = "dispatch constant deck_sonar_dispatch"
+  sets = [ deck_sonar_draw ]
+}

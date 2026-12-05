@@ -1,0 +1,7 @@
+{ name = deck_ui_transforms, format = c1, role = upload, size = deck_ui_transform_bytes, swap = per_frame }
+{ name = deck_ui_vertices, format = c1, role = upload, size = deck_ui_vertex_bytes, swap = per_frame }
+{ name = deck_ui_indices, format = c1, role = upload, size = deck_ui_index_bytes, swap = per_frame }
+{ name = deck_ui_commands, format = c1, role = upload, size = deck_ui_command_bytes, swap = per_frame }
+{ name = deck_sonar_data, format = c1, role = upload, size = deck_sonar_bytes, swap = per_frame }
+{ name = deck_sonar_plan, format = sf4, role = color_lut, size = deck_sonar_size, swap = sonar_refresh, type = triplebuffer }
+{ name = deck_sonar_profile, format = sf4, role = color_lut, size = deck_sonar_size, swap = sonar_refresh, type = triplebuffer }

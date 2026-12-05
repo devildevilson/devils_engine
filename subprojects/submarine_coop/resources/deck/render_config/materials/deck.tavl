@@ -1,0 +1,12 @@
+{
+  name = deck_ui_material
+  shaders = { vertex = "deck_ui.vert.glsl", fragment = "deck_ui.frag.glsl" }
+  depth = { test = true, write = false, compare = greater_or_equal }
+  raster = { cull = none, front_face = cw, polygon = fill, line_width = 1.0 }
+}
+{
+  name = deck_sonar_material
+  shaders = { compute = "deck_sonar.comp.glsl" }
+  depth = { test = false, write = false, compare = always }
+  raster = { cull = none, front_face = ccw, polygon = fill, line_width = 1.0 }
+}

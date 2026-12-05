@@ -1,0 +1,1 @@
+{ name = deck_ui_sampler, filter = linear, address = clamp }

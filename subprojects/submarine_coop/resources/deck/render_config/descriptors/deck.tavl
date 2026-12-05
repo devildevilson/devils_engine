@@ -1,0 +1,18 @@
+{ name = deck_ui_camera, layout = [ { resource = camera_buffer, usage = uniform, stage = vertex } ] }
+{ name = deck_ui_data, layout = [ { resource = deck_ui_transforms, usage = storage_read, stage = vertex } ] }
+{ name = deck_ui_textures, texture_count = 16, sampler_pool = [ deck_ui_sampler ], texture_stage = fragment }
+{
+  name = deck_sonar_draw
+  layout = [
+    { resource = deck_sonar_data, usage = storage_read, stage = compute },
+    { resource = deck_sonar_plan, usage = texel_write, stage = compute },
+    { resource = deck_sonar_profile, usage = texel_write, stage = compute }
+  ]
+}
+{
+  name = deck_sonar_textures
+  layout = [
+    { resource = deck_sonar_plan, usage = sampled, stage = fragment, sampler = deck_ui_sampler },
+    { resource = deck_sonar_profile, usage = sampled, stage = fragment, sampler = deck_ui_sampler }
+  ]
+}

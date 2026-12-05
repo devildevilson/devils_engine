@@ -2,6 +2,7 @@
 #define GN09_NEXT_RUNTIME_H
 #include <array>
 #include <atomic>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -29,7 +30,8 @@ public:
   }
   std::array<double, 3> start(uint64_t seed, int64_t x, int64_t z);
   o::result_ptr chunk(uint64_t seed, const o::chunk_key& at);
-  devils_engine::gn03::generator_factory factory(uint64_t seed);
+  using chunk_companion = std::function<void(const o::generator_result&, devils_engine::gn03::chunk_mesh&)>;
+  devils_engine::gn03::generator_factory factory(uint64_t seed, chunk_companion prepare = {});
   void report() const;
   // Wall time of every step body ("generator/step") and of every tool call inside it ("step/tool").
   // A tool's time is part of its step's time; the difference is lua composition.

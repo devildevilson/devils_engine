@@ -3,6 +3,7 @@
 #include <cstring>
 
 #include "devils_engine/input/core.h"
+#include "devils_engine/painter/assets_base.h"
 #include "devils_engine/painter/auxiliary.h"
 #include "devils_engine/painter/graphics_base.h"
 #include "devils_engine/painter/system_info.h"
@@ -46,8 +47,9 @@ struct vulkan_handles {
 
 struct renderer::state {
   vulkan_handles gpu;
-  playground::render_resources resources{PHY03_RESOURCE_ROOT};
+  std::unique_ptr<playground::render_resources> default_resources;
   std::unique_ptr<painter::graphics_base> render;
+  std::unique_ptr<painter::assets_base> assets;
   painter::graphics_ctx context;
   uint32_t width = 0;
   uint32_t height = 0;
@@ -57,7 +59,21 @@ struct renderer::state {
   }
 };
 
-renderer::renderer(GLFWwindow* window, const std::string& title, const bool validation) : data(std::make_unique<state>()) {
+renderer::renderer(GLFWwindow* window, const std::string& title, const bool validation)
+  : renderer(window, title, validation, nullptr, "phy03_room") {}
+
+renderer::renderer(GLFWwindow* window, const std::string& title, const bool validation,
+                   playground::render_resources& resources, const std::string_view graph)
+  : renderer(window, title, validation, &resources, graph) {}
+
+renderer::renderer(GLFWwindow* window, const std::string& title, const bool validation,
+                   playground::render_resources* resources, const std::string_view graph_name)
+  : data(std::make_unique<state>()) {
+  const bool use_assets = resources != nullptr;
+  if (resources == nullptr) {
+    data->default_resources = std::make_unique<playground::render_resources>(PHY03_RESOURCE_ROOT);
+    resources = data->default_resources.get();
+  }
   auto& gpu = data->gpu;
   gpu.instance = painter::create_instance({.app_name = title, .validation = validation});
   const auto surface_result = input::create_window_surface(gpu.instance.instance, window, nullptr, &gpu.surface);
@@ -76,24 +92,40 @@ renderer::renderer(GLFWwindow* window, const std::string& title, const bool vali
   render.create_allocator();
   render.create_command_pool(gpu.device.queues.graphics);
   render.create_descriptor_pool();
-  render.set_startup_graph("phy03_room");
-  auto config = data->resources.prepare(render);
-  if (render.commit_parsed_resources(config) != 0) utils::error{}("{}: could not commit render graph '{}'", title, PHY03_RESOURCE_ROOT);
+  render.set_startup_graph(std::string(graph_name));
+  auto config = resources->prepare(render);
+  if (render.commit_parsed_resources(config) != 0) utils::error{}("{}: could not commit render graph '{}'", title, graph_name);
   render.set_present_mode(painter::physical_device_present_mode::values::mailbox,
                           painter::physical_device_present_mode::values::immediate);
   render.set_surface(gpu.surface, width, height);
   render.resize_viewport(width, height);
   render.populate_constant_default_values();
-  const auto graph = render.find_render_graph("phy03_room");
-  if (graph == painter::invalid_resource_slot) utils::error{}("{}: missing graph 'phy03_room'", title);
+  const auto graph = render.find_render_graph(graph_name);
+  if (graph == painter::invalid_resource_slot) utils::error{}("{}: missing graph '{}'", title, graph_name);
   render.change_render_graph(graph);
   data->context.base = &render;
+  if (use_assets) {
+    data->assets = std::make_unique<painter::assets_base>(gpu.device.device, physical.handle);
+    auto& assets = *data->assets;
+    assets.create_fence();
+    assets.create_allocator(gpu.instance.instance);
+    assets.create_command_buffer(gpu.device.queues.transfer, gpu.device.queues.graphics);
+    assets.set_graphics_base(&render);
+    assets.create_default_texture();
+    data->context.assets = &assets;
+  }
 }
 
 renderer::~renderer() = default;
+painter::graphics_base& renderer::graphics() { return *data->render; }
+painter::assets_base& renderer::assets() {
+  if (!data->assets) utils::error{}("Primitive viewer: no asset context for the default graph");
+  return *data->assets;
+}
 
 bool renderer::draw(const glm::mat4& view, const uint32_t width, const uint32_t height,
-                    const std::span<const vertex> vertices, const uint32_t solid_count) {
+                    const std::span<const vertex> vertices, const uint32_t solid_count,
+                    const std::function<void(painter::graphics_base&)>& upload) {
   if (width == 0 || height == 0) return false;
   auto& render = *data->render;
   if (width != data->width || height != data->height || render.presentable_state_waiting_host_event()) {
@@ -112,6 +144,7 @@ bool renderer::draw(const glm::mat4& view, const uint32_t width, const uint32_t 
   write_buffer(render, "scene_vertices", vertices.data(), vertices.size_bytes());
   write_draw(render, "room_draw", 0, solid_count);
   write_draw(render, "collider_draw", solid_count, uint32_t(vertices.size()) - solid_count);
+  if (upload) upload(render);
   render.update_event();
   data->context.prepare();
   data->context.draw();

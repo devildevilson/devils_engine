@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <initializer_list>
+#include <span>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -21,6 +22,12 @@ namespace devils_engine::playground {
 class render_resources {
 public:
   explicit render_resources(const std::filesystem::path& local, const std::filesystem::path& shared = {},
+                            std::initializer_list<std::string_view> text_directories = {},
+                            std::vector<std::pair<uint32_t, uint32_t>> overlay_charsets = {});
+  explicit render_resources(std::initializer_list<std::filesystem::path> modules,
+                            std::initializer_list<std::string_view> text_directories = {},
+                            std::vector<std::pair<uint32_t, uint32_t>> overlay_charsets = {});
+  explicit render_resources(std::span<const std::filesystem::path> modules,
                             std::initializer_list<std::string_view> text_directories = {},
                             std::vector<std::pair<uint32_t, uint32_t>> overlay_charsets = {});
 

@@ -1,8 +1,11 @@
 #ifndef DEVILS_ENGINE_GN03_VIEWER_H
 #define DEVILS_ENGINE_GN03_VIEWER_H
 
+#include <array>
 #include <cstdint>
+#include <filesystem>
 #include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -10,6 +13,10 @@
 
 #include "devils_engine/playground/world_memory.h"
 #include "devils_engine/playground/chunk_streaming.h"
+#include "devils_engine/playground/free_camera.h"
+
+namespace devils_engine::painter { struct graphics_base; struct assets_base; }
+namespace devils_engine::playground { class render_resources; }
 
 // Окно площадки: свободная камера и геометрия, которая строится вокруг неё.
 //
@@ -46,6 +53,35 @@ struct debug_line {
 // ПОТОКЕ, не чаще, чем камера уходит на `lines_refresh` метров, поэтому может быть дорогим.
 using line_provider = std::function<std::vector<debug_line>(uint64_t seed, glm::dvec3 observer)>;
 
+struct scene_triangle {
+  std::array<glm::dvec3, 3> points; // World metres.
+  uint32_t colour;
+};
+
+struct controlled_view {
+  local_frame eye;
+  float yaw = 0.0f;
+  float pitch = 0.0f;
+  originator::chunk_key stream_centre{};
+  std::vector<scene_triangle> triangles;
+  std::string status;
+  std::string title_suffix;
+  bool draw_chunks = true;
+  bool draw_overlay = true;
+  bool close = false;
+  std::optional<float> lamp;
+  // A controlled camera may request a longer sight line within its streaming window.
+  std::optional<float> fog_distance;
+};
+
+struct viewer_scene {
+  using frame_upload = std::function<void(painter::graphics_base&, const local_frame&, uint32_t width, uint32_t height)>;
+  std::vector<std::filesystem::path> modules;
+  std::string graph;
+  std::function<void()> bind_input;
+  std::function<frame_upload(playground::render_resources&, painter::graphics_base&, painter::assets_base&)> setup;
+};
+
 struct viewer_options {
   std::string window_title = "GN03 — streaming volume";
   std::string overlay_title = "GN03 streaming volume";
@@ -65,6 +101,7 @@ struct viewer_options {
   // где кнопку нажать некому, а именно по нему проверяется «нет ли шва».
   size_t mode = 0;
   bool grid = false;
+  bool initial_overlay = true;
   std::string dump_path;
   // ПОЛЁТ ПО ЗАПИСИ: скорость в метрах в секунду, ноль — камера слушается клавиш. Существует ради
   // одного утверждения, которое иначе проверить нечем: «на ускорении кадры просаживаются». Просадка
@@ -138,6 +175,10 @@ struct viewer_options {
   line_provider lines;
   double lines_refresh = 64.0;
   uint32_t lines_mode = 1;
+  // Optional foreground controller. Input has the same axes as free flight and dt is in seconds.
+  // It owns movement and the streaming centre. Its triangles are small, depth-tested scene geometry.
+  std::function<controlled_view(const playground::camera_motion&, float dt, float aspect)> control;
+  std::optional<viewer_scene> scene;
 };
 
 int run_viewer(const viewer_options& options, const factory_builder& builder);

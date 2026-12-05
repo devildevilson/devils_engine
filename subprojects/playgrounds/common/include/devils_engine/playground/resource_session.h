@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <initializer_list>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 
@@ -17,7 +18,10 @@ public:
   explicit resource_session(const std::filesystem::path& first_module);
 
   void register_text(std::string directory, std::string extensions = "tavl");
-  void parse(std::initializer_list<std::filesystem::path> module_paths);
+  void parse(std::span<const std::filesystem::path> module_paths);
+  void parse(std::initializer_list<std::filesystem::path> module_paths) {
+    parse(std::span<const std::filesystem::path>(module_paths));
+  }
   demiurg::resource_system& registry() noexcept { return registry_; }
   const std::string& text(std::string_view id);
 

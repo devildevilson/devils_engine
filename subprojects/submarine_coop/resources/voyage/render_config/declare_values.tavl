@@ -1,0 +1,16 @@
+// GN03 scene capacities and the cabin world UI packet.
+{ name = viewport, type = screensize }
+{ name = camera_bytes, type = fixed, value = [256, 0, 0] }
+{ name = surface_vertex_bytes, type = fixed, value = [75497472, 0, 0] }
+{ name = chunk_offset_bytes, type = fixed, value = [65536, 0, 0] }
+{ name = prop_instance_bytes, type = fixed, value = [524288, 0, 0] }
+{ name = ui_vertices_bytes, type = fixed, value = [524288, 0, 0] }
+{ name = ui_indices_bytes, type = fixed, value = [131072, 0, 0] }
+{ name = ui_commands_bytes, type = fixed, value = [16384, 0, 0] }
+{ name = line_vertex_bytes, type = fixed, value = [2097152, 0, 0] }
+{ name = deck_ui_transform_bytes, type = fixed, value = [768, 0, 0] }
+{ name = deck_ui_vertex_bytes, type = fixed, value = [262144, 0, 0] }
+{ name = deck_ui_index_bytes, type = fixed, value = [65536, 0, 0] }
+{ name = deck_ui_command_bytes, type = fixed, value = [16384, 0, 0] }
+{ name = deck_sonar_size, type = fixed_2d, value = [512, 512, 1] }
+{ name = deck_sonar_bytes, type = fixed, value = [131216, 0, 0] }

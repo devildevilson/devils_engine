@@ -3,10 +3,12 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <functional>
 #include <memory>
 #include <numbers>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <glm/mat4x4.hpp>
@@ -15,6 +17,12 @@
 #include "simulation.h"
 
 struct GLFWwindow;
+
+namespace devils_engine::painter {
+struct assets_base;
+struct graphics_base;
+}
+namespace devils_engine::playground { class render_resources; }
 
 namespace devils_engine::phy03::primitive_view {
 
@@ -26,12 +34,19 @@ struct vertex {
 class renderer {
 public:
   renderer(GLFWwindow* window, const std::string& title, bool validation);
+  renderer(GLFWwindow* window, const std::string& title, bool validation,
+           playground::render_resources& resources, std::string_view graph);
   ~renderer();
 
   bool draw(const glm::mat4& view, uint32_t width, uint32_t height,
-            std::span<const vertex> vertices, uint32_t solid_count);
+            std::span<const vertex> vertices, uint32_t solid_count,
+            const std::function<void(painter::graphics_base&)>& upload = {});
+  painter::graphics_base& graphics();
+  painter::assets_base& assets();
 
 private:
+  renderer(GLFWwindow* window, const std::string& title, bool validation,
+           playground::render_resources* resources, std::string_view graph);
   struct state;
   std::unique_ptr<state> data;
 };

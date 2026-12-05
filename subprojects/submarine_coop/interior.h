@@ -1,0 +1,83 @@
+#pragma once
+
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string_view>
+
+#include <glm/gtc/quaternion.hpp>
+
+#include "airlock.h"
+#include "frame.h"
+#include "interior_station.h"
+#include "jolt_runtime.h"
+
+namespace submarine_coop::interior {
+
+std::span<const fixture> fixtures();
+
+struct actor_pose {
+  glm::vec3 feet;
+  glm::vec3 velocity;
+  float heading;
+  float pitch;
+};
+
+// One player's input for a tick. The cabin reads the body fields (movement, look, use and leave);
+// the console turns the pointer fields into commands.
+struct actor_input {
+  float forward = 0;
+  float right = 0;
+  float turn_delta = 0; // Radians, positive to starboard.
+  float pitch_delta = 0;
+  bool use = false;
+  bool leave = false;
+  glm::vec2 cursor_delta{0};
+  bool primary = false;
+  bool primary_held = false;
+  bool repair = false;
+  bool aim_held = false;
+  bool optic_back = false;
+};
+
+// The local cabin as the simulation publishes it. The boat's equipment and the crew member are separate
+// sections: the equipment belongs to the boat, the crew section to one player.
+struct cabin_state {
+  uint64_t tick = 0;
+  ship_state ship;
+  crew_state crew;
+  glm::vec3 cargo_centre{0};
+  glm::quat cargo_rotation{1, 0, 0, 0};
+  glm::vec3 cargo_velocity{0};
+  cabin_motion motion;
+
+  helm command() const { return steer(ship, motion); }
+};
+
+glm::vec3 cargo_half_extent();
+
+class cabin {
+public:
+  explicit cabin(const jolt_runtime&, const cabin_motion& initial = {}, float cargo_friction = .62f);
+  ~cabin();
+
+  // Commands come from the console of the crew member and are checked here against the reachable post.
+  void step(const actor_input& input, std::span<const command> commands = {}, const cabin_motion& motion = {});
+  // Valid commands of the last step that the owner of the hull carries out, such as the docking clamp.
+  std::span<const command> outside() const noexcept;
+  void show_dock(dock_panel);
+  void mark_port(glm::dvec3 position);
+  void secure_helm();
+  void update_hatch(bool open);
+  actor_pose actor() const;
+  void leave_actor();
+  void board_actor(const actor_pose&);
+  const cabin_state& state() const noexcept;
+
+private:
+  struct world;
+  std::unique_ptr<world> world_;
+};
+
+}
