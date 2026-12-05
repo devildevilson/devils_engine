@@ -6,6 +6,7 @@
 #include <functional>
 #include <memory>
 #include <numbers>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -14,6 +15,7 @@
 #include <glm/mat4x4.hpp>
 #include <glm/vec4.hpp>
 
+#include "devils_engine/painter/frame_readback.h"
 #include "simulation.h"
 
 struct GLFWwindow;
@@ -43,6 +45,13 @@ public:
             const std::function<void(painter::graphics_base&)>& upload = {});
   painter::graphics_base& graphics();
   painter::assets_base& assets();
+
+  // Frame capture with painter::frame_readback. The graph declares it with a pass on the frame_capture counter
+  // that copies an 8-bit image capture_color into the readback buffer frame_readback. false: the graph has no
+  // capture or one is already in progress.
+  bool request_capture();
+  // The captured frame once its copy has finished, a few draws after the request.
+  std::optional<painter::captured_frame> take_capture();
 
 private:
   renderer(GLFWwindow* window, const std::string& title, bool validation,

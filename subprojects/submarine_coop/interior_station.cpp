@@ -13,16 +13,16 @@
 namespace submarine_coop::interior {
 namespace {
 const std::array workstations{
-  surface{station_id::captain, {3.218f, 1.960f, -1.28f}, {0, 0, 2.27f}, {0, -.85f, 0}},
-  surface{station_id::breaker, {-1.751f, 2.00f, .95f}, {0, 0, .78f}, {0, -.74f, 0}},
-  surface{station_id::status, {-1.610f, 1.745f, -1.51f}, {0, 0, .34f}, {0, -.21f, 0}},
-  surface{station_id::rail, {-1.655f, 1.25f, .70f}, {0, 0, .22f}, {0, -.19f, 0}},
-  surface{station_id::radio, {.30f, 1.85f, 1.724f}, {-.72f, 0, 0}, {0, -.40f, 0}},
-  surface{station_id::locker, {2.15f, 1.78f, -1.720f}, {1.04f, 0, 0}, {0, -.66f, 0}},
-  surface{station_id::optics, {2.23f, 2.18f, 1.34f}, {-1.52f, 0, 0}, {0, -1.14f, 0}},
-  surface{station_id::engineering, {-3.43f, 1.96f, -1.72f}, {.89f, 0, 0}, {0, -.49f, 0}},
-  surface{station_id::airlock, {airlock::x + airlock::half_width, 2.47f, 1.72f},
-          {-2 * airlock::half_width, 0, 0}, {0, -.27f, 0}}
+  surface{{{3.218f, 1.960f, -1.28f}, {0, 0, 2.27f}, {0, -.85f, 0}}, station_id::captain},
+  surface{{{-1.751f, 2.00f, .95f}, {0, 0, .78f}, {0, -.74f, 0}}, station_id::breaker},
+  surface{{{-1.610f, 1.745f, -1.51f}, {0, 0, .34f}, {0, -.21f, 0}}, station_id::status},
+  surface{{{-1.655f, 1.25f, .70f}, {0, 0, .22f}, {0, -.19f, 0}}, station_id::rail},
+  surface{{{.30f, 1.85f, 1.724f}, {-.72f, 0, 0}, {0, -.40f, 0}}, station_id::radio},
+  surface{{{2.15f, 1.78f, -1.720f}, {1.04f, 0, 0}, {0, -.66f, 0}}, station_id::locker},
+  surface{{{2.23f, 2.18f, 1.34f}, {-1.52f, 0, 0}, {0, -1.14f, 0}}, station_id::optics},
+  surface{{{-3.43f, 1.96f, -1.72f}, {.89f, 0, 0}, {0, -.49f, 0}}, station_id::engineering},
+  surface{{{airlock::x + airlock::half_width, 2.47f, 1.72f}, {-2 * airlock::half_width, 0, 0}, {0, -.27f, 0}},
+          station_id::airlock}
 };
 
 constexpr glm::vec2 sonar_origin(const sonar_view view) {
@@ -34,22 +34,6 @@ constexpr glm::vec2 sonar_origin(const sonar_view view) {
 double sonar_height_offset(const float y, const float range) {
   const auto area = layout::sonar_profile;
   return double((sonar_origin(sonar_view::profile).y - (y - area.y) / area.h) * range);
-}
-
-glm::vec3 surface::point(const glm::vec2 uv) const { return top_left + across * uv.x + down * uv.y; }
-glm::vec3 surface::normal() const { return glm::normalize(glm::cross(down, across)); }
-
-std::optional<float> surface::distance(const glm::vec3 eye, const glm::vec3 direction) const {
-  const auto outward = normal();
-  const float incidence = glm::dot(outward, direction);
-  if (incidence >= -.001f) return std::nullopt;
-  const float t = glm::dot(top_left - eye, outward) / incidence;
-  if (t <= 0) return std::nullopt;
-  const auto from_corner = eye + direction * t - top_left;
-  const float u = glm::dot(from_corner, across) / glm::dot(across, across);
-  const float v = glm::dot(from_corner, down) / glm::dot(down, down);
-  if (u < 0 || u > 1 || v < 0 || v > 1) return std::nullopt;
-  return t;
 }
 
 std::span<const surface> stations() { return workstations; }

@@ -13,6 +13,7 @@
 
 #include "devils_engine/input/core.h"
 #include "devils_engine/input/events.h"
+#include "devils_engine/painter/image_file.h"
 #include "devils_engine/playground/cli.h"
 #include "devils_engine/playground/frame_pacer.h"
 #include "devils_engine/playground/render_resources.h"
@@ -131,7 +132,22 @@ private:
   double mouse_x_ = 0, mouse_y_ = 0;
 };
 
-int run(const uint32_t frames, const bool validation, const std::string_view replay_mode, const uint32_t sonar_hz) {
+struct run_options {
+  uint32_t frames = 0;
+  bool validation = false;
+  std::string replay;
+  uint32_t sonar_hz = default_sonar_hz;
+  // Captured after the last frame; the simulation and the camera stand still until the copy arrives.
+  std::string screenshot;
+  // One simulation tick per frame instead of wall-clock time, so a frame number names the same state every run.
+  bool fixed_step = false;
+};
+
+int run(const run_options& options) {
+  const auto frames = options.frames;
+  const bool validation = options.validation;
+  const std::string_view replay_mode = options.replay;
+  const auto sonar_hz = options.sonar_hz;
   input::init input_runtime(&input_error);
   std::unique_ptr<GLFWwindow, decltype(&input::destroy)> window(
       input::create_window(1200, 740, "Submarine | interior"), &input::destroy);
@@ -161,10 +177,12 @@ int run(const uint32_t frames, const bool validation, const std::string_view rep
   double accumulator = 0;
   actor_input pending;
   uint32_t drawn = 0;
+  bool capture_requested = false;
   while (!input::should_close(window.get())) {
     input::poll_events();
     const auto now = std::chrono::steady_clock::now();
-    const double dt = std::clamp(std::chrono::duration<double>(now - previous).count(), 0.0, .10);
+    const double measured = std::clamp(std::chrono::duration<double>(now - previous).count(), 0.0, .10);
+    const double dt = capture_requested ? 0.0 : options.fixed_step ? tick_seconds : measured;
     previous = now;
     input::events::update(size_t(dt * 1'000'000));
     const bool escape = keyboard.once(action::exit);
@@ -229,7 +247,20 @@ int run(const uint32_t frames, const bool validation, const std::string_view rep
         input::set_window_title(window.get(), std::format("Submarine | {} | {} | {:.1f} m/s",
           prompt, phase_label(drive.phase()), state.motion.forward_speed));
       }
-      if (++drawn == frames) break;
+      if (capture_requested) {
+        if (auto frame = renderer.take_capture()) {
+          const auto saved = devils_engine::painter::write_image_file(
+            options.screenshot, {frame->width, frame->height, frame->bgra, frame->pixels});
+          if (!saved) error{}("submarine_coop interior: screenshot '{}': {}", options.screenshot, saved.error());
+          std::cout << std::format("submarine_coop interior: wrote {}x{} screenshot to '{}'\n", frame->width,
+                                   frame->height, options.screenshot);
+          break;
+        }
+      } else if (++drawn == frames) {
+        if (options.screenshot.empty()) break;
+        if (!renderer.request_capture()) error{}("submarine_coop interior: the render graph cannot capture a frame");
+        capture_requested = true;
+      }
     }
     pacer.wait();
   }
@@ -249,19 +280,19 @@ int run(const uint32_t frames, const bool validation, const std::string_view rep
 
 int main(int argc, char** argv) {
   try {
-    bool validation = false;
-    uint32_t frames = 0;
-    uint32_t sonar_hz = submarine_coop::interior::default_sonar_hz;
-    std::string replay;
+    submarine_coop::interior::run_options options;
     CLI::App app{"Submarine test compartment with a physical actor, cargo and helm"};
-    app.add_flag("--validation", validation, "Enable Vulkan validation");
-    app.add_option("--frames", frames, "Frame limit");
-    app.add_option("--sonar-hz", sonar_hz, "Captain's sonar picture refresh rate")
+    app.add_flag("--validation", options.validation, "Enable Vulkan validation");
+    app.add_option("--frames", options.frames, "Frame limit");
+    app.add_option("--sonar-hz", options.sonar_hz, "Captain's sonar picture refresh rate")
       ->check(CLI::Range(1u, submarine_coop::interior::max_sonar_hz));
-    app.add_option("--replay", replay, "Run a helm, repair, braking, or optics demonstration")
+    app.add_option("--replay", options.replay, "Run a helm, repair, braking, or optics demonstration")
       ->check(CLI::IsMember({"panel", "repair", "brake", "optics"}));
+    app.add_option("--screenshot", options.screenshot, "Write the frame after --frames to this image (.png, .ppm, .avif)");
+    app.add_flag("--fixed-step", options.fixed_step, "Advance one simulation tick per frame");
     if (const auto code = devils_engine::playground::parse_cli(app, argc, argv)) return *code;
-    return submarine_coop::interior::run(frames, validation, replay, sonar_hz);
+    if (!options.screenshot.empty() && options.frames == 0) options.frames = 1;
+    return submarine_coop::interior::run(options);
   } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';
     return 1;

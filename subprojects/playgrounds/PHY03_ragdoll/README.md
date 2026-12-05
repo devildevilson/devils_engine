@@ -84,6 +84,11 @@ ctest --test-dir build-release -R '^PHY03_ragdoll_verify$' --output-on-failure
 CTest сравнивает её на каждом тике при 30, 60 и 144 Гц в пределах одной сборки.
 `--frames=N` ограничивает число кадров просмотрщика для короткой проверки.
 
+Общий просмотрщик `primitive_view.h` (его берут PHY04 и `submarine_coop`) умеет снимок кадра
+через `painter::frame_readback`: `request_capture()` / `take_capture()`. Снимок работает, если
+граф потребителя объявил картинку `capture_color` и условные проходы копирования — так сделано
+в отсеке `submarine_coop`. В графе PHY03 их нет, и `request_capture()` возвращает `false`.
+
 ## Границы симуляции
 
 - Физика работает на вызывающем потоке с фиксированным шагом 60 Гц. В `aesthetics` лежат

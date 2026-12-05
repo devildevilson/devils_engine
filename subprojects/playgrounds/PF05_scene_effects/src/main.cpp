@@ -1406,14 +1406,7 @@ int main(int argc, char** argv) {
         world_ui_windows[i].visible = world_ui_enabled && (!world_ui_occlusion_fixture || i == 0);
         world_ui_windows[i].selected = world_ui_windows[i].id == selected_world_ui_id;
       }
-      if (!world_ui.build(
-            world_ui_windows,
-            camera_data.view_projection,
-            camera_data.view,
-            pending_width,
-            pending_height)) {
-        utils::warn("PF05 native Nuklear world UI conversion failed");
-      }
+      world_ui.build(world_ui_windows, camera_data.view_projection, pending_width, pending_height);
       const bool selection_clicked =
         world_ui_interaction_enabled &&
         input::events::check_event("world_ui_select", input::event_state::click_mask);
@@ -1429,14 +1422,7 @@ int main(int argc, char** argv) {
           candidate.selected = candidate.id == selected_world_ui_id;
         }
         // Selection changes panel styling, so reconvert only on the click frame; normal frames remain one convert.
-        if (!world_ui.build(
-              world_ui_windows,
-              camera_data.view_projection,
-              camera_data.view,
-              pending_width,
-              pending_height)) {
-          utils::warn("PF05 native Nuklear world UI selection conversion failed");
-        }
+        world_ui.build(world_ui_windows, camera_data.view_projection, pending_width, pending_height);
       }
       write_world_ui_buffers(base, world_ui);
       const std::array<std::string, 14> details{

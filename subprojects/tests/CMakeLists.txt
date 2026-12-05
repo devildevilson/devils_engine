@@ -295,6 +295,9 @@ target_compile_definitions(painter_shader_prepare_test PRIVATE
   PAINTER_TEST_CONFIG_ROOT="${CMAKE_CURRENT_LIST_DIR}/test_render_config/"
 )
 
+devils_add_doctest(visage_world_ui_test visage_world_ui_test.cpp)
+target_link_libraries(visage_world_ui_test PRIVATE devils_engine::visage devils_engine::utils)
+
 devils_add_doctest(painter_atlas_layout_test painter_atlas_layout_test.cpp)
 target_link_libraries(painter_atlas_layout_test PRIVATE devils_engine::painter)
 

@@ -1,6 +1,6 @@
 {
   name = deck_ui_material
-  shaders = { vertex = "deck_ui.vert.glsl", fragment = "deck_ui.frag.glsl" }
+  shaders = { vertex = "world_ui.vert.glsl", fragment = "deck_ui.frag.glsl" }
   depth = { test = true, write = false, compare = greater_or_equal }
   raster = { cull = none, front_face = cw, polygon = fill, line_width = 1.0 }
 }

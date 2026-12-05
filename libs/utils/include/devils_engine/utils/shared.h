@@ -18,13 +18,16 @@ using uint = uint32_t;
 using vec4 = glm::vec4;
 using vec3 = glm::vec3;
 using vec2 = glm::vec2;
+using mat4 = glm::mat4;
 
 using glm::abs;
+using glm::clamp;
 using glm::dot;
 using glm::floatBitsToUint;
 using glm::max;
 using glm::min;
 using glm::packUnorm4x8;
+using glm::smoothstep;
 using glm::uintBitsToFloat;
 using glm::unpackUnorm4x8;
 
@@ -163,6 +166,64 @@ INLINE vec4 cubic_bezier_derivative(const vec4 p1, const vec4 p2, const vec4 p3,
   return float(3.0) * inv_t * inv_t * (p2 - p1) +
          float(6.0) * inv_t * t * (p3 - p2) +
          float(3.0) * t * t * (p4 - p3);
+}
+
+// Окна интерфейса в мире (visage/world_ui.h). Nuklear рисует окно в локальных пикселях от левого
+// верхнего угла, вершина несёт номер окна, а запись окна говорит, куда это окно поставить:
+//   surface — на поверхность в мире: экран поста, табличка;
+//   screen  — в прямоугольник вьюпорта по центру: полноэкранный пульт;
+//   anchor  — над точкой мира: подпись над объектом. Размер следует перспективе
+//             reference_distance / depth, зажат в [min_scale, max_scale], после fade_start окно
+//             гаснет к fade_end. Глубина берётся из clip.w, поэтому проекция должна быть
+//             перспективной; окно сохраняет глубину якоря.
+// Одна и та же функция считает вершину в шейдере и прямоугольник окна для выбора мышью на CPU.
+const uint world_ui_mode_surface = 0u;
+const uint world_ui_mode_screen = 1u;
+const uint world_ui_mode_anchor = 2u;
+
+struct world_ui_transform {
+  vec4 origin_mode;  // xyz: левый верхний угол поверхности или якорь; w: режим
+  vec4 across_width; // surface: across.xyz | screen: половины вьюпорта в NDC (xy) | anchor: смещение окна
+                     // в пикселях при масштабе 1 (xy), fade_start, fade_end. w у surface и screen — ширина окна, px
+  vec4 down_height;  // surface: down.xyz | anchor: reference_distance, min_scale, max_scale.
+                     // w у surface и screen — высота окна, px
+  vec4 viewport;     // anchor: размер вьюпорта (xy) и окна (zw) в пикселях
+};
+
+INLINE uint world_ui_mode_of(const world_ui_transform window) {
+  return uint(window.origin_mode.w + float(0.5));
+}
+
+INLINE float world_ui_anchor_scale(const world_ui_transform window, const float depth) {
+  return clamp(window.down_height.x / max(depth, float(0.0001)), window.down_height.y, window.down_height.z);
+}
+
+INLINE float world_ui_anchor_fade(const world_ui_transform window, const float depth) {
+  return float(1.0) - smoothstep(window.across_width.z, window.across_width.w, depth);
+}
+
+// Clip-позиция вершины окна по её локальным пикселям. fade = 0 — окно скрыто, вершина вынесена за клип.
+INLINE vec4 world_ui_clip_position(const world_ui_transform window, const vec2 local_px, const mat4 view_projection,
+                                   INOUT(float) fade) {
+  const uint mode = world_ui_mode_of(window);
+  fade = float(1.0);
+  if (mode == world_ui_mode_screen) {
+    const vec2 size = vec2(window.across_width.w, window.down_height.w);
+    const vec2 ndc = (local_px / size * float(2.0) - float(1.0)) * vec2(window.across_width.x, window.across_width.y);
+    return vec4(ndc.x, ndc.y, float(1.0), float(1.0));
+  }
+  if (mode == world_ui_mode_anchor) {
+    const vec4 anchor = view_projection * vec4(vec3(window.origin_mode), float(1.0));
+    fade = anchor.w > float(0.0) ? world_ui_anchor_fade(window, anchor.w) : float(0.0);
+    if (fade <= float(0.0)) return vec4(float(2.0), float(2.0), float(2.0), float(1.0));
+    const vec2 pixel = (local_px + vec2(window.across_width.x, window.across_width.y)) *
+                       world_ui_anchor_scale(window, anchor.w);
+    const vec2 offset = pixel / vec2(window.viewport.x, window.viewport.y) * float(2.0) * anchor.w;
+    return vec4(anchor.x + offset.x, anchor.y + offset.y, anchor.z, anchor.w);
+  }
+  const vec2 uv = local_px / vec2(window.across_width.w, window.down_height.w);
+  const vec3 world = vec3(window.origin_mode) + uv.x * vec3(window.across_width) + uv.y * vec3(window.down_height);
+  return view_projection * vec4(world, float(1.0));
 }
 
 #ifdef __cplusplus

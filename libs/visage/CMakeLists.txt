@@ -15,6 +15,7 @@ set(SRC_LIST
   src/visage/system.cpp
   src/visage/font_atlas_packer.cpp
   src/visage/font_resource.cpp
+  src/visage/world_ui.cpp
 )
 
 set(HDR_LIST
@@ -24,6 +25,7 @@ set(HDR_LIST
   include/devils_engine/visage/system.h
   include/devils_engine/visage/font_atlas_packer.h
   include/devils_engine/visage/font_resource.h
+  include/devils_engine/visage/world_ui.h
 )
 
 add_library(devils_visage ${SRC_LIST} ${HDR_LIST})

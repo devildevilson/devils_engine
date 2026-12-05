@@ -109,6 +109,7 @@ set(HDR_LIST
   include/devils_engine/utils/event_dispatcher.h
   include/devils_engine/utils/event_consumer.h
   include/devils_engine/utils/shared.h
+  include/devils_engine/utils/world_surface.h
   include/devils_engine/utils/kd_tree.h
  "include/devils_engine/utils/string_id.h")
 

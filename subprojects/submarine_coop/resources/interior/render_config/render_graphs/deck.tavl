@@ -18,6 +18,18 @@
       steps = [ draw_room, draw_colliders, draw_deck_ui ]
     },
     {
+      name = capture_blit
+      counter = frame_capture
+      subpasses = [ { scene_color = (transfer_src, store), capture_color = (transfer_dst, store) } ]
+      steps = [ blit_frame_to_capture ]
+    },
+    {
+      name = capture
+      counter = frame_capture
+      subpasses = [ { capture_color = (transfer_src, store), frame_readback = (transfer_dst, store) } ]
+      steps = [ copy_frame_to_readback ]
+    },
+    {
       name = deck_present
       wait_for = [ swapchain_image ]
       subpasses = [

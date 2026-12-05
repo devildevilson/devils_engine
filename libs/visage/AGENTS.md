@@ -2,7 +2,8 @@
 
 Lua/Nuklear UI host и render output. `system.h`/`src/visage/system.cpp` — state/env/frame;
 `budget.h` — ограничения; `font_resource.h`, `font_atlas_packer.h`, `font.h` — fonts;
-`render_output.h` — draw data. Nuklear bindings живут отдельно в libs/bindings.
+`render_output.h` — draw data; `world_ui.h`/`src/visage/world_ui.cpp` — окна в мире (экраны постов,
+подписи над объектами) в собственном native nk_context. Nuklear bindings живут отдельно в libs/bindings.
 
 Общие правила — [корневой AGENTS.md](../../AGENTS.md). Подробное устройство —
 [README.md](README.md).
@@ -19,13 +20,20 @@ Lua/Nuklear UI host и render output. `system.h`/`src/visage/system.cpp` — sta
 - Nuklear bindings имеют global context ограничения: перед multi-context работой сначала проверить
   все обращения nk_context и consumer lifetime. Не обещать независимые UI states по одному env.
 
+- World UI: один `nk_convert` на все окна кадра, номер окна запекается в вершину из command userdata.
+  Фон окна Nuklear прозрачен (он выпускается в `nk_begin` до назначения userdata), видимую панель
+  рисует потребитель. Вершина общая двум окнам или nk_convert отказал — `utils::error`.
+  Запись окна и формула размещения — `utils/shared.h`; шейдер вершин — у потребителя
+  (площадки: `subprojects/playgrounds/common/resources/shaders/world_ui.vert.glsl`).
+
 ## Проверка
 
 Public headers: `devils_public_headers`; `public_link_visage` линкует только
 `devils_engine::visage` и проверяет его usage requirements без aggregate target.
 
 Бюджеты/host проверяются через `simul_lifecycle_test` и профильные consumer smokes;
-font/asset preparation — `painter_shader_prepare_test`. Отдельного функционального UI test executable сейчас нет.
+font/asset preparation — `painter_shader_prepare_test`. World UI без Vulkan — `visage_world_ui_test`;
+другого функционального UI test executable сейчас нет.
 Изменение nk output/шрифтов требует визуального прогона UI; наличие headless tests его не заменяет.
 
 Собирать из корня: `cmake --build build-release --target <test_target> -j 8`, затем

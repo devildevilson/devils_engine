@@ -126,8 +126,13 @@ cmake --build build-release --target submarine_coop_interior -j 8
 [совмещённом запуске](#плавание-с-рабочим-отсеком). Стенд также позволяет
 подставить учебную отметку с радио кнопкой `RADIO MARK`.
 
-Экраны капитана, сводки, радио и склада — окна Nuklear в мире с отрисовкой по
-примеру PF05. Камера подбирает расстояние по габаритам рабочего места.
+Экраны капитана, сводки, радио и склада — окна Nuklear в мире через движковый
+`visage::world_ui_batch`: все экраны кадра проходят один `nk_convert`, номер окна лежит в
+вершине, запись окна ставит его на поверхность поста или во весь экран пульта. Пост —
+`utils::world_surface` (`interior_station.h`): тот же прямоугольник даёт луч прицела и
+положение экрана. Шейдер вершин — общий `world_ui.vert.glsl` площадок, фрагментный
+`deck_ui.frag.glsl` остаётся своим из-за сонаров. Камера подбирает расстояние по габаритам
+рабочего места.
 
 | Ввод | Действие |
 | --- | --- |
@@ -177,6 +182,16 @@ timeout 30s ./build-release/subprojects/submarine_coop/bin/submarine_coop_interi
 timeout 30s ./build-release/subprojects/submarine_coop/bin/submarine_coop_interior --frames=480 --replay=repair --validation
 timeout 30s ./build-release/subprojects/submarine_coop/bin/submarine_coop_interior --frames=510 --replay=optics --validation
 timeout 30s ./build-release/subprojects/submarine_coop/bin/submarine_coop_interior --frames=500 --replay=brake --validation
+```
+
+Снимок кадра делает инструмент движка `painter::frame_readback`: `--screenshot=<файл.png>`
+дописывает после последнего кадра ещё один, копирует его из графа в буфер чтения и пишет файл.
+`--fixed-step` шагает кадр ровно на тик, чтобы replay давал один и тот же снимок независимо от
+скорости машины. Проходы `capture_blit` и `capture` в `render_graphs/deck.tavl` работают только
+в кадрах, где продвигается счётчик `frame_capture`.
+
+```sh
+./build-release/subprojects/submarine_coop/bin/submarine_coop_interior --replay=panel --fixed-step --frames=520 --validation --screenshot=panel.png
 ```
 
 `panel` проходит к пульту через отсек с грузом, выбирает отметку на сонаре,

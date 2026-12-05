@@ -14,6 +14,7 @@
 #include <glm/vec4.hpp>
 
 #include "devils_engine/visage/render_output.h"
+#include "devils_engine/visage/world_ui.h"
 
 namespace devils_engine::visage {
 struct font_t;
@@ -55,21 +56,11 @@ struct world_ui_style {
   uint32_t max_images = 3;
 };
 
-struct world_ui_vertex {
-  float position[2];
-  float uv[2];
-  uint32_t color;
-  uint32_t window_id;
-};
-static_assert(sizeof(world_ui_vertex) == 24);
+using world_ui_vertex = visage::world_ui_vertex;
+using world_ui_transform = visage::world_ui_transform;
 
-struct alignas(16) world_ui_transform {
-  glm::vec4 anchor_fade_end;
-  glm::vec4 pixel_offset_size;
-  glm::vec4 distance_policy;
-};
-static_assert(sizeof(world_ui_transform) == 48);
-
+// Project-owned layout of the PF05 status windows over the engine batch: one Nuklear context, one convert and
+// the anchor placement shared with the shader through utils/shared.h.
 class world_ui_builder {
 public:
   world_ui_builder(const visage::font_t& font, world_ui_style style = {});
@@ -79,10 +70,9 @@ public:
   world_ui_builder(const world_ui_builder&) = delete;
   world_ui_builder& operator=(const world_ui_builder&) = delete;
 
-  bool build(
+  void build(
     std::span<const world_ui_window> windows,
     const glm::mat4& view_projection,
-    const glm::mat4& view,
     uint32_t viewport_width,
     uint32_t viewport_height);
   std::optional<size_t> hit_test(glm::vec2 cursor_px) const noexcept;

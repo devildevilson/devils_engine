@@ -10,19 +10,14 @@
 #include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
 
+#include "devils_engine/utils/world_surface.h"
 #include "ship.h"
 
 namespace submarine_coop::interior {
 
-struct surface {
-  station_id id;
-  glm::vec3 top_left;
-  glm::vec3 across;
-  glm::vec3 down;
-
-  glm::vec3 point(glm::vec2 uv) const;
-  glm::vec3 normal() const;
-  std::optional<float> distance(glm::vec3 eye, glm::vec3 direction) const;
+// A post's working face: the engine surface (point, normal, ray hit with uv) and the post it belongs to.
+struct surface : devils_engine::utils::world_surface {
+  station_id id = station_id::none;
 };
 
 std::span<const surface> stations();

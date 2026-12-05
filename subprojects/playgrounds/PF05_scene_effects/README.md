@@ -284,23 +284,26 @@ Fixed-camera rail без decals/particles различает настройки 
 размер окна, font size `18 px`, отступ от anchor и лимиты. Текущий fixture передаёт массив трёх окон за кадр:
 две строки состояния, health bar с green/amber/red policy и одну-две картинки из обычного bindless UI descriptor.
 
-Все N окон вызывают Nuklear, а затем проходят ОДИН `nk_convert`. Стандартная 20-byte UI vertex расширяется одним
-`uint window_id`; id берётся из command userdata и запекается в индексируемые этой командой вершины. Raw pointer на
-матрицу намеренно не переживает convert/upload: GPU получает маленький id, а отдельный SSBO хранит по 48 bytes на
-окно — `{world anchor, fade end}`, `{pixel offset, size}` и distance policy. Поэтому texture/font по-прежнему создают обычные draw
-commands, но матрица не размножает render calls. Fixture сейчас даёт 722 vertices и 15 texture/solid commands для
-трёх окон.
+Все N окон вызывают Nuklear, а затем проходят ОДИН `nk_convert`. С 2026-12-05 этот путь живёт в движке —
+`visage::world_ui_batch` (`libs/visage/include/devils_engine/visage/world_ui.h`); площадка оставила себе только
+содержимое окна, стиль и выбор. Стандартная 20-byte UI vertex расширяется одним `uint window`; номер берётся из
+command userdata и запекается в индексируемые этой командой вершины, позиция вершины — локальные пиксели окна.
+Raw pointer на матрицу намеренно не переживает convert/upload: GPU получает маленький номер, а отдельный SSBO хранит
+по 64 bytes на окно — `utils::shared::world_ui_transform` в режиме anchor: якорь, pixel offset, distance/fade policy,
+вьюпорт и размер окна. Поэтому texture/font по-прежнему создают обычные draw commands, но матрица не размножает
+render calls. На момент среза (2026-08) fixture давала 722 vertices и 15 texture/solid commands для трёх окон.
 
 У Nuklear обнаружилась важная тонкость: автоматический background создаётся внутри `nk_begin`, до того как функция
 возвращает current window, и соседние solid primitives могут слиться под userdata предыдущего окна. Поэтому implicit
 background прозрачен, а видимая panel/background border рисуется сразу после `nk_begin` уже с правильным userdata.
 Иначе следующая панель появлялась второй раз со сдвигом ровно на шаг virtual layout.
 
-Vertex shader проецирует anchor обычной camera VP и прибавляет local pixel offset к `clip.xy`, умножая его на
-`clip.w`. Но размер теперь не строго постоянный: `scale = clamp(reference_distance / view_depth, min, max)` сочетает
+Vertex shader — общий `playgrounds/common/resources/shaders/world_ui.vert.glsl`, формулу считает
+`world_ui_clip_position` из `utils/shared.h`. Он проецирует anchor обычной camera VP и прибавляет local pixel offset
+к `clip.xy`, умножая его на `clip.w`; глубиной служит тот же `clip.w`, поэтому нужна перспективная проекция. Но размер теперь не строго постоянный: `scale = clamp(reference_distance / view_depth, min, max)` сочетает
 поведение spherical/world-size и screen-size billboard. При текущей policy reference = `5.5 m`, clamp =
 `0.45..1.35`; близкое окно растёт вместе с объектом, дальнее уменьшается, но оба остаются читаемыми. После `13 m`
-alpha плавно уходит в ноль к `16 m`. CPU использует ту же проекцию и scale для hit rectangle, а при overlap выбирает
+alpha плавно уходит в ноль к `16 m`. CPU (`visage::project_window`) использует ту же функцию для hit rectangle, а при overlap выбирает
 окно с минимальным view depth. Stable строковый `window.id` остаётся gameplay identity, тогда как плотный индекс
 нужен только GPU batch. В fixture ids обратно связаны с двумя box instances и sphere: selection слегка сдвигает
 материал объекта к cyan, а выбранное окно получает более светлые panel и border.
@@ -317,6 +320,10 @@ pixel-equivalent в общем crop панели и объекта. Отдель
 в scene crop (`AE=0`), то есть window действительно проходит world depth, а не только визуально лежит рядом.
 Полный кадр с particles/weather проходит Vulkan validation чисто.
 
+Переезд на движковый пакет (2026-12-05) проверен побитно: дампы до и после совпали для обычного кадра и для
+`--world-ui-selected=pf05.sentinel`, а `--no-world-ui` по-прежнему отличается — окна в кадре есть.
+`--validation` чист.
+
 CPU picking намеренно геометрический: он знает rectangle и порядок anchor depth, но не читает scene depth. Поэтому
 строго запретить клик по полностью закрытой стеной панели сможет только отдельный GPU object-id attachment/readback
 либо общий scene ray query; подменять это PF05-specific collision не стали.
@@ -331,10 +338,14 @@ occlusion-aware picking, DPI/accessibility policy и внешний parser дл�
 Сейчас уже доказаны существующие общие контракты Painter: один `draw_ui` stream умеет обслуживать N transformed
 окон, bindless solid/MSDF/image path переиспользуется без нового вида draw command, а mouse buttons проходят через обычный `input::events`. Их расширять специально под PF05 не требуется.
 
-Следующие кандидаты на перенос требуют второго consumer, чтобы не зацементировать форму лаборатории:
+Перенесено 2026-12-05, когда вторым потребителем стали экраны постов `subprojects/submarine_coop`:
 
-- чистая функция `project_world_ui(anchor, view, projection, viewport, distance_policy)`, возвращающая clip anchor, scale/fade и hit rectangle; CPU и shader должны иметь один проверяемый математический контракт;
-- общий native-Nuklear converter, который сохраняет command userdata в дополнительном vertex payload и делает один convert для нескольких поверхностей;
+- единая формула размещения `world_ui_clip_position` (`utils/shared.h`) для шейдера и CPU, `visage::place_above` и
+  `visage::project_window` для hit rectangle; тот же контракт закрывает поверхность в мире и прямоугольник экрана;
+- `visage::world_ui_batch` — native-Nuklear converter с номером окна в вершине и одним convert на все окна.
+
+Остаются кандидатами (нужен потребитель):
+
 - независимая font face/metrics/atlas library вне `visage`, чтобы world text и native UI не зависели от Lua/Nuklear оболочки diagnostic overlay;
 - renderer-wide picking attachment/readback или scene ray query для честного occlusion-aware выбора.
 

@@ -15,8 +15,8 @@ set(submarine_coop_bin_dir "${devils_engine_BINARY_DIR}/subprojects/submarine_co
 set_target_properties(submarine_coop PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${submarine_coop_bin_dir}")
 
 add_library(submarine_coop_interior_model STATIC ship.cpp interior.cpp interior_station.cpp console.cpp interior_demo.cpp sonar.cpp)
-target_link_libraries(submarine_coop_interior_model PUBLIC glm::glm submarine_coop_jolt
-  PRIVATE Jolt::Jolt devils_engine::options devils_engine::utils)
+target_link_libraries(submarine_coop_interior_model PUBLIC glm::glm submarine_coop_jolt devils_engine::utils
+  PRIVATE Jolt::Jolt devils_engine::options)
 
 add_library(submarine_coop_interior_view STATIC interior_scene.cpp interior_screens.cpp interior_models.cpp)
 target_link_libraries(submarine_coop_interior_view PUBLIC submarine_coop_interior_model phy03_primitive_view

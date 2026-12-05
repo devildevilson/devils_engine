@@ -212,9 +212,9 @@ struct cabin::world {
     float nearest = clear_distance(eye, direction, reach_metres);
     station_id found = station_id::none;
     for (const auto& station : stations()) {
-      const auto distance = station.distance(eye, direction);
-      if (distance && *distance <= nearest) {
-        nearest = *distance;
+      const auto hit = station.hit(eye, direction);
+      if (hit && hit->distance <= nearest) {
+        nearest = hit->distance;
         found = station.id;
       }
     }

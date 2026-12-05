@@ -71,6 +71,18 @@ void graphics_ctx::set_gpu_profiler(gpu_timestamp_profiler* profiler) noexcept {
 static_assert(sizeof(VkImageUsageFlags) == 4, "VkImageUsageFlags больше 32 бит — расширить resource::usage_mask");
 static_assert(sizeof(VkBufferUsageFlags) == 4, "VkBufferUsageFlags больше 32 бит — расширить resource::usage_mask");
 
+// ImageView нужен ТОЛЬКО если usage образа поддерживает view (sampled / storage / любой attachment).
+// Образ, который лишь копируют или блитят (TRANSFER_SRC/DST, например снимок кадра для readback),
+// вида не получает: vkCmdCopyImage/vkCmdBlitImage берут сам образ, а создание вида нарушает спеку
+// (VUID-VkImageViewCreateInfo-image-04441). subresourceRange сохраняется всё равно — по нему ставятся барьеры.
+static bool image_usage_needs_view(const uint32_t usage_mask) {
+  constexpr vk::ImageUsageFlags view_capable_usage =
+    vk::ImageUsageFlagBits::eSampled | vk::ImageUsageFlagBits::eStorage |
+    vk::ImageUsageFlagBits::eColorAttachment | vk::ImageUsageFlagBits::eDepthStencilAttachment |
+    vk::ImageUsageFlagBits::eInputAttachment | vk::ImageUsageFlagBits::eTransientAttachment;
+  return bool(static_cast<vk::ImageUsageFlags>(usage_mask) & view_capable_usage);
+}
+
 static size_t buffer_suballocation_alignment(const VkPhysicalDevice physical_device, const uint32_t usage_mask) {
   if (physical_device == VK_NULL_HANDLE) {
     return 1;
@@ -961,9 +973,14 @@ void graphics_base::recreate_screensize_resources(const uint32_t, const uint32_t
         ivci.components = vk::ComponentMapping{};
         ivci.subresourceRange = range;
 
+        res.handles[i].subimage = std::bit_cast<subresource_image>(range);
+        if (!image_usage_needs_view(res.usage_mask)) {
+          res.handles[i].view = VK_NULL_HANDLE;
+          res.handles[i].level_views.fill(VK_NULL_HANDLE);
+          continue;
+        }
         res.handles[i].view = dev.createImageView(ivci);
         set_name(device, vk::ImageView(res.handles[i].view), res.name + ".view" + std::to_string(i));
-        res.handles[i].subimage = std::bit_cast<subresource_image>(range);
 
         for (uint32_t level = 0; level < levels; ++level) {
           auto level_info = ivci;
@@ -1657,15 +1674,8 @@ void graphics_base::recreate_swapchain(const uint32_t width, const uint32_t heig
   static_assert(sizeof(VkImage) == sizeof(vk::Image));
   memcpy(swapchain_images.data(), vk_images.data(), sizeof(vk_images[0]) * vk_images.size());
 
-  // ImageView нужен ТОЛЬКО если usage образа поддерживает view (sampled / storage / любой attachment).
-  // Для present-only свопчейна (его лишь блитят в конце) usage = TRANSFER_DST: view не нужен
-  // (vkCmdBlitImage берёт сам образ), а его создание нарушает спеку (VUID-VkImageViewCreateInfo-None-02273
-  // и связанные). subresourceRange всё равно сохраняем — он нужен для барьеров/смены layout образа.
-  constexpr vk::ImageUsageFlags view_capable_usage =
-    vk::ImageUsageFlagBits::eSampled | vk::ImageUsageFlagBits::eStorage |
-    vk::ImageUsageFlagBits::eColorAttachment | vk::ImageUsageFlagBits::eDepthStencilAttachment |
-    vk::ImageUsageFlagBits::eInputAttachment | vk::ImageUsageFlagBits::eTransientAttachment;
-  const bool needs_view = bool(static_cast<vk::ImageUsageFlags>(res.usage_mask) & view_capable_usage);
+  // Present-only свопчейн (его лишь блитят в конце) имеет usage = TRANSFER_DST и вида не получает.
+  const bool needs_view = image_usage_needs_view(res.usage_mask);
 
   vk::ImageSubresourceRange range{};
   range.aspectMask = vk::ImageAspectFlagBits::eColor;
@@ -2296,11 +2306,16 @@ void graphics_base::create_resources() {
         ivci.subresourceRange.baseArrayLayer = volume ? 0 : match.layer_offset + j;
         ivci.subresourceRange.layerCount = 1;
 
+        res.handles[j].subimage = std::bit_cast<subresource_image>(ivci.subresourceRange);
+        if (!image_usage_needs_view(res.usage_mask)) {
+          res.handles[j].view = VK_NULL_HANDLE;
+          res.handles[j].level_views.fill(VK_NULL_HANDLE);
+          continue;
+        }
+
         // Вид на всю цепочку: только он годится для выборки с LOD
         res.handles[j].view = dev.createImageView(ivci);
         set_name(device, vk::ImageView(res.handles[j].view), res.name + ".view" + std::to_string(j));
-
-        res.handles[j].subimage = std::bit_cast<subresource_image>(ivci.subresourceRange);
 
         // Виды на отдельные уровни: storage-картинка и attachment адресуют РОВНО один уровень (у
         // imageLoad/imageStore нет LOD), поэтому цепочке нужен ещё и вид на каждый уровень отдельно.

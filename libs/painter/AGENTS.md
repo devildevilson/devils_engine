@@ -21,6 +21,10 @@ Rendering и GPU assets, цель `devils_engine::painter`. Начинать с 
   (README «Снимки Экрана»); не возвращать отдельную отправку с `waitForFences`. `transfer_dst` —
   запись (`usage::is_write`). Копия картинка ↔ буфер сверяет размер элемента, а не VkFormat. Буфер
   `size = viewport` не делит контейнер. AVIF/PNG/PPM — `image_file.h`, только клиентские цели.
+  Источник снимка — 8-битная картинка; HDR-цель сначала блитят в неё. Если оба пасса условные,
+  промежуточная картинка вращается тем же счётчиком, что и гейт (`swap = frame_capture`, `type`).
+- Вид (`VkImageView`) создаётся только у картинки с usage sampled/storage/attachment; у картинки
+  лишь под copy/blit вида нет (`view` = null, `level_views` пусты), `subimage` для барьеров есть.
 - Compute context — отдельный windowless path; не тянуть window/scene host в compute consumers.
 - Shader include resolution и prepare идут через demiurg. Относительный GLSL include
   разрешается от каталога исходного шейдера. Дисковый кэш проверяет include тем же способом.

@@ -24,6 +24,7 @@
 #include "devils_engine/visage/font_resource.h"
 #include "devils_engine/visage/header.h"
 #include "devils_engine/visage/render_output.h"
+#include "devils_engine/visage/world_ui.h"
 
 #include "console.h"
 #include "sonar.h"
@@ -45,8 +46,6 @@ constexpr uint32_t tile = 0x1f353e;
 constexpr uint32_t selected = 0x355760;
 constexpr float turn = 2 * std::numbers::pi_v<float>;
 constexpr float canvas_height = 240;
-constexpr int max_font_size = 48;
-using font_sizes = std::array<nk_user_font, max_font_size + 1>;
 constexpr std::array<std::string_view, 3> modules{"SWITCH", "RELAY", "TERMINAL"};
 constexpr std::array<std::string_view, 4> faults{"ARC", "BURNT", "FIRE", "OK"};
 constexpr std::array<uint32_t, 4> fault_colours{0x9bdfee, 0xccaa84, 0xff9473, mint};
@@ -57,63 +56,34 @@ int heading_degrees(const float radians) { return (int(std::lround(radians * 360
 
 enum class align { left, centre, right };
 
+// The screens draw in fractions of the window through the engine canvas. The adapter keeps the cabin's rect type
+// and 0xRRGGBB colours.
 struct canvas {
+  visage::world_ui_canvas surface;
   nk_command_buffer* commands;
-  const font_sizes& fonts;
-  float offset;
-  float width;
   bool sonar_ready;
 
-  struct nk_rect pixels(const rect area) const {
-    return nk_rect(offset + area.x * width, area.y * canvas_height, area.w * width, area.h * canvas_height);
-  }
+  canvas(const visage::world_ui_canvas& target, const bool sonar)
+    : surface(target), commands(target.commands()), sonar_ready(sonar) {}
 
-  void fill(const rect area, const uint32_t paint, const float radius = 0) const {
-    const float x = std::clamp(area.x, 0.0f, 1.0f);
-    const float y = std::clamp(area.y, 0.0f, 1.0f);
-    const float w = std::clamp(area.x + area.w, x, 1.0f) - x;
-    const float h = std::clamp(area.y + area.h, y, 1.0f) - y;
-    if (w > 0 && h > 0) nk_fill_rect(commands, pixels({x, y, w, h}), radius, colour(paint));
-  }
-
+  static visage::ui_rect area(const rect value) { return {value.x, value.y, value.w, value.h}; }
+  struct nk_rect pixels(const rect value) const { return surface.pixels(area(value)); }
+  void fill(const rect value, const uint32_t paint, const float radius = 0) const { surface.fill(area(value), colour(paint), radius); }
   void line(const glm::vec2 a, const glm::vec2 b, const uint32_t paint, const float weight = 2) const {
-    nk_stroke_line(commands, offset + a.x * width, a.y * canvas_height,
-                   offset + b.x * width, b.y * canvas_height, weight, colour(paint));
+    surface.line(a, b, colour(paint), weight);
   }
+  void disc(const glm::vec2 centre, const float radius, const uint32_t paint) const { surface.disc(centre, radius, colour(paint)); }
 
-  void disc(const glm::vec2 centre, const float radius, const uint32_t paint) const {
-    const float x = radius / width;
-    const float y = radius / canvas_height;
-    nk_fill_circle(commands, pixels({centre.x - x, centre.y - y, x * 2, y * 2}), colour(paint));
-  }
-
-  void text(const rect area, const std::string_view value, const int preferred, const uint32_t paint = ink,
+  void text(const rect value, const std::string_view label, const int preferred, const uint32_t paint = ink,
             const align where = align::left, const float padding = 4) const {
-    if (value.empty()) return;
-    auto cell = pixels(area);
-    cell.x += padding;
-    cell.w -= 2 * padding;
-    if (cell.w <= 2 || cell.h <= 4) return;
-    const auto& base = fonts[size_t(preferred)];
-    const int count = int(value.size());
-    const float width_at_base = base.width(base.userdata, base.height, value.data(), count);
-    // Leave room for glyph bearings and Nuklear's integer command coordinates.
-    const float scale = std::min({1.0f, (cell.h - 3) / base.height, (cell.w - 2) / std::max(1.0f, width_at_base)});
-    const int size = std::max(1, int(base.height * scale));
-    const auto& font = fonts[size_t(size)];
-    const float text_width = font.width(font.userdata, font.height, value.data(), count);
-    if (where == align::centre) cell.x += std::max(0.0f, (cell.w - text_width) * .5f);
-    if (where == align::right) cell.x += std::max(0.0f, cell.w - text_width - 2);
-    cell.w = std::ceil(text_width) + 1;
-    // The atlas's capital letters sit below the midpoint of Nuklear's text box.
-    cell.y += cell.h * .5f - font.height * .69f;
-    cell.h = font.height;
-    nk_draw_text(commands, cell, value.data(), count, &font, nk_rgba(0, 0, 0, 0), colour(paint));
+    const auto placement = where == align::centre ? visage::text_align::centre
+                         : where == align::right ? visage::text_align::right : visage::text_align::left;
+    surface.text(area(value), label, preferred, colour(paint), placement, padding);
   }
 
-  void button(const rect area, const std::string_view value, const uint32_t paint = selected, const int size = 27) const {
-    fill(area, paint, 4);
-    text(area, value, size, ink, align::centre);
+  void button(const rect value, const std::string_view label, const uint32_t paint = selected, const int size = 27) const {
+    fill(value, paint, 4);
+    text(value, label, size, ink, align::centre);
   }
 
   void title(const std::string_view name) const {
@@ -122,10 +92,11 @@ struct canvas {
   }
 
   void cursor(const glm::vec2 p) const {
-    const float x = 9 / width;
-    const float y = 9 / canvas_height;
+    const auto size = surface.size();
+    const float x = 9 / size.x;
+    const float y = 9 / size.y;
     fill({p.x - x, p.y - .005f, x * 2, .010f}, amber);
-    fill({p.x - 1.2f / width, p.y - y, 2.4f / width, y * 2}, amber);
+    fill({p.x - 1.2f / size.x, p.y - y, 2.4f / size.x, y * 2}, amber);
   }
 };
 
@@ -532,17 +503,6 @@ void draw_optic(const canvas& ui, const cabin_state& state, const operator_state
   ui.cursor(hands.cursor);
 }
 
-struct screen_transform {
-  glm::vec4 origin;
-  glm::vec4 across;
-  glm::vec4 down;
-};
-struct screen_vertex {
-  visage::gui_vertex_t ui;
-  uint32_t panel;
-};
-static_assert(sizeof(screen_transform) == 48 && sizeof(screen_vertex) == 24);
-
 std::span<std::byte> buffer(painter::graphics_base& graphics, const std::string_view name, const size_t size) {
   const auto slot = graphics.find_resource(name);
   if (slot == painter::invalid_resource_slot) error{}("Interior screen buffer '{}' is missing", name);
@@ -649,52 +609,20 @@ void bind_font_atlas(painter::graphics_base& graphics, const painter::assets_bas
 } // namespace
 
 struct cabin_screens::data {
-  struct window_coordinates {
-    float x;
-    float width;
-  };
-
-  font_sizes fonts{};
-  nk_allocator allocator{};
-  nk_context context{};
-  nk_buffer draw_commands{}, vertex_data{}, index_data{};
-  std::vector<screen_transform> transforms;
-  std::vector<window_coordinates> windows;
-  std::vector<screen_vertex> vertices;
-  std::vector<visage::gui_draw_command_t> commands;
+  visage::world_ui_batch batch;
   std::vector<sonar_return> returns;
   sonar_packet sonar_pixels;
   const uint32_t sonar_hz;
   const uint32_t sonar_pass;
   const uint32_t sonar_counter;
   std::optional<uint64_t> sonar_sample;
-  float next_x = 0;
 
   data(const visage::font_t& source, const painter::graphics_base& graphics, const uint32_t hz)
-    : sonar_hz(hz), sonar_pass(graphics.find_execution_pass("deck_sonar_textures")),
-      sonar_counter(graphics.find_counter("sonar_refresh")) {
+    : batch(*source.nkfont, {.max_font_px = 48, .default_font_px = 24}), sonar_hz(hz),
+      sonar_pass(graphics.find_execution_pass("deck_sonar_textures")), sonar_counter(graphics.find_counter("sonar_refresh")) {
     if (sonar_pass == painter::invalid_resource_slot || sonar_counter == painter::invalid_resource_slot)
       error{}("Interior screens: sonar refresh pass or counter is missing");
-    for (size_t i = 1; i < fonts.size(); ++i) {
-      fonts[i] = *source.nkfont;
-      fonts[i].height = float(i);
-    }
-    allocator.alloc = [](nk_handle, void*, const size_t size) { return std::malloc(size); };
-    allocator.free = [](nk_handle, void* memory) { std::free(memory); };
-    if (!nk_init(&context, &allocator, &fonts[24])) error{}("Interior screen Nuklear initialization failed");
-    context.style.window.fixed_background = nk_style_item_color(nk_rgba(0, 0, 0, 0));
-    context.style.window.padding = nk_vec2(0, 0);
-    context.style.window.border = 0;
-    nk_buffer_init(&draw_commands, &allocator, 4096);
-    nk_buffer_init(&vertex_data, &allocator, 16384);
-    nk_buffer_init(&index_data, &allocator, 8192);
-  }
-
-  ~data() {
-    nk_buffer_free(&index_data);
-    nk_buffer_free(&vertex_data);
-    nk_buffer_free(&draw_commands);
-    nk_free(&context);
+    batch.context().style.window.padding = nk_vec2(0, 0);
   }
 
   using display_contents = void (*)(const canvas&, const cabin_state&, const operator_state&);
@@ -720,88 +648,32 @@ struct cabin_screens::data {
     sonar_sample.reset();
   }
 
-  void add(const surface& face, const cabin_state& state, const operator_state& hands, const char* title, const display_contents draw,
-           const bool focused, const bool glass = false, const glm::vec2 clip_scale = glm::vec2(0)) {
-    const float width = std::round(canvas_height * glm::length(face.across) / glm::length(face.down));
-    nk_handle owner{};
-    owner.id = int(windows.size());
-    windows.push_back({next_x, width});
-    const bool viewport = clip_scale.x > 0.0f;
-    transforms.push_back({glm::vec4(face.top_left, viewport ? 1.0f : 0.0f),
-                          glm::vec4(face.across, clip_scale.x), glm::vec4(face.down, clip_scale.y)});
-
-    // Set the owner before nk_begin emits commands, as in the PF05 world windows.
-    context.userdata = owner;
-    if (nk_begin(&context, title, nk_rect(next_x, 0, width, canvas_height), NK_WINDOW_NO_INPUT | NK_WINDOW_NO_SCROLLBAR)) {
-      nk_set_user_data(&context, owner);
-      const canvas ui{nk_window_get_canvas(&context), fonts, next_x, width, sonar_sample.has_value()};
-      if (!glass && !viewport) {
+  // Opaque panels draw their own frame; glass and full-screen windows only draw their contents.
+  void add(const std::string_view title, const glm::vec2 size, const visage::world_ui_transform& placement,
+           const cabin_state& state, const operator_state& hands, const display_contents draw, const bool focused,
+           const bool framed) {
+    if (const auto target = batch.begin_window(title, size, placement)) {
+      const canvas ui(*target, sonar_sample.has_value());
+      if (framed) {
         ui.fill({0, 0, 1, 1}, focused ? 0x558982 : selected);
         ui.fill({.009f, .012f, .982f, .976f}, panel);
       }
       draw(ui, state, hands);
       if (focused) ui.cursor(hands.cursor);
     }
-    nk_end(&context);
-    next_x += width + 16;
+    batch.end_window();
   }
 
-  void convert(const uint32_t width, const uint32_t height) {
-    static const nk_draw_vertex_layout_element layout[] = {
-      {NK_VERTEX_POSITION, NK_FORMAT_FLOAT, offsetof(visage::gui_vertex_t, pos)},
-      {NK_VERTEX_TEXCOORD, NK_FORMAT_FLOAT, offsetof(visage::gui_vertex_t, uv)},
-      {NK_VERTEX_COLOR, NK_FORMAT_R8G8B8A8, offsetof(visage::gui_vertex_t, color)},
-      {NK_VERTEX_LAYOUT_END}};
-    nk_convert_config config{};
-    config.vertex_layout = layout;
-    config.vertex_size = sizeof(visage::gui_vertex_t);
-    config.vertex_alignment = alignof(visage::gui_vertex_t);
-    config.tex_null = nk_draw_null_texture{nk_handle{}, nk_vec2(0, 0)};
-    config.circle_segment_count = config.curve_segment_count = config.arc_segment_count = 16;
-    config.global_alpha = 1;
-    config.shape_AA = config.line_AA = NK_ANTI_ALIASING_ON;
-    nk_buffer_clear(&draw_commands);
-    nk_buffer_clear(&vertex_data);
-    nk_buffer_clear(&index_data);
-    const auto result = nk_convert(&context, &draw_commands, &vertex_data, &index_data, &config);
-    if (result != NK_CONVERT_SUCCESS) error{}("Interior screen Nuklear conversion failed with flags {}", result);
+  void add_surface(const surface& face, const char* title, const cabin_state& state, const operator_state& hands,
+                   const display_contents draw, const bool focused, const bool glass = false) {
+    const glm::vec2 size{std::round(canvas_height * glm::length(face.across) / glm::length(face.down)), canvas_height};
+    add(title, size, visage::place_on_surface(face, size), state, hands, draw, focused, !glass);
+  }
 
-    constexpr uint32_t unassigned = UINT32_MAX;
-    const auto* source = static_cast<const visage::gui_vertex_t*>(vertex_data.memory.ptr);
-    const auto* indices = static_cast<const visage::gui_index_t*>(index_data.memory.ptr);
-    const size_t vertex_count = vertex_data.allocated / sizeof(visage::gui_vertex_t);
-    const size_t index_count = index_data.allocated / sizeof(visage::gui_index_t);
-    commands.clear();
-    vertices.clear();
-    vertices.resize(vertex_count, screen_vertex{{}, unassigned});
-    size_t first = 0;
-    const nk_draw_command* command = nullptr;
-    nk_draw_foreach(command, &context, &draw_commands) {
-      if (!command->elem_count) continue;
-      const auto owner = uint32_t(command->userdata.id);
-      const auto end = first + command->elem_count;
-      if (owner >= windows.size() || end > index_count)
-        error{}("Interior screen draw: panel {} of {}, index end {} of {}", owner, windows.size(), end, index_count);
-      const auto coords = windows[owner];
-      for (; first < end; ++first) {
-        const auto index = indices[first];
-        if (index >= vertex_count) error{}("Interior screen index {} exceeds {} vertices", index, vertex_count);
-        auto& vertex = vertices[index];
-        if (vertex.panel == owner) continue;
-        if (vertex.panel != unassigned) error{}("Interior screen vertex {} belongs to two windows", index);
-        vertex = {source[index], owner};
-        vertex.ui.pos[0] = (vertex.ui.pos[0] - coords.x) / coords.width;
-        vertex.ui.pos[1] /= canvas_height;
-      }
-      // Painter scissors in viewport pixels. The canvas fits labels to their own pane cells.
-      visage::gui_draw_command_t draw{};
-      draw.elem_count = command->elem_count;
-      draw.clip_w = float(width);
-      draw.clip_h = float(height);
-      draw.texture_id = uint32_t(command->texture.id);
-      commands.push_back(draw);
-    }
-    nk_clear(&context);
+  void add_screen(const float aspect, const glm::vec2 clip_scale, const char* title, const cabin_state& state,
+                  const operator_state& hands, const display_contents draw, const bool focused) {
+    const glm::vec2 size{std::round(canvas_height * aspect), canvas_height};
+    add(title, size, visage::place_on_screen(clip_scale, size), state, hands, draw, focused, false);
   }
 };
 
@@ -821,49 +693,50 @@ void cabin_screens::upload(painter::graphics_base& graphics, const cabin_state& 
                            const glm::vec3 eye,
                            const bool overview, const surface& optic_glass, const uint32_t width, const uint32_t height,
                            const sonar_history& sonar, const glm::mat4& cabin_to_view_frame, const bool include_cabin) {
-  auto& batch = *impl_;
-  batch.transforms.clear();
-  batch.windows.clear();
-  batch.next_x = 0;
-  nk_input_begin(&batch.context);
-  nk_input_end(&batch.context);
+  auto& screens = *impl_;
+  auto& batch = screens.batch;
+  batch.begin();
   const auto placed = [&](const surface& face) {
-    return surface{face.id, glm::vec3(cabin_to_view_frame * glm::vec4(face.top_left, 1)),
-      glm::vec3(cabin_to_view_frame * glm::vec4(face.across, 0)), glm::vec3(cabin_to_view_frame * glm::vec4(face.down, 0))};
+    surface result = face;
+    result.top_left = glm::vec3(cabin_to_view_frame * glm::vec4(face.top_left, 1));
+    result.across = glm::vec3(cabin_to_view_frame * glm::vec4(face.across, 0));
+    result.down = glm::vec3(cabin_to_view_frame * glm::vec4(face.down, 0));
+    return result;
   };
-  const bool fullscreen = include_cabin && !overview && !state.crew.remote && state.crew.focused == station_id::captain;
+  const auto& crew = state.crew;
+  const bool fullscreen = include_cabin && !overview && !crew.remote && crew.focused == station_id::captain;
   if (fullscreen) {
-    batch.refresh_sonars(graphics, state, hands, sonar);
+    screens.refresh_sonars(graphics, state, hands, sonar);
     const float aspect = float(std::max(width, 1u)) / float(std::max(height, 1u));
-    const surface viewport{station_id::captain, {}, {aspect, 0, 0}, {0, 1, 0}};
-    const surface console{station_id::captain, {}, {layout::captain_aspect, 0, 0}, {0, 1, 0}};
-    batch.add(viewport, state, hands, "console_background", draw_console_backdrop, false, false, glm::vec2(1));
-    batch.add(console, state, hands, "captain_console", draw_helm, true, false, layout::captain_view_scale(aspect));
+    screens.add_screen(aspect, glm::vec2(1), "console_background", state, hands, draw_console_backdrop, false);
+    screens.add_screen(layout::captain_aspect, layout::captain_view_scale(aspect), "captain_console", state, hands,
+                       draw_helm, true);
   } else {
-    batch.hide(graphics);
+    screens.hide(graphics);
     for (const auto& face : stations()) {
       if (!include_cabin || glm::dot(eye - face.top_left, face.normal()) <= 0) continue;
-      const bool focused = !overview && !state.crew.remote && state.crew.focused == face.id;
+      const bool focused = !overview && !crew.remote && crew.focused == face.id;
       switch (face.id) {
-        case station_id::captain: batch.add(placed(face), state, hands, "helm_plate", draw_helm_plate, false); break;
-        case station_id::status: batch.add(placed(face), state, hands, "status", draw_status, focused); break;
-        case station_id::radio: batch.add(placed(face), state, hands, "radio", draw_radio, focused); break;
-        case station_id::engineering: batch.add(placed(face), state, hands, "engineering", draw_engineering, focused); break;
-        case station_id::airlock: batch.add(placed(face), state, hands, "airlock", draw_airlock, false, true); break;
-        case station_id::locker: batch.add(placed(face), state, hands, "locker", draw_locker, focused); break;
+        case station_id::captain: screens.add_surface(placed(face), "helm_plate", state, hands, draw_helm_plate, false); break;
+        case station_id::status: screens.add_surface(placed(face), "status", state, hands, draw_status, focused); break;
+        case station_id::radio: screens.add_surface(placed(face), "radio", state, hands, draw_radio, focused); break;
+        case station_id::engineering:
+          screens.add_surface(placed(face), "engineering", state, hands, draw_engineering, focused);
+          break;
+        case station_id::airlock: screens.add_surface(placed(face), "airlock", state, hands, draw_airlock, false, true); break;
+        case station_id::locker: screens.add_surface(placed(face), "locker", state, hands, draw_locker, focused); break;
         default: break;
       }
     }
-    if (!overview && state.crew.remote)
-      batch.add(placed(optic_glass), state, hands, "optic_glass", draw_optic, true, true);
+    if (!overview && crew.remote)
+      screens.add_surface(placed(optic_glass), "optic_glass", state, hands, draw_optic, true, true);
   }
   batch.convert(width, height);
-  upload_bytes(graphics, "deck_ui_vertices", std::as_bytes(std::span(batch.vertices)));
-  upload_bytes(graphics, "deck_ui_indices",
-    {static_cast<const std::byte*>(batch.index_data.memory.ptr), batch.index_data.allocated});
-  upload_bytes(graphics, "deck_ui_transforms", std::as_bytes(std::span(batch.transforms)));
-  const auto command_bytes = std::as_bytes(std::span(batch.commands));
-  const uint32_t count = uint32_t(batch.commands.size());
+  upload_bytes(graphics, "deck_ui_vertices", std::as_bytes(batch.vertices()));
+  upload_bytes(graphics, "deck_ui_indices", std::as_bytes(batch.indices()));
+  upload_bytes(graphics, "deck_ui_transforms", std::as_bytes(batch.transforms()));
+  const auto command_bytes = std::as_bytes(batch.commands());
+  const uint32_t count = uint32_t(batch.commands().size());
   auto output = buffer(graphics, "deck_ui_commands", sizeof(count) + command_bytes.size());
   std::memcpy(output.data(), &count, sizeof(count));
   std::ranges::copy(command_bytes, output.begin() + sizeof(count));

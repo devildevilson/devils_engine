@@ -25,6 +25,11 @@
 - `simulation_time.h`, `timeline.h` — integer gameplay time; presentation/wall time не источник
   authoritative ticks. Шаги симуляции нумеруются с 1: `simulation_now() == 0` значит «ни одного
   шага ещё не было» (начальное состояние), и ни событие, ни действие не адресует тик 0. `prng.h`/`shared.h` — единые hash/random primitives.
+- `world_surface.h` — прямоугольник в мире (`top_left + across*u + down*v`) и луч → uv с лица. Его
+  берут и модель (выбор поста), и `visage` (окно на той же поверхности); UI в utils не тянуть.
+- `shared.h` — общий для C++ и GLSL заголовок: `world_ui_transform` и `world_ui_clip_position` считают
+  вершину окна в шейдере и прямоугольник окна для выбора на CPU. Менять раскладку записи (64 байта)
+  вместе с `visage/world_ui.h`, ресурсами потребителей и `visage_world_ui_test`.
 - `geometry.h`, `kd_tree.h`, `grid.h`, `aabb_tree.h`: Vec — template-параметр; point stores и box store
   имеют разные правила попадания. Conservative overlap допускает лишние посещения, не пропуски.
 - `thread/mailbox.h`, `spsc_queue.h`, `byte_ring.h`, `payload_channel.h` — разные delivery/ownership

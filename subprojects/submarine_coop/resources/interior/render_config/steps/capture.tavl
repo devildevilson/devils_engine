@@ -1,0 +1,2 @@
+{ name = blit_frame_to_capture, command = "blit scene_color capture_color" }
+{ name = copy_frame_to_readback, command = "copy capture_color frame_readback" }

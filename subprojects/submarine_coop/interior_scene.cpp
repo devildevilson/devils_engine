@@ -37,8 +37,8 @@ optic_pose remote_view(const optics_system& optics) {
 surface optic_glass(const optic_pose& optic) {
   const auto right = glm::normalize(glm::cross(optic.direction, glm::vec3(0, 1, 0)));
   const auto up = glm::cross(right, optic.direction);
-  return {station_id::optics, optic.eye + optic.direction * .22f - right * .172f + up * .106f,
-          right * .344f, -up * .212f};
+  return {{optic.eye + optic.direction * .22f - right * .172f + up * .106f, right * .344f, -up * .212f},
+          station_id::optics};
 }
 
 static void illuminate_optics(vertices& mesh, const cabin_state& state) {

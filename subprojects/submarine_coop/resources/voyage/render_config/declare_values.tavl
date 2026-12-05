@@ -8,7 +8,7 @@
 { name = ui_indices_bytes, type = fixed, value = [131072, 0, 0] }
 { name = ui_commands_bytes, type = fixed, value = [16384, 0, 0] }
 { name = line_vertex_bytes, type = fixed, value = [2097152, 0, 0] }
-{ name = deck_ui_transform_bytes, type = fixed, value = [768, 0, 0] }
+{ name = deck_ui_transform_bytes, type = fixed, value = [1024, 0, 0] }
 { name = deck_ui_vertex_bytes, type = fixed, value = [262144, 0, 0] }
 { name = deck_ui_index_bytes, type = fixed, value = [65536, 0, 0] }
 { name = deck_ui_command_bytes, type = fixed, value = [16384, 0, 0] }

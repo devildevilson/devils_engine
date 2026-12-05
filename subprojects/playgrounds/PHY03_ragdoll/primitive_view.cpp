@@ -51,6 +51,8 @@ struct renderer::state {
   std::unique_ptr<painter::graphics_base> render;
   std::unique_ptr<painter::assets_base> assets;
   painter::graphics_ctx context;
+  painter::frame_readback capture;
+  std::optional<painter::captured_frame> captured;
   uint32_t width = 0;
   uint32_t height = 0;
 
@@ -103,6 +105,7 @@ renderer::renderer(GLFWwindow* window, const std::string& title, const bool vali
   const auto graph = render.find_render_graph(graph_name);
   if (graph == painter::invalid_resource_slot) utils::error{}("{}: missing graph '{}'", title, graph_name);
   render.change_render_graph(graph);
+  data->capture.bind(render, {.source = "capture_color"});
   data->context.base = &render;
   if (use_assets) {
     data->assets = std::make_unique<painter::assets_base>(gpu.device.device, physical.handle);
@@ -135,7 +138,15 @@ bool renderer::draw(const glm::mat4& view, const uint32_t width, const uint32_t 
     render.resize_viewport(width, height);
   }
   if (!render.can_draw()) return false;
+  data->capture.before_frame(render);
   render.prepare_frame();
+  if (data->capture.busy()) {
+    painter::captured_frame frame;
+    const auto status = data->capture.collect(render, frame);
+    if (status == painter::frame_readback::status::lost)
+      utils::error{}("Primitive viewer: the frame capture was lost when the viewport changed to {}x{}", width, height);
+    if (status == painter::frame_readback::status::ready) data->captured = std::move(frame);
+  }
   if (!render.can_draw()) return false;
 
   const auto projection = playground::infinite_reverse_z_projection(1.25f, float(width) / float(height), .045f);
@@ -149,7 +160,17 @@ bool renderer::draw(const glm::mat4& view, const uint32_t width, const uint32_t 
   data->context.prepare();
   data->context.draw();
   render.submit_frame();
+  data->capture.after_submit(render);
   return true;
+}
+
+// Граф без картинки снимка не привязывает frame_readback: запрос в нём ждал бы привязки вечно.
+bool renderer::request_capture() { return data->capture.bound() && data->capture.request(); }
+
+std::optional<painter::captured_frame> renderer::take_capture() {
+  auto frame = std::move(data->captured);
+  data->captured.reset();
+  return frame;
 }
 
 }

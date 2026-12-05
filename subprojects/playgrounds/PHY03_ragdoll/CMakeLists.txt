@@ -17,8 +17,8 @@ endif()
 
 add_library(phy03_primitive_view STATIC primitive_view.cpp)
 target_include_directories(phy03_primitive_view PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
-target_link_libraries(phy03_primitive_view PUBLIC phy03_simulation glm::glm
-  PRIVATE devils_engine::playground_common devils_engine::input devils_engine::painter
+target_link_libraries(phy03_primitive_view PUBLIC phy03_simulation glm::glm devils_engine::painter
+  PRIVATE devils_engine::playground_common devils_engine::input
   devils_engine::options devils_engine::utils
   Vulkan::Headers GPUOpen::VulkanMemoryAllocator VulkanMemoryAllocator-Hpp::VulkanMemoryAllocator-Hpp)
 target_compile_definitions(phy03_primitive_view PRIVATE

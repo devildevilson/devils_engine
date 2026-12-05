@@ -29,13 +29,8 @@
 { name = ui_vertices, format = c1, role = upload, size = ui_vertices_bytes, swap = per_frame }
 { name = ui_indices, format = c1, role = upload, size = ui_indices_bytes, swap = per_frame }
 { name = ui_commands, format = c1, role = upload, size = ui_commands_bytes, swap = per_frame }
-{
-  name = world_ui_transforms
-  format = v4v4v4
-  role = upload
-  size = world_ui_windows
-  swap = per_frame
-}
+// 16 windows of 64-byte visage::world_ui_transform records.
+{ name = world_ui_transforms, format = c1, role = upload, size = world_ui_transform_bytes, swap = per_frame }
 { name = world_ui_vertices, format = c1, role = upload, size = world_ui_vertices_bytes, swap = per_frame }
 { name = world_ui_indices, format = c1, role = upload, size = world_ui_indices_bytes, swap = per_frame }
 { name = world_ui_commands, format = c1, role = upload, size = world_ui_commands_bytes, swap = per_frame }
