@@ -1,0 +1,3 @@
+{ name = room_draw, layout = draw4, value = [0.0, 1.0, 0.0, 0.0] }
+{ name = collider_draw, layout = draw4, value = [0.0, 1.0, 0.0, 0.0] }
+{ name = water_draw, layout = draw4, value = [0.0, 1.0, 0.0, 0.0] }

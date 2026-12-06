@@ -1,0 +1,59 @@
+// Однопроходная проба. Здесь физическая модель применяет тот же формат к другому числу отсеков.
+name = "PHY05 single corridor"
+shell = {
+  radius = 2.6, parallel_half_length = 6.5, sides = 40
+  rings = [-9.1, -8.8, -8.25, -7.4, -6.5, -3.3, 0, 3.3, 6.5, 7.4, 8.25, 8.8, 9.1]
+  openings = []
+  fairing_scale = [1.024, 1.024, 1.009]
+}
+spawn = [0, 0, 3.7]
+cargo_spawn = [0.8, 0.31, 4.9]
+section_z = 2
+section_wall = 1.05
+section_headroom = 2.35
+lower_floor = 0
+ladder_stop = 0
+outer_water = 1.75
+media = []
+reserved = [
+  { min = [-2.6, -2.6, -9.1], max = [2.6, 0, 9.1] },
+  { min = [-2.6, 0, -9.1], max = [2.6, 2.6, -7] },
+  { min = [-2.6, 0, 7], max = [2.6, 2.6, 9.1] }
+]
+compartments = [
+  { id = main, name = "Single crew passage", x = [-2.56, 2.56], z = [-3.3, 7], floor = 0, top = 2.6, paint = 0x4d696d, in_hull = true },
+  { id = engine, name = "Service end", x = [-2.56, 2.56], z = [-7, -3.3], floor = 0, top = 2.6, paint = 0x727066, in_hull = true, service = true }
+]
+passages = [
+  { id = engine, name = "Service hatch", kind = inner_hatch, a = main, b = engine, normal = z
+    centre = [0, 0, -3.3], width = 1.36, clearance = 2.03, open = false }
+]
+slabs = [
+  { x = [-2.56, 2.56], z = [-6.5, 6.5], level = 0, paint = 0x4f6364, roof = false },
+  { x = [-2.5, 2.5], z = [-7, -6.5], level = 0, paint = 0x4f6364, roof = false },
+  { x = [-2.5, 2.5], z = [6.5, 7], level = 0, paint = 0x4f6364, roof = false }
+]
+walls = [
+  { span = [-2.5, 2.5], height = [0, 2.56], at = -7, normal = z, paint = 0x607575 },
+  { span = [-2.5, 2.5], height = [0, 2.56], at = 7, normal = z, paint = 0x607575 }
+]
+frames = [
+  { passage = engine, span = [-2.56, 2.56], top = 2.38, paint = 0xa0875d }
+]
+boxes = [
+  { centre = [-1.64, 0.55, 1.2], half = [0.5, 0.55, 0.55], paint = 0x69848d },
+  { centre = [1.58, 0.5, -0.7], half = [0.48, 0.5, 0.64], paint = 0x726957 },
+  { centre = [0, 0.68, -5.85], half = [1.1, 0.68, 0.5], paint = 0x746c55 }
+]
+repairs = [
+  { id = engine, name = "Service hull panel", room = engine
+    panel = { centre = [-2.37, 0.95, -4.55], half = [0.13, 0.31, 0.48], paint = 0x76a9a1, rotation = [0, 0, 1, -0.36] } }
+]
+equipment = [
+  { kind = reactor, name = "Auxiliary power", collision = true
+    model = { centre = [1.48, 0.53, -4.83], half = [0.5, 0.53, 0.43], paint = 0xb48955 } }
+]
+indicators = [
+  { centre = [0.9, 2.31, 3.5], source = reactor }
+]
+systems = { pump_power = [], optic_power = [] }

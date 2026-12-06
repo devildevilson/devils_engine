@@ -1,0 +1,131 @@
+// Малая 31-метровая лодка. Меши и опорные точки в GLB, игровые роли в этом файле.
+name = "PHY05 coastal boat"
+imported = {
+  file = "coastal_boat.glb", hull = HullSkin
+  decks = [{ id = main, name = "Main deck", node = MainDeck }]
+}
+spawn = [-0.36, 0, -0.75]
+cargo_spawn = [1.31, 0.3, 10.32]
+section_z = -9.5
+section_wall = 0
+section_headroom = 2.66
+lower_floor = 0
+ladder_stop = 0
+outer_water = 2.10
+pool = { min = [2.24, -0.56, -2.6], max = [7.6, 2.66, 8.6] }
+media = [
+  { room = outside, area = { min = [2.24, -0.57, -2.6], max = [7.6, 3.5, 8.6] } },
+  { room = outside, area = { min = [-5.8, -0.57, -12.65], max = [-2.24, 3.5, -9.1] } }
+]
+reserved = [
+  { min = [-2.24, -0.42, -15.5], max = [2.24, 0, 15.5] },
+  { min = [-2.24, 0, -15.5], max = [2.24, 2.66, -13.1] },
+  { min = [-2.24, 0, 13.1], max = [2.24, 2.66, 15.5] }
+]
+
+compartments = [
+  { id = engine, name = "Engine and power plant", volume_node = EngineSpace, paint = 0x626e64, in_hull = true, service = true },
+  { id = electrical, name = "Electrical bay", volume_node = ElectricalSpace, paint = 0x566e76, in_hull = true, service = true },
+  { id = berths, name = "Crew and suits", volume_node = BerthsSpace, paint = 0x6e705e, in_hull = true },
+  { id = transit, name = "Central passage", volume_node = TransitSpace, paint = 0x4b6872, in_hull = true },
+  { id = wet, name = "Dive lock", volume_node = WetLockSpace, paint = 0x417670, in_hull = true },
+  { id = bridge, name = "Bridge", volume_node = BridgeSpace, paint = 0x4f6d8b, in_hull = true },
+  { id = stores, name = "Bow stores", volume_node = StoresSpace, paint = 0x776e55, in_hull = true }
+]
+passages = [
+  { id = engine_door, name = "Engine bulkhead", kind = inner_hatch, a = electrical, b = engine,
+    normal = z, centre = [-0.36, 0, -8.3], width = 1.36, clearance = 2.13, open = false },
+  { id = electrics_door, name = "Electrical bay door", kind = door, a = berths, b = electrical,
+    normal = z, centre = [-0.36, 0, -5.5], width = 1.36, clearance = 2.13, open = true },
+  { id = aft_passage, name = "Aft bulkhead", kind = inner_hatch, a = transit, b = berths,
+    normal = z, centre = [-0.36, 0, -1.65], width = 1.36, clearance = 2.13, open = true },
+  { id = bridge_door, name = "Bridge bulkhead", kind = inner_hatch, a = transit, b = bridge,
+    normal = z, centre = [-0.36, 0, 1.65], width = 1.36, clearance = 2.13, open = true },
+  { id = stores_door, name = "Stores door", kind = door, a = bridge, b = stores,
+    normal = z, centre = [-0.36, 0, 8.9], width = 1.36, clearance = 2.13, open = true },
+  { id = wet_inner, name = "Dive lock inner hatch", kind = inner_hatch, a = transit, b = wet,
+    normal = x, centre = [0.68, 0, 0], width = 1.22, clearance = 2.10, open = false,
+    interlock = wet_outer, dry = wet, draining = true },
+  { id = wet_outer, name = "Small exterior hatch", kind = outer_hatch, a = wet, b = outside,
+    normal = x, centre = [2.24, 0, 0], width = 1.15, clearance = 1.20, open = false,
+    interlock = wet_inner, filled = wet }
+]
+repairs = [
+  { id = stern_leak, name = "Engine hull tile", room = engine,
+    access_node = EngineCrackAccess, deck = main
+    aperture = { kind = plating, node = EngineOpening, size = [1.44, 1.55], grid = [3, 2]
+      initial_tiles = [3, 3, 0, 3, 3, 0]
+      // Для решётки ширина и высота заданы долей от тайла, расход — в м³/с на тайл.
+      stages = [[0, 0, 0], [0.13, 0.16, 0.04], [0.38, 0.30, 0.12], [1, 1, 0.3875]]
+    } },
+  { id = bow_seam, name = "Stores hull seam", room = stores, panel_node = StoresCrack,
+    access_node = StoresCrackAccess, deck = main
+    panel = { centre = [0, 0, 0], half = [0.12, 0.30, 0.52], paint = 0x76a9a1 } },
+  { id = bridge_window, name = "Bridge porthole", room = bridge, panel_node = BridgeGlass,
+    access_node = BridgeGlassAccess, deck = main
+    panel = { centre = [0, 0, 0], half = [0.12, 0.28, 0.36], paint = 0x74b0c2 }
+    aperture = { kind = glass, node = BridgeGlass, size = [0.72, 0.56]
+      stages = [[0, 0, 0], [0, 0, 0], [0.28, 0.23, 0.16], [0.72, 0.56, 0.42]]
+    } }
+]
+equipment = [
+  { kind = reactor, name = "Power plant", anchor = PlantMount, collision = true
+    model = { centre = [0, 0.8, 0], half = [0.66, 0.80, 0.84], paint = 0xa88454 } },
+  { kind = pump, name = "Engine bilge pump", anchor = PumpMount, collision = true
+    model = { centre = [0, 0.45, 0], half = [0.41, 0.45, 0.45], paint = 0x527c83 } },
+  { kind = local, name = "Cabinet pump feed", anchor = CabinetMount, collision = false,
+    room = electrical, access_node = CabinetAccess, deck = main, initial_fault = true
+    model = { centre = [0.17, 1.22, -0.28], half = [0.14, 0.24, 0.23], paint = 0x9b7042 } },
+  { kind = relay, name = "Cabinet bridge feed", anchor = CabinetMount, collision = false,
+    room = electrical, access_node = CabinetAccess, deck = main
+    model = { centre = [0.17, 1.22, 0.28], half = [0.14, 0.24, 0.23], paint = 0x9b7042 } },
+  { kind = optics, name = "Captain optics post", anchor = BridgeMount, collision = true
+    model = { centre = [0, 0.73, 0], half = [0.56, 0.73, 0.52], paint = 0x738792 } },
+  { kind = head, name = "External optical head", anchor = OpticMount, collision = false
+    model = { centre = [0, 0, 0], half = [0.31, 0.22, 0.26], paint = 0x738792 } },
+  { kind = dive_cycle, name = "Dive lock fill or drain", anchor = FloodControl, collision = false
+    model = { centre = [0, 1.17, 0], half = [0.19, 0.25, 0.11], paint = 0x69a49c } }
+]
+indicators = [
+  { centre = [-1.44, 2.54, -9.35], source = pump },
+  { centre = [-0.40, 2.54, -7], source = local },
+  { centre = [1.14, 2.54, 6], source = optics },
+  { centre = [1.43, 2.52, -0.4], source = dive_cycle }
+]
+slabs = [
+  { x = [2.24, 7.6], z = [-2.6, 8.6], level = -0.56, paint = 0x375c62, roof = false },
+  { x = [-5.8, -2.24], z = [-12.65, -9.1], level = -0.56, paint = 0x375c62, roof = false }
+]
+walls = [
+  { normal = z, span = [-2.24, 2.24], at = -13.10, height = [0, 2.66], paint = 0x506464 },
+  { normal = z, span = [-2.24, 2.24], at = 13.10, height = [0, 2.66], paint = 0x506464 },
+  { normal = z, span = [2.24, 7.6], at = -2.6, height = [-0.56, 2.48], paint = 0x3d6162 },
+  { normal = z, span = [2.24, 7.6], at = 8.6, height = [-0.56, 2.48], paint = 0x3d6162 },
+  { normal = x, span = [-2.6, 8.6], at = 7.6, height = [-0.56, 2.48], paint = 0x3d6162 },
+  { normal = z, span = [-5.8, -2.24], at = -12.65, height = [-0.56, 2.48], paint = 0x3d6162 },
+  { normal = z, span = [-5.8, -2.24], at = -9.1, height = [-0.56, 2.48], paint = 0x3d6162 },
+  { normal = x, span = [-12.65, -9.1], at = -5.8, height = [-0.56, 2.48], paint = 0x3d6162 }
+]
+frames = [
+  { passage = engine_door, span = [-2.24, 2.24], top = 2.66, paint = 0xa18a66 },
+  { passage = electrics_door, span = [-2.24, 2.24], top = 2.66, paint = 0x506972 },
+  { passage = aft_passage, span = [-2.24, 2.24], top = 2.66, paint = 0x6e7970 },
+  { passage = bridge_door, span = [-2.24, 2.24], top = 2.66, paint = 0x677f90 },
+  { passage = stores_door, span = [-2.24, 2.24], top = 2.66, paint = 0x777454 },
+  { passage = wet_inner, span = [-1.65, 1.65], top = 2.66, paint = 0x547b74 },
+  { passage = wet_outer, span = [-1.65, 1.65], top = 1.55, paint = 0x557e76 }
+]
+boxes = [
+  // Стойка щита, койки, шкафы с костюмами и стеллажи.
+  { centre = [-2.01, 0.77, -7.10], half = [0.16, 0.77, 0.75], paint = 0x576568 },
+  { centre = [-1.70, 0.31, -4.04], half = [0.42, 0.31, 0.94], paint = 0x707553 },
+  { centre = [-1.70, 1.28, -4.04], half = [0.42, 0.10, 0.94], paint = 0x777d58 },
+  { centre = [1.76, 0.89, -3.61], half = [0.36, 0.89, 1.17], paint = 0x687e6d },
+  { centre = [-1.68, 0.72, 11.16], half = [0.46, 0.72, 1.47], paint = 0x8a765c },
+  { centre = [1.67, 0.70, 12.34], half = [0.49, 0.70, 0.47], paint = 0x8a765c }
+]
+systems = {
+  pump_power = [reactor, local], optic_power = [reactor, relay]
+  pump = { room = engine, rate = 2.20 }
+  wet_lock = { room = wet, inner = wet_inner, outer = wet_outer, rate = 4.0 }
+}

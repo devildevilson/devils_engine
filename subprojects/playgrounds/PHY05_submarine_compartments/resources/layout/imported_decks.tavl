@@ -1,0 +1,55 @@
+// Именованные узлы GLB получают игровые роли только здесь.
+name = "PHY05 imported gallery"
+imported = {
+  file = "imported_decks.glb", hull = PressureHull
+  decks = [
+    { id = main, name = "Main deck", node = MainWalk },
+    { id = gallery, name = "Service gallery", node = GalleryWalk }
+  ]
+}
+spawn = [1.24, 0, 0]
+cargo_spawn = [1.5, 0.31, 1.98]
+section_z = -0.7
+section_wall = 0
+section_headroom = 5
+lower_floor = 0
+ladder_stop = 2.61
+ladder = { min = [-1.96, -0.1, 0.52], max = [-1.12, 2.85, 1.49] }
+outer_water = 5
+media = []
+reserved = []
+
+compartments = [
+  { id = engine, name = "Engine hall", volume_node = EngineEnvelope, paint = 0x59746d, in_hull = true, service = true },
+  { id = corridor, name = "Main passage", volume_node = PassageEnvelope, paint = 0x54687d, in_hull = true }
+]
+passages = [
+  { id = engine, name = "Engine bulkhead", kind = inner_hatch, a = corridor, b = engine, normal = x
+    centre = [0, 0, 0], width = 1.55, clearance = 2.14, open = false }
+]
+repairs = [
+  { id = high_panel, name = "Gallery pressure panel", room = engine
+    panel_node = PanelHigh, access_node = PanelAccess, deck = gallery, initial_damage = 1
+    panel = { centre = [0, 0, 0], half = [0.12, 0.27, 0.38], rotation = [0, 0, 1, -0.37], paint = 0x76a9a1 } }
+]
+equipment = [
+  { kind = reactor, name = "Auxiliary power", anchor = PlantMount, collision = true
+    model = { centre = [0, 0.53, 0], half = [0.47, 0.53, 0.45], paint = 0xb48955 } }
+]
+indicators = []
+slabs = []
+walls = []
+frames = [
+  { passage = engine, span = [-3, 3], top = 2.55, paint = 0xa0875d }
+]
+boxes = [
+  { centre = [-1.98, 1.18, 1.48], half = [0.04, 1.18, 0.04], paint = 0xb39765 },
+  { centre = [-1.03, 1.18, 1.48], half = [0.04, 1.18, 0.04], paint = 0xb39765 },
+  { centre = [-1.5, 0.36, 1.48], half = [0.47, 0.026, 0.045], paint = 0xb39765 },
+  { centre = [-1.5, 0.74, 1.48], half = [0.47, 0.026, 0.045], paint = 0xb39765 },
+  { centre = [-1.5, 1.12, 1.48], half = [0.47, 0.026, 0.045], paint = 0xb39765 },
+  { centre = [-1.5, 1.50, 1.48], half = [0.47, 0.026, 0.045], paint = 0xb39765 },
+  { centre = [-1.5, 1.88, 1.48], half = [0.47, 0.026, 0.045], paint = 0xb39765 },
+  { centre = [-1.5, 2.24, 1.48], half = [0.47, 0.026, 0.045], paint = 0xb39765 }
+]
+systems = { pump_power = [], optic_power = [] }

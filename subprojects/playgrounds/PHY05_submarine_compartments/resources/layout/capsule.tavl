@@ -1,0 +1,257 @@
+//--- PHY05 capsule layout
+// Метры. +Z к носу, +X к правому борту, +Y вверх.
+// Прочный корпус формирует коллизию. fairing_scale задаёт внешний контур в отладочном виде.
+name = "PHY05 capsule"
+shell = {
+  radius = 5.4, parallel_half_length = 16.5, sides = 48
+  rings = [-21.9, -21.73, -21.18, -20.35, -19.28, -17.9, -16.5, -12, -8, -3, -1.25, 1.25,
+           3, 7.3, 14.8, 16.5, 17.9, 19.28, 20.35, 21.18, 21.73, 21.9]
+  openings = [
+    { z = [-1.25, 1.25], segment = [0, 4] },
+    { z = [-1.25, 1.25], segment = [20, 24] },
+    { z = [-1.25, 1.25], segment = [10, 14] }
+  ]
+  fairing_scale = [1.032, 1.032, 1.006]
+}
+spawn = [-0.62, 0, 5.6]
+cargo_spawn = [-2.24, 0.35, 0.63]
+section_z = -5.4
+section_wall = 1.45
+section_headroom = 2.8
+lower_floor = -2.65
+ladder_stop = 5.76
+ladder = { min = [-0.21, -2.7, -0.83], max = [0.91, 5.93, 0.8] }
+outer_water = 2.45
+pool = { min = [5.55, -0.72, -2.5], max = [10.8, 2.8, 2.5] }
+media = [
+  { room = outside, area = { min = [5.55, -0.73, -2.5], max = [10.8, 6, 2.5] } },
+  { room = upper_access, area = { min = [-1.52, 2.65, -3.45], max = [1.52, 7.6, 3.45] } }
+]
+
+// Непроходной резерв для коммуникаций в оконечностях и у киля. Отчёт показывает его отдельно.
+reserved = [
+  { min = [-5.4, -5.4, -21.9], max = [5.4, 5.4, -17.3] },
+  { min = [-5.4, -5.4, 18], max = [5.4, 5.4, 21.9] },
+  { min = [-5.4, -5.4, -17.3], max = [5.4, -2.65, 18] }
+]
+
+compartments = [
+  { id = aft, name = "Aft corridor", x = [-1.45, 1.45], z = [-12, -3], floor = 0, top = 2.8, paint = 0x455a60, in_hull = true },
+  { id = main, name = "Central corridor", x = [-1.45, 1.45], z = [-3, 3], floor = 0, top = 2.8, paint = 0x506970, in_hull = true },
+  { id = forward, name = "Forward corridor", x = [-1.45, 1.45], z = [3, 14.8], floor = 0, top = 2.8, paint = 0x455a60, in_hull = true },
+  { id = engine, name = "Engine room", x = [-5.4, 5.4], z = [-17.3, -12], floor = 0, top = 2.8, paint = 0x635e55, in_hull = true, service = true },
+  { id = reactor, name = "Reactor room", x = [1.45, 5.4], z = [-12, -8], floor = 0, top = 2.8, paint = 0x6b604e, in_hull = true, service = true },
+  { id = aft_service, name = "Aft service", x = [-5.4, -1.45], z = [-12, -8], floor = 0, top = 2.8, paint = 0x526465, in_hull = true, service = true },
+  { id = port_lounge, name = "Port lounge", x = [-5.4, -1.45], z = [-8, -3], floor = 0, top = 5.4, paint = 0x637c70, in_hull = true },
+  { id = starboard_lounge, name = "Starboard mess", x = [1.45, 5.4], z = [-8, -3], floor = 0, top = 5.4, paint = 0x756958, in_hull = true },
+  { id = port_service, name = "Port service", x = [-5.4, -1.45], z = [3, 7.3], floor = 0, top = 2.8, paint = 0x58667a, in_hull = true, service = true },
+  { id = starboard_service, name = "Starboard service", x = [1.45, 5.4], z = [3, 7.3], floor = 0, top = 2.8, paint = 0x596b73, in_hull = true, service = true },
+  { id = bridge, name = "Bridge", x = [1.45, 5.4], z = [7.3, 14.8], floor = 0, top = 2.8, paint = 0x536f7f, in_hull = true },
+  { id = weapons, name = "Weapons control", x = [-5.4, -1.45], z = [7.3, 14.8], floor = 0, top = 2.8, paint = 0x687083, in_hull = true },
+  { id = cargo, name = "Bow stores", x = [-3, 3], z = [14.8, 18], floor = 0, top = 2.8, paint = 0x776650, in_hull = true },
+  { id = dock_lock, name = "Dock lock", x = [-5.55, -1.45], z = [-1.25, 1.25], floor = 0, top = 2.8, paint = 0x4b6476, in_hull = false },
+  { id = dive_lock, name = "Dive lock", x = [1.45, 5.55], z = [-1.25, 1.25], floor = 0, top = 2.8, paint = 0x3f706b, in_hull = false },
+  { id = station, name = "Dock and workshop", x = [-12.3, -5.55], z = [-2.4, 2.4], floor = 0, top = 2.8, paint = 0x776c5e, in_hull = false },
+  { id = lower_service, name = "Lower service", x = [-4.4, 4.4], z = [-2.7, 6], floor = -2.65, top = -0.15, paint = 0x475b66, in_hull = false, service = true },
+  { id = ballast, name = "Ballast bay", x = [-4.4, 4.4], z = [-10, -2.7], floor = -2.65, top = -0.15, paint = 0x4b5a64, in_hull = false, service = true }
+]
+
+passages = [
+  { id = aft_bulkhead, name = "Aft corridor bulkhead", kind = inner_hatch, a = main, b = aft, normal = z, centre = [0, 0, -3], width = 2.05, clearance = 2.14, open = true },
+  { id = forward_bulkhead, name = "Forward corridor bulkhead", kind = inner_hatch, a = main, b = forward, normal = z, centre = [0, 0, 3], width = 2.05, clearance = 2.14, open = true },
+  { id = engine, name = "Engine hatch", kind = inner_hatch, a = aft, b = engine, normal = z, centre = [0, 0, -12], width = 1.25, clearance = 1.21, open = false },
+  { id = reactor, name = "Reactor hatch", kind = inner_hatch, a = aft, b = reactor, normal = x, centre = [1.45, 0, -10], width = 1.3, clearance = 2.07, open = true },
+  { id = aft_service, name = "Aft service hatch", kind = inner_hatch, a = aft, b = aft_service, normal = x, centre = [-1.45, 0, -10], width = 1.24, clearance = 1.2, open = false },
+  { id = lounge, name = "Port lounge door", kind = door, a = aft, b = port_lounge, normal = x, centre = [-1.45, 0, -5.4], width = 1.55, clearance = 2.18, open = true },
+  { id = starboard_lounge, name = "Starboard mess door", kind = door, a = aft, b = starboard_lounge, normal = x, centre = [1.45, 0, -5.4], width = 1.55, clearance = 2.18, open = true },
+  { id = port_service, name = "Port service hatch", kind = inner_hatch, a = forward, b = port_service, normal = x, centre = [-1.45, 0, 5.15], width = 1.24, clearance = 1.2, open = false },
+  { id = starboard_service, name = "Starboard service hatch", kind = inner_hatch, a = forward, b = starboard_service, normal = x, centre = [1.45, 0, 5.15], width = 1.24, clearance = 1.2, open = false },
+  { id = bridge, name = "Bridge door", kind = door, a = forward, b = bridge, normal = x, centre = [1.45, 0, 10], width = 1.65, clearance = 2.16, open = true },
+  { id = weapons, name = "Weapons control door", kind = door, a = forward, b = weapons, normal = x, centre = [-1.45, 0, 10], width = 1.65, clearance = 2.16, open = true },
+  { id = cargo, name = "Bow stores door", kind = door, a = forward, b = cargo, normal = z, centre = [0, 0, 14.8], width = 1.7, clearance = 2.16, open = true },
+  { id = dock_inner, name = "Dock lock inner hatch", kind = inner_hatch, a = main, b = dock_lock, normal = x, centre = [-1.45, 0, 0], width = 1.56, clearance = 2.2, open = false, interlock = dock_outer, dry = dock_lock },
+  { id = dock_outer, name = "Dock lock outer hatch", kind = outer_hatch, a = dock_lock, b = station, normal = x, centre = [-5.55, 0, 0], width = 1.64, clearance = 2.23, open = false, interlock = dock_inner, dock = true },
+  { id = dive_inner, name = "Dive lock inner hatch", kind = inner_hatch, a = main, b = dive_lock, normal = x, centre = [1.45, 0, 0], width = 1.16, clearance = 1.2, open = false, interlock = dive_outer, dry = dive_lock, draining = true },
+  { id = dive_outer, name = "Dive lock outer hatch", kind = outer_hatch, a = dive_lock, b = outside, normal = x, centre = [5.55, 0, 0], width = 1.16, clearance = 1.2, open = false, interlock = dive_inner, filled = dive_lock },
+  { id = station, name = "Workshop door", kind = door, a = station, b = station, normal = x, centre = [-8.7, 0, 0], width = 1.65, clearance = 2.16, open = true },
+  { id = lower_service, name = "Lower service hatch", kind = inner_hatch, a = lower_service, b = lower_service, normal = z, centre = [0, -2.65, 2.35], width = 1.44, clearance = 1.8, open = true },
+  { id = ballast, name = "Ballast hatch", kind = inner_hatch, a = lower_service, b = ballast, normal = z, centre = [0, -2.65, -2.7], width = 1.25, clearance = 1.25, open = false },
+  { id = top_inner, name = "Crown lock inner hatch", kind = inner_hatch, a = upper_access, b = upper_access, normal = y, centre = [0.3, 2.7, 0], width = 1.4, clearance = 1.5, open = false, interlock = top_outer },
+  { id = top_outer, name = "Crown lock outer hatch", kind = outer_hatch, a = upper_access, b = upper_access, normal = y, centre = [0.3, 5.43, 0], width = 1.4, clearance = 1.5, open = false, interlock = top_inner }
+]
+
+slabs = [
+  { x = [-5.39, 5.39], z = [-16.5, -0.77], level = 0, paint = 0x43545a, roof = false },
+  { x = [-5.39, 5.39], z = [0.77, 16.5], level = 0, paint = 0x43545a, roof = false },
+  { x = [-5.39, -0.33], z = [-0.77, 0.77], level = 0, paint = 0x43545a, roof = false },
+  { x = [1.03, 5.39], z = [-0.77, 0.77], level = 0, paint = 0x43545a, roof = false },
+  { x = [-5.26, 5.26], z = [-17.3, -16.5], level = 0, paint = 0x43545a, roof = false },
+  { x = [-3, 3], z = [16.5, 18], level = 0, paint = 0x43545a, roof = false },
+  { x = [-5.55, -1.45], z = [-1.25, 1.25], level = 0, paint = 0x4b6476, roof = false },
+  { x = [-5.55, -1.45], z = [-1.25, 1.25], level = 2.8, paint = 0x4b6476, roof = true },
+  { x = [1.45, 5.55], z = [-1.25, 1.25], level = 0, paint = 0x3f706b, roof = false },
+  { x = [1.45, 5.55], z = [-1.25, 1.25], level = 2.8, paint = 0x3f706b, roof = true },
+  { x = [-8.7, -5.55], z = [-1.25, 1.25], level = 0, paint = 0x566777, roof = false },
+  { x = [-12.3, -8.7], z = [-2.4, 2.4], level = 0, paint = 0x665e54, roof = false },
+  { x = [-12.3, -5.55], z = [-1.25, 1.25], level = 2.8, paint = 0x566777, roof = true },
+  { x = [5.55, 10.8], z = [-2.5, 2.5], level = -0.72, paint = 0x36555c, roof = false },
+  { x = [-4.4, 4.4], z = [-10, 6], level = -2.65, paint = 0x455861, roof = false },
+  { x = [-1.5, -0.4], z = [-1.4, 1.4], level = 2.7, paint = 0x9d7a52, roof = true },
+  { x = [1, 1.5], z = [-1.4, 1.4], level = 2.7, paint = 0x9d7a52, roof = true },
+  { x = [-0.4, 1], z = [-1.4, -0.75], level = 2.7, paint = 0x9d7a52, roof = true },
+  { x = [-0.4, 1], z = [0.75, 1.4], level = 2.7, paint = 0x9d7a52, roof = true },
+  { x = [-1.5, -0.4], z = [-1.4, 1.4], level = 5.48, paint = 0x9d7a52, roof = true },
+  { x = [1, 1.5], z = [-1.4, 1.4], level = 5.48, paint = 0x9d7a52, roof = true },
+  { x = [-0.4, 1], z = [-1.4, -0.75], level = 5.48, paint = 0x9d7a52, roof = true },
+  { x = [-0.4, 1], z = [0.75, 1.4], level = 5.48, paint = 0x9d7a52, roof = true },
+  { x = [-1.24, 1.3], z = [-3.4, -1.4], level = 5.48, paint = 0x59717c, roof = false },
+  { x = [-1.24, 1.3], z = [1.4, 3.4], level = 5.48, paint = 0x59717c, roof = false }
+]
+
+walls = [
+  { span = [-5.26, 5.26], at = -17.3, normal = z, height = [0, 3], paint = 0x4a636a },
+  { span = [-3, 3], at = 18, normal = z, height = [0, 3], paint = 0x4a636a },
+  { span = [14.8, 18], at = -3, normal = x, height = [0, 2.75], paint = 0x4a636a },
+  { span = [14.8, 18], at = 3, normal = x, height = [0, 2.75], paint = 0x4a636a },
+  { span = [-5.4, -1.45], at = -8, normal = z, height = [0, 3], paint = 0x4a636a },
+  { span = [1.45, 5.4], at = -8, normal = z, height = [0, 3], paint = 0x4a636a },
+  { span = [-5.4, -1.45], at = -3, normal = z, height = [0, 3], paint = 0x4a636a },
+  { span = [1.45, 5.4], at = -3, normal = z, height = [0, 3], paint = 0x4a636a },
+  { span = [-5.4, -1.45], at = 3, normal = z, height = [0, 3], paint = 0x4a636a },
+  { span = [1.45, 5.4], at = 3, normal = z, height = [0, 3], paint = 0x4a636a },
+  { span = [-5.4, -1.45], at = 7.3, normal = z, height = [0, 3], paint = 0x4a636a },
+  { span = [1.45, 5.4], at = 7.3, normal = z, height = [0, 3], paint = 0x4a636a },
+  { span = [-5.55, -1.45], at = -1.25, normal = z, height = [0, 2.8], paint = 0x4b6476 },
+  { span = [-5.55, -1.45], at = 1.25, normal = z, height = [0, 2.8], paint = 0x4b6476 },
+  { span = [1.45, 5.55], at = -1.25, normal = z, height = [0, 2.8], paint = 0x3f706b },
+  { span = [1.45, 5.55], at = 1.25, normal = z, height = [0, 2.8], paint = 0x3f706b },
+  { span = [-8.7, -5.55], at = -1.25, normal = z, height = [0, 2.8], paint = 0x566777 },
+  { span = [-8.7, -5.55], at = 1.25, normal = z, height = [0, 2.8], paint = 0x566777 },
+  { span = [-12.3, -8.7], at = -2.4, normal = z, height = [0, 2.8], paint = 0x566777 },
+  { span = [-12.3, -8.7], at = 2.4, normal = z, height = [0, 2.8], paint = 0x566777 },
+  { span = [-2.4, 2.4], at = -12.3, normal = x, height = [0, 2.8], paint = 0x566777 },
+  { span = [5.55, 10.8], at = -2.5, normal = z, height = [-0.72, 2.8], paint = 0x406c69 },
+  { span = [5.55, 10.8], at = 2.5, normal = z, height = [-0.72, 2.8], paint = 0x406c69 },
+  { span = [-2.5, 2.5], at = 10.8, normal = x, height = [-0.72, 2.8], paint = 0x406c69 },
+  { span = [-10, 6], at = -4.4, normal = x, height = [-2.65, 0], paint = 0x4a636a },
+  { span = [-10, 6], at = 4.4, normal = x, height = [-2.65, 0], paint = 0x4a636a },
+  { span = [-4.4, 4.4], at = -10, normal = z, height = [-2.65, 0], paint = 0x4a636a },
+  { span = [-4.4, 4.4], at = 6, normal = z, height = [-2.65, 0], paint = 0x4a636a },
+  { span = [-1.5, 1.5], at = -1.25, normal = z, height = [2.7, 5.48], paint = 0x4a636a },
+  { span = [-1.5, 1.5], at = 1.25, normal = z, height = [2.7, 5.48], paint = 0x4a636a },
+  { span = [-1.25, 1.25], at = -1.5, normal = x, height = [2.7, 5.48], paint = 0x4a636a },
+  { span = [-1.25, 1.25], at = 1.5, normal = x, height = [2.7, 5.48], paint = 0x4a636a }
+]
+
+frames = [
+  { passage = engine, span = [-5.4, 5.4], top = 2.8, paint = 0x9d7a52 },
+  { passage = aft_bulkhead, span = [-1.45, 1.45], top = 2.8, paint = 0x9d7a52 },
+  { passage = forward_bulkhead, span = [-1.45, 1.45], top = 2.8, paint = 0x9d7a52 },
+  { passage = cargo, span = [-5.4, 5.4], top = 2.8, paint = 0x4a636a },
+  { passage = aft_service, span = [-12, -8], top = 2.8, paint = 0x4a636a },
+  { passage = reactor, span = [-12, -8], top = 2.8, paint = 0x4a636a },
+  { passage = lounge, span = [-8, -3], top = 2.8, paint = 0x638275 },
+  { passage = starboard_lounge, span = [-8, -3], top = 2.8, paint = 0x807359 },
+  { passage = dock_inner, span = [-3, 3], top = 2.8, paint = 0x566777 },
+  { passage = dive_inner, span = [-3, 3], top = 2.8, paint = 0x406c69 },
+  { passage = port_service, span = [3, 7.3], top = 2.8, paint = 0x4a636a },
+  { passage = starboard_service, span = [3, 7.3], top = 2.8, paint = 0x4a636a },
+  { passage = bridge, span = [7.3, 14.8], top = 2.8, paint = 0x567b91 },
+  { passage = weapons, span = [7.3, 14.8], top = 2.8, paint = 0x69718b },
+  { passage = dock_outer, span = [-1.25, 1.25], top = 2.8, paint = 0x9d7a52 },
+  { passage = dive_outer, span = [-1.25, 1.25], top = 2.8, paint = 0x406c69 },
+  { passage = station, span = [-2.4, 2.4], top = 2.8, paint = 0x566777 },
+  { passage = lower_service, span = [-4.4, 4.4], top = -0.1, paint = 0x4a636a },
+  { passage = ballast, span = [-4.4, 4.4], top = -0.1, paint = 0x566777 }
+]
+
+boxes = [
+  { centre = [-0.29, 1.34, 0.52], half = [0.035, 3.98, 0.05], paint = 0xb2975d, roof = false },
+  { centre = [0.97, 1.34, 0.52], half = [0.035, 3.98, 0.05], paint = 0xb2975d, roof = false },
+  { centre = [0.34, -2.53, 0.52], half = [0.62, 0.026, 0.045], paint = 0xb2975d, roof = false },
+  { centre = [0.34, -2.22, 0.52], half = [0.62, 0.026, 0.045], paint = 0xb2975d, roof = false },
+  { centre = [0.34, -1.91, 0.52], half = [0.62, 0.026, 0.045], paint = 0xb2975d, roof = false },
+  { centre = [0.34, -1.6, 0.52], half = [0.62, 0.026, 0.045], paint = 0xb2975d, roof = false },
+  { centre = [0.34, -1.29, 0.52], half = [0.62, 0.026, 0.045], paint = 0xb2975d, roof = false },
+  { centre = [0.34, -0.98, 0.52], half = [0.62, 0.026, 0.045], paint = 0xb2975d, roof = false },
+  { centre = [0.34, -0.67, 0.52], half = [0.62, 0.026, 0.045], paint = 0xb2975d, roof = false },
+  { centre = [0.34, -0.36, 0.52], half = [0.62, 0.026, 0.045], paint = 0xb2975d, roof = false },
+  { centre = [0.34, -0.0500002, 0.52], half = [0.62, 0.026, 0.045], paint = 0xb2975d, roof = false },
+  { centre = [0.34, 0.26, 0.52], half = [0.62, 0.026, 0.045], paint = 0xb2975d, roof = false },
+  { centre = [0.34, 0.57, 0.52], half = [0.62, 0.026, 0.045], paint = 0xb2975d, roof = false },
+  { centre = [0.34, 0.88, 0.52], half = [0.62, 0.026, 0.045], paint = 0xb2975d, roof = false },
+  { centre = [0.34, 1.19, 0.52], half = [0.62, 0.026, 0.045], paint = 0xb2975d, roof = false },
+  { centre = [0.34, 1.5, 0.52], half = [0.62, 0.026, 0.045], paint = 0xb2975d, roof = false },
+  { centre = [0.34, 1.81, 0.52], half = [0.62, 0.026, 0.045], paint = 0xb2975d, roof = false },
+  { centre = [0.34, 2.12, 0.52], half = [0.62, 0.026, 0.045], paint = 0xb2975d, roof = false },
+  { centre = [0.34, 2.43, 0.52], half = [0.62, 0.026, 0.045], paint = 0xb2975d, roof = false },
+  { centre = [0.34, 2.74, 0.52], half = [0.62, 0.026, 0.045], paint = 0xb2975d, roof = false },
+  { centre = [0.34, 3.05, 0.52], half = [0.62, 0.026, 0.045], paint = 0xb2975d, roof = false },
+  { centre = [0.34, 3.36, 0.52], half = [0.62, 0.026, 0.045], paint = 0xb2975d, roof = false },
+  { centre = [0.34, 3.67, 0.52], half = [0.62, 0.026, 0.045], paint = 0xb2975d, roof = false },
+  { centre = [0.34, 3.98, 0.52], half = [0.62, 0.026, 0.045], paint = 0xb2975d, roof = false },
+  { centre = [0.34, 4.29, 0.52], half = [0.62, 0.026, 0.045], paint = 0xb2975d, roof = false },
+  { centre = [0.34, 4.6, 0.52], half = [0.62, 0.026, 0.045], paint = 0xb2975d, roof = false },
+  { centre = [0.34, 4.91, 0.52], half = [0.62, 0.026, 0.045], paint = 0xb2975d, roof = false },
+  { centre = [-3.25, 0.72, -6.4], half = [0.7, 0.075, 0.52], paint = 0xb78a57, roof = false },
+  { centre = [-3.25, 0.34, -6.4], half = [0.12, 0.34, 0.18], paint = 0x58786d, roof = false },
+  { centre = [-4.2, 0.24, -6.46], half = [0.32, 0.24, 0.87], paint = 0x5c8578, roof = false },
+  { centre = [3.3, 0.74, -5.55], half = [0.68, 0.74, 0.76], paint = 0x867456, roof = false },
+  { centre = [-3.35, 0.73, 11.3], half = [0.82, 0.73, 0.3], paint = 0x6f7b8d, roof = false },
+  { centre = [3.35, 0.79, 11.9], half = [1.1, 0.79, 0.38], paint = 0x658493, roof = false },
+  { centre = [2.85, 0.61, 4.2], half = [0.72, 0.61, 0.37], paint = 0x63828c, roof = false },
+  { centre = [-3.2, 0.59, 4.2], half = [0.72, 0.59, 0.38], paint = 0x687c86, roof = false },
+  { centre = [0, 0.84, -16.2], half = [1.6, 0.84, 0.82], paint = 0x776e59, roof = false },
+  { centre = [-2.15, 0.86, 16.55], half = [0.52, 0.86, 1.22], paint = 0x947a58, roof = false },
+  { centre = [-2.15, -1.99, -6.6], half = [0.84, 0.66, 2.22], paint = 0x5c7380, roof = false },
+  { centre = [2.15, 0.86, 16.55], half = [0.52, 0.86, 1.22], paint = 0x947a58, roof = false },
+  { centre = [2.15, -1.99, -6.6], half = [0.84, 0.66, 2.22], paint = 0x5c7380, roof = false },
+  { centre = [2.8, -1.95, 3.9], half = [0.79, 0.7, 1.37], paint = 0x607a85, roof = false },
+  { centre = [-10.9, 0.53, 1.7], half = [0.85, 0.53, 0.42], paint = 0x927555, roof = false }
+]
+
+repairs = [
+  { id = lounge, name = "Port lounge hull panel", room = port_lounge
+    panel = { centre = [-5.15, 1.18, -6.75], half = [0.14, 0.35, 0.55], paint = 0x76a9a1, rotation = [0, 0, 1, -0.22] } },
+  { id = engine, name = "Engine hull panel", room = engine
+    panel = { centre = [-5.16, 1.14, -14.4], half = [0.14, 0.35, 0.56], paint = 0x76a9a1, rotation = [0, 0, 1, -0.22] } },
+  { id = station, name = "Workshop hull panel", room = station
+    panel = { centre = [-12.2, 1.04, -0.8], half = [0.13, 0.35, 0.6], paint = 0x76a9a1 } }
+]
+
+equipment = [
+  { kind = reactor, name = "Reactor", collision = true
+    model = { centre = [3.65, 0.87, -10.7], half = [0.76, 0.87, 0.68], paint = 0xc49456 } },
+  { kind = relay, name = "Forward feed", collision = false
+    model = { centre = [-1.33, 1.25, -8.64], half = [0.12, 0.25, 0.23], paint = 0x9b7042 } },
+  { kind = local, name = "Local pump feed", collision = false
+    model = { centre = [-1.33, 1.25, -9.18], half = [0.12, 0.25, 0.19], paint = 0x9b7042 } },
+  { kind = pump, name = "Pump", collision = true
+    model = { centre = [1.04, 0.55, -9.27], half = [0.28, 0.5, 0.33], paint = 0x567e82 } },
+  { kind = dock, name = "Dock clamp", collision = false
+    model = { centre = [-1.34, 1.24, 1.38], half = [0.12, 0.22, 0.16], paint = 0xb48945 } },
+  { kind = dive_cycle, name = "Fill or drain dive lock", collision = false
+    model = { centre = [3.5, 1.18, 1.13], half = [0.18, 0.23, 0.11], paint = 0x71b7b0 } },
+  { kind = optics, name = "Bridge optics post", collision = true
+    model = { centre = [3.2, 0.72, 9.35], half = [0.36, 0.72, 0.38], paint = 0x7ca3ad } },
+  { kind = light, name = "Optics light", collision = false
+    model = { centre = [3.23, 1.42, 9.87], half = [0.16, 0.13, 0.14], paint = 0xa9d3c6 } },
+  { kind = head, name = "External optical head", collision = false
+    model = { centre = [6.06, 1.5, 1.51], half = [0.31, 0.22, 0.26], paint = 0x7ca3ad } }
+]
+
+indicators = [
+  { centre = [3.7, 3.18, 11.1], source = optics },
+  { centre = [1.1, 2.67, -9], source = reactor },
+  { centre = [0, 2.67, -14], source = reactor },
+  { centre = [-3.5, 2.62, 0], source = dock },
+  { centre = [3.5, 2.62, 0], source = dive_cycle }
+]
+
+systems = {
+  pump_power = [reactor, local]
+  optic_power = [reactor, relay]
+  pump = { room = aft, rate = 0.95 }
+  dock_lock = { room = dock_lock, inner = dock_inner, outer = dock_outer, rate = 4 }
+  wet_lock = { room = dive_lock, inner = dive_inner, outer = dive_outer, rate = 4 }
+}
