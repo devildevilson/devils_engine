@@ -3,6 +3,7 @@
 #include <vector>
 
 #include "console.h"
+#include "screen_types.h"
 #include "interior.h"
 #include "simulation.h"
 #include "sonar.h"
@@ -25,24 +26,23 @@ launch_site dock_approach(const outpost_dock&);
 
 class voyage {
 public:
-  voyage(const jolt_runtime&, gn09_next::runtime&, interior::screen_scripts&, uint64_t seed, const launch_site&,
+  voyage(const jolt_runtime&, gn09_next::runtime&, const interior::cabin_sources&, uint64_t seed, const launch_site&,
          chunks::chunk_window, std::optional<outpost_dock> dock = std::nullopt);
   void tick(const interior::actor_input&);
   glm::dvec3 to_world(glm::vec3 cabin_point) const;
   glm::vec3 to_cabin(glm::dvec3 world_point) const;
-  interior::screen_scripts& screens() const { return *screens_; }
   const std::optional<outpost_dock>& dock() const { return dock_; }
 
   simulation boat;
   interior::cabin room;
   interior::sonar_history sonar;
-  // The console of the local player. With remote players each client keeps its own.
+  // The console of the local player. With remote players each client keeps its own. Its Lua panels send commands
+  // from the frames of the renderer (cabin_screens), which this class does not draw.
   interior::console desk;
 
 private:
   void step_cabin(const interior::actor_input&, const interior::cabin_motion&);
 
-  interior::screen_scripts* screens_;
   glm::dvec3 beacon_;
   std::vector<interior::command> commands_;
   std::optional<outpost_dock> dock_;

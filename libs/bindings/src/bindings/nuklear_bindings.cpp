@@ -1,3 +1,7 @@
+#include <algorithm>
+#include <array>
+#include <tuple>
+
 #include "devils_engine/utils/core.h"
 #include "devils_engine/visage/header.h"
 #include "nuklear_bindings.h"
@@ -15,7 +19,7 @@
 namespace devils_engine {
 namespace bindings {
 struct nk {
-  static nk_context* ctx_ptr;
+  nk_context* ctx_ptr = nullptr;
   static std::unique_ptr<nk_text_edit> default_editor;
   static std::string default_text_editor_buffer;
   static sol::function text_edit_filter;
@@ -66,196 +70,196 @@ struct nk {
     return c;
   }
 
-  static bool begin(const char* title, const sol::table& rect, const uint32_t flags) {
+  bool begin(const char* title, const sol::table& rect, const uint32_t flags) {
     const auto r = to_rect(rect);
     return nk_begin(ctx_ptr, title, r, flags);
   }
 
-  static bool begin_titled(const char* name, const char* title, const sol::table& rect, const uint32_t flags) {
+  bool begin_titled(const char* name, const char* title, const sol::table& rect, const uint32_t flags) {
     const auto r = to_rect(rect);
     return nk_begin_titled(ctx_ptr, name, title, r, flags);
   }
 
-  static void end() {
+  void end() {
     nk_end(ctx_ptr);
   }
 
   //nk_window_find
   // window
 
-  static auto window_get_bounds() {
+  auto window_get_bounds() {
     const auto& r = nk_window_get_bounds(ctx_ptr);
-    return sol::as_table(std::initializer_list{r.x, r.y, r.w, r.h});
+    return sol::as_table(std::array{r.x, r.y, r.w, r.h});
   }
 
-  static auto window_get_position() {
+  auto window_get_position() {
     const auto& p = nk_window_get_position(ctx_ptr);
-    return sol::as_table(std::initializer_list{p.x, p.y});
+    return sol::as_table(std::array{p.x, p.y});
   }
 
-  static auto window_get_size() {
+  auto window_get_size() {
     const auto& p = nk_window_get_size(ctx_ptr);
-    return sol::as_table(std::initializer_list{p.x, p.y});
+    return sol::as_table(std::array{p.x, p.y});
   }
 
-  static float window_get_width() {
+  float window_get_width() {
     return nk_window_get_width(ctx_ptr);
   }
 
-  static float window_get_height() {
+  float window_get_height() {
     return nk_window_get_height(ctx_ptr);
   }
 
   //nk_window_get_panel
 
-  static auto window_get_content_region() {
+  auto window_get_content_region() {
     const auto& r = nk_window_get_content_region(ctx_ptr);
-    return sol::as_table(std::initializer_list{r.x, r.y, r.w, r.h});
+    return sol::as_table(std::array{r.x, r.y, r.w, r.h});
   }
 
-  static auto window_get_content_region_min() {
+  auto window_get_content_region_min() {
     const auto& p = nk_window_get_content_region_min(ctx_ptr);
-    return sol::as_table(std::initializer_list{p.x, p.y});
+    return sol::as_table(std::array{p.x, p.y});
   }
 
-  static auto window_get_content_region_max() {
+  auto window_get_content_region_max() {
     const auto& p = nk_window_get_content_region_max(ctx_ptr);
-    return sol::as_table(std::initializer_list{p.x, p.y});
+    return sol::as_table(std::array{p.x, p.y});
   }
 
-  static auto window_get_content_region_size() {
+  auto window_get_content_region_size() {
     const auto& p = nk_window_get_content_region_size(ctx_ptr);
-    return sol::as_table(std::initializer_list{p.x, p.y});
+    return sol::as_table(std::array{p.x, p.y});
   }
 
   //nk_window_get_canvas - не уверен что потребуется
 
-  static std::tuple<uint32_t, uint32_t> window_get_scroll() {
+  std::tuple<uint32_t, uint32_t> window_get_scroll() {
     uint32_t x, y;
     nk_window_get_scroll(ctx_ptr, &x, &y);
     return std::make_tuple(x, y);
   }
 
-  static bool window_has_focus() {
+  bool window_has_focus() {
     return nk_window_has_focus(ctx_ptr);
   }
 
-  static bool window_is_hovered() {
+  bool window_is_hovered() {
     return nk_window_is_hovered(ctx_ptr);
   }
 
-  static bool window_is_any_hovered() {
+  bool window_is_any_hovered() {
     return nk_window_is_any_hovered(ctx_ptr);
   }
 
-  static bool item_is_any_active() {
+  bool item_is_any_active() {
     return nk_item_is_any_active(ctx_ptr);
   }
 
-  static bool window_is_collapsed(const char* name) {
+  bool window_is_collapsed(const char* name) {
     return nk_window_is_collapsed(ctx_ptr, name);
   }
 
-  static bool window_is_closed(const char* name) {
+  bool window_is_closed(const char* name) {
     return nk_window_is_closed(ctx_ptr, name);
   }
 
-  static bool window_is_hidden(const char* name) {
+  bool window_is_hidden(const char* name) {
     return nk_window_is_hidden(ctx_ptr, name);
   }
 
-  static bool window_is_active(const char* name) {
+  bool window_is_active(const char* name) {
     return nk_window_is_active(ctx_ptr, name);
   }
 
-  static void window_set_bounds(const char* name, const sol::table& rect) {
+  void window_set_bounds(const char* name, const sol::table& rect) {
     const auto r = to_rect(rect);
     nk_window_set_bounds(ctx_ptr, name, r);
   }
 
-  static void window_set_position(const char* name, const sol::table& rect) {
+  void window_set_position(const char* name, const sol::table& rect) {
     const auto r = to_vec2(rect);
     nk_window_set_position(ctx_ptr, name, r);
   }
 
-  static void window_set_size(const char* name, const sol::table& rect) {
+  void window_set_size(const char* name, const sol::table& rect) {
     const auto r = to_vec2(rect);
     nk_window_set_size(ctx_ptr, name, r);
   }
 
-  static void window_set_focus(const char* name) {
+  void window_set_focus(const char* name) {
     nk_window_set_focus(ctx_ptr, name);
   }
 
-  static void window_set_scroll(const uint32_t x, const uint32_t y) {
+  void window_set_scroll(const uint32_t x, const uint32_t y) {
     nk_window_set_scroll(ctx_ptr, x, y);
   }
 
-  static void window_close(const char* name) {
+  void window_close(const char* name) {
     nk_window_close(ctx_ptr, name);
   }
 
-  static void window_collapse(const char* name, const int32_t state) {
+  void window_collapse(const char* name, const int32_t state) {
     nk_window_collapse(ctx_ptr, name, nk_collapse_states(state));
   }
 
-  static void window_collapse_if(const char* name, const int32_t state, const bool cond) {
+  void window_collapse_if(const char* name, const int32_t state, const bool cond) {
     nk_window_collapse_if(ctx_ptr, name, nk_collapse_states(state), cond);
   }
 
-  static void window_show(const char* name, const int32_t state, const bool) {
+  void window_show(const char* name, const int32_t state, const bool) {
     nk_window_show(ctx_ptr, name, nk_show_states(state));
   }
 
-  static void window_show_if(const char* name, const int32_t state, const bool cond) {
+  void window_show_if(const char* name, const int32_t state, const bool cond) {
     nk_window_show_if(ctx_ptr, name, nk_show_states(state), cond);
   }
 
-  static void rule_horizontal(const sol::table& color, const bool rounding) {
+  void rule_horizontal(const sol::table& color, const bool rounding) {
     const auto c = to_color(color);
     nk_rule_horizontal(ctx_ptr, c, rounding);
   }
 
   // layout
 
-  static void layout_set_min_row_height(const float height) {
+  void layout_set_min_row_height(const float height) {
     nk_layout_set_min_row_height(ctx_ptr, height);
   }
 
-  static void layout_reset_min_row_height() {
+  void layout_reset_min_row_height() {
     nk_layout_reset_min_row_height(ctx_ptr);
   }
 
-  static auto layout_widget_bounds() {
+  auto layout_widget_bounds() {
     const auto& r = nk_layout_widget_bounds(ctx_ptr);
-    return sol::as_table(std::initializer_list{r.x, r.y, r.w, r.h});
+    return sol::as_table(std::array{r.x, r.y, r.w, r.h});
   }
 
-  static float layout_ratio_from_pixel(const float pixel_width) {
+  float layout_ratio_from_pixel(const float pixel_width) {
     return nk_layout_ratio_from_pixel(ctx_ptr, pixel_width);
   }
 
-  static void layout_row_dynamic(const float height, const int32_t cols) {
+  void layout_row_dynamic(const float height, const int32_t cols) {
     nk_layout_row_dynamic(ctx_ptr, height, cols);
   }
 
-  static void layout_row_static(const float height, const int32_t item_width, const int32_t cols) {
+  void layout_row_static(const float height, const int32_t item_width, const int32_t cols) {
     nk_layout_row_static(ctx_ptr, height, item_width, cols);
   }
 
-  static void layout_row_begin(const int32_t fmt, const float height, const int32_t cols) {
+  void layout_row_begin(const int32_t fmt, const float height, const int32_t cols) {
     nk_layout_row_begin(ctx_ptr, nk_layout_format(fmt), height, cols);
   }
 
-  static void layout_row_push(const float height) {
+  void layout_row_push(const float height) {
     nk_layout_row_push(ctx_ptr, height);
   }
 
-  static void layout_row_end() {
+  void layout_row_end() {
     nk_layout_row_end(ctx_ptr);
   }
 
-  static void layout_row(const int32_t fmt, const float height, const sol::table& ratios) {
+  void layout_row(const int32_t fmt, const float height, const sol::table& ratios) {
     float ratios_buffer[64]{0.0f};
     int32_t counter = 0;
     for (const auto& [key, value] : ratios) {
@@ -268,31 +272,31 @@ struct nk {
     nk_layout_row(ctx_ptr, nk_layout_format(fmt), height, counter, ratios_buffer);
   }
 
-  static void layout_row_template_begin(const float height) {
+  void layout_row_template_begin(const float height) {
     nk_layout_row_template_begin(ctx_ptr, height);
   }
 
-  static void layout_row_template_push_dynamic() {
+  void layout_row_template_push_dynamic() {
     nk_layout_row_template_push_dynamic(ctx_ptr);
   }
 
-  static void layout_row_template_push_variable(const float min_width) {
+  void layout_row_template_push_variable(const float min_width) {
     nk_layout_row_template_push_variable(ctx_ptr, min_width);
   }
 
-  static void layout_row_template_push_static(const float width) {
+  void layout_row_template_push_static(const float width) {
     nk_layout_row_template_push_static(ctx_ptr, width);
   }
 
-  static void layout_row_template_end() {
+  void layout_row_template_end() {
     nk_layout_row_template_end(ctx_ptr);
   }
 
-  static void layout_space_begin(const int32_t fmt, const float height, const int32_t widget_count) {
+  void layout_space_begin(const int32_t fmt, const float height, const int32_t widget_count) {
     nk_layout_space_begin(ctx_ptr, nk_layout_format(fmt), height, widget_count);
   }
 
-  static void layout_space_push(const sol::table& rect) {
+  void layout_space_push(const sol::table& rect) {
     struct nk_rect r = {};
     r.x = rect.get_or(1, 0.0f);
     r.y = rect.get_or(2, 0.0f);
@@ -302,58 +306,58 @@ struct nk {
     nk_layout_space_push(ctx_ptr, r);
   }
 
-  static void layout_space_end() {
+  void layout_space_end() {
     nk_layout_space_end(ctx_ptr);
   }
 
-  static auto layout_space_bounds() {
+  auto layout_space_bounds() {
     const auto& r = nk_layout_space_bounds(ctx_ptr);
-    return sol::as_table(std::initializer_list{r.x, r.y, r.w, r.h});
+    return sol::as_table(std::array{r.x, r.y, r.w, r.h});
   }
 
-  static auto layout_space_to_screen(const sol::table& vec) {
+  auto layout_space_to_screen(const sol::table& vec) {
     const auto v = to_vec2(vec);
     const auto& p = nk_layout_space_to_screen(ctx_ptr, v);
-    return sol::as_table(std::initializer_list{p.x, p.y});
+    return sol::as_table(std::array{p.x, p.y});
   }
 
-  static auto layout_space_to_local(const sol::table& vec) {
+  auto layout_space_to_local(const sol::table& vec) {
     const auto v = to_vec2(vec);
     const auto& p = nk_layout_space_to_local(ctx_ptr, v);
-    return sol::as_table(std::initializer_list{p.x, p.y});
+    return sol::as_table(std::array{p.x, p.y});
   }
 
-  static auto layout_space_rect_to_screen(const sol::table& rect) {
+  auto layout_space_rect_to_screen(const sol::table& rect) {
     const auto r = to_rect(rect);
     const auto& p = nk_layout_space_rect_to_screen(ctx_ptr, r);
-    return sol::as_table(std::initializer_list{p.x, p.y, p.w, p.h});
+    return sol::as_table(std::array{p.x, p.y, p.w, p.h});
   }
 
-  static auto layout_space_rect_to_local(const sol::table& rect) {
+  auto layout_space_rect_to_local(const sol::table& rect) {
     const auto r = to_rect(rect);
     const auto& p = nk_layout_space_rect_to_local(ctx_ptr, r);
-    return sol::as_table(std::initializer_list{p.x, p.y, p.w, p.h});
+    return sol::as_table(std::array{p.x, p.y, p.w, p.h});
   }
 
-  static void spacer() {
+  void spacer() {
     nk_spacer(ctx_ptr);
   }
 
   // group
 
-  static bool group_begin(const char* title, const uint32_t flags) {
+  bool group_begin(const char* title, const uint32_t flags) {
     return nk_group_begin(ctx_ptr, title, flags);
   }
 
-  static bool group_begin_titled(const char* name, const char* title, const uint32_t flags) {
+  bool group_begin_titled(const char* name, const char* title, const uint32_t flags) {
     return nk_group_begin_titled(ctx_ptr, name, title, flags);
   }
 
-  static void group_end() {
+  void group_end() {
     nk_group_end(ctx_ptr);
   }
 
-  static std::tuple<uint32_t*, uint32_t*> get_or_create_scroll(const char* id, const nk_scroll& scroll) {
+  std::tuple<uint32_t*, uint32_t*> get_or_create_scroll(const char* id, const nk_scroll& scroll) {
     auto win = ctx_ptr->current;
     const int32_t id_len = nk_strlen(id);
     const nk_hash id_hash = nk_murmur_hash(id, id_len, NK_PANEL_GROUP);
@@ -378,7 +382,7 @@ struct nk {
   }
 
   // эта функция нужна чтобы указать значения по умолчанию для полос прокрутки
-  static bool group_scrolled_begin(const char* title, const sol::table& t, const uint32_t flags) {
+  bool group_scrolled_begin(const char* title, const sol::table& t, const uint32_t flags) {
     struct nk_scroll r = {};
     r.x = t.get_or(1, 0u);
     r.y = t.get_or(2, 0u);
@@ -386,17 +390,17 @@ struct nk {
     return nk_group_scrolled_offset_begin(ctx_ptr, x_offset, y_offset, title, flags);
   }
 
-  static void group_scrolled_end() {
+  void group_scrolled_end() {
     nk_group_scrolled_end(ctx_ptr);
   }
 
-  static std::tuple<uint32_t, uint32_t> group_get_scroll(const char* title) {
+  std::tuple<uint32_t, uint32_t> group_get_scroll(const char* title) {
     uint32_t x = 0, y = 0;
     nk_group_get_scroll(ctx_ptr, title, &x, &y);
     return std::make_tuple(x, y);
   }
 
-  static void group_set_scroll(const char* id, const sol::table& t) {
+  void group_set_scroll(const char* id, const sol::table& t) {
     struct nk_scroll r = {};
     r.x = t.get_or(1, 0u);
     r.y = t.get_or(2, 0u);
@@ -405,21 +409,21 @@ struct nk {
 
   // tree
 
-  static bool tree_push(sol::this_state s, const char* title, const int32_t type, const int32_t state) {
+  bool tree_push(sol::this_state s, const char* title, const int32_t type, const int32_t state) {
     lua_Debug ar;
     lua_getstack(s.L, 1, &ar); // where function was called
     lua_getinfo(s.L, "nSl", &ar);
     return nk_tree_push_hashed(ctx_ptr, nk_tree_type(type), title, nk_collapse_states(state), ar.source, ar.srclen, ar.currentline);
   }
 
-  static bool tree_push_id(sol::this_state s, const char* title, const int32_t type, const int32_t state, const int32_t id) {
+  bool tree_push_id(sol::this_state s, const char* title, const int32_t type, const int32_t state, const int32_t id) {
     lua_Debug ar;
     lua_getstack(s.L, 1, &ar); // where function was called
     lua_getinfo(s.L, "nSl", &ar);
     return nk_tree_push_hashed(ctx_ptr, nk_tree_type(type), title, nk_collapse_states(state), ar.source, ar.srclen, id);
   }
 
-  static bool tree_push_hashed(const char* title, const int32_t type, const int32_t state, const char* hash, const int32_t id) {
+  bool tree_push_hashed(const char* title, const int32_t type, const int32_t state, const char* hash, const int32_t id) {
     const size_t len = strlen(hash);
     return nk_tree_push_hashed(ctx_ptr, nk_tree_type(type), title, nk_collapse_states(state), hash, len, id);
   }
@@ -429,7 +433,7 @@ struct nk {
   // в общем то в моем случае практически всегда хватает просто подрегиона в нормализованных координатах
   // короч тут нужно подумать... скорее всего будет несколько функций принимающих ресурс + размеры
   // из которых будет составлена структура для гпу
-  static bool tree_image_push(sol::this_state s, const char* title, const int32_t type, const int32_t state) {
+  bool tree_image_push(sol::this_state s, const char* title, const int32_t type, const int32_t state) {
     struct nk_image img;
     lua_Debug ar;
     lua_getstack(s.L, 1, &ar); // where function was called
@@ -438,7 +442,7 @@ struct nk {
     return nk_tree_image_push_hashed(ctx_ptr, nk_tree_type(type), img, title, nk_collapse_states(state), ar.source, ar.srclen, ar.currentline);
   }
 
-  static bool tree_image_push_id(sol::this_state s, const char* title, const int32_t type, const int32_t state, const int32_t id) {
+  bool tree_image_push_id(sol::this_state s, const char* title, const int32_t type, const int32_t state, const int32_t id) {
     struct nk_image img;
     lua_Debug ar;
     lua_getstack(s.L, 1, &ar); // where function was called
@@ -447,17 +451,17 @@ struct nk {
     return nk_tree_image_push_hashed(ctx_ptr, nk_tree_type(type), img, title, nk_collapse_states(state), ar.source, ar.srclen, id);
   }
 
-  static bool tree_image_push_hashed(const char* title, const int32_t type, const int32_t state, const char* hash, const int32_t id) {
+  bool tree_image_push_hashed(const char* title, const int32_t type, const int32_t state, const char* hash, const int32_t id) {
     struct nk_image img;
     utils::error{}("Not implemented yet");
     return nk_tree_image_push_hashed(ctx_ptr, nk_tree_type(type), img, title, nk_collapse_states(state), hash, strlen(hash), id);
   }
 
-  static void tree_pop() {
+  void tree_pop() {
     nk_tree_pop(ctx_ptr);
   }
 
-  static bool tree_state_push(sol::this_state s, const char* title, const int32_t type, const int32_t init_state) {
+  bool tree_state_push(sol::this_state s, const char* title, const int32_t type, const int32_t init_state) {
     lua_Debug ar;
     lua_getstack(s.L, 1, &ar); // where function was called
     lua_getinfo(s.L, "nSl", &ar);
@@ -472,7 +476,7 @@ struct nk {
     return nk_tree_state_push(ctx_ptr, nk_tree_type(type), title, (enum nk_collapse_states*)state);
   }
 
-  static void tree_state_image_push(sol::this_state s, const char* title, const int32_t type, const int32_t init_state) {
+  void tree_state_image_push(sol::this_state s, const char* title, const int32_t type, const int32_t init_state) {
     struct nk_image img;
     lua_Debug ar;
     lua_getstack(s.L, 1, &ar); // where function was called
@@ -489,11 +493,11 @@ struct nk {
     nk_tree_state_image_push(ctx_ptr, nk_tree_type(type), img, title, (enum nk_collapse_states*)state);
   }
 
-  static void tree_state_pop() {
+  void tree_state_pop() {
     nk_tree_state_pop(ctx_ptr);
   }
 
-  static std::tuple<bool, bool> tree_element_push(sol::this_state s, const char* title, const int32_t type, const int32_t init_state, nk_bool sel) {
+  std::tuple<bool, bool> tree_element_push(sol::this_state s, const char* title, const int32_t type, const int32_t init_state, nk_bool sel) {
     lua_Debug ar;
     lua_getstack(s.L, 1, &ar); // where function was called
     lua_getinfo(s.L, "nSl", &ar);
@@ -502,7 +506,7 @@ struct nk {
     return std::make_tuple(ret, sel);
   }
 
-  static std::tuple<bool, bool> tree_element_push_id(sol::this_state s, const char* title, const int32_t type, const int32_t init_state, nk_bool sel, const int32_t id) {
+  std::tuple<bool, bool> tree_element_push_id(sol::this_state s, const char* title, const int32_t type, const int32_t init_state, nk_bool sel, const int32_t id) {
     lua_Debug ar;
     lua_getstack(s.L, 1, &ar); // where function was called
     lua_getinfo(s.L, "nSl", &ar);
@@ -511,12 +515,12 @@ struct nk {
     return std::make_tuple(ret, sel);
   }
 
-  static std::tuple<bool, bool> tree_element_push_hashed(sol::this_state, const char* title, const int32_t type, const int32_t init_state, nk_bool sel, const char* hash, const int32_t id) {
+  std::tuple<bool, bool> tree_element_push_hashed(sol::this_state, const char* title, const int32_t type, const int32_t init_state, nk_bool sel, const char* hash, const int32_t id) {
     const auto ret = nk_tree_element_push_hashed(ctx_ptr, nk_tree_type(type), title, nk_collapse_states(init_state), &sel, hash, strlen(hash), id);
     return std::make_tuple(ret, sel);
   }
 
-  static std::tuple<bool, bool> tree_element_image_push(sol::this_state s, const char* title, const int32_t type, const int32_t init_state, nk_bool sel) {
+  std::tuple<bool, bool> tree_element_image_push(sol::this_state s, const char* title, const int32_t type, const int32_t init_state, nk_bool sel) {
     struct nk_image img;
     lua_Debug ar;
     lua_getstack(s.L, 1, &ar); // where function was called
@@ -526,7 +530,7 @@ struct nk {
     return std::make_tuple(ret, sel);
   }
 
-  static std::tuple<bool, bool> tree_element_image_push_id(sol::this_state s, const char* title, const int32_t type, const int32_t init_state, nk_bool sel, const int32_t id) {
+  std::tuple<bool, bool> tree_element_image_push_id(sol::this_state s, const char* title, const int32_t type, const int32_t init_state, nk_bool sel, const int32_t id) {
     struct nk_image img;
     lua_Debug ar;
     lua_getstack(s.L, 1, &ar); // where function was called
@@ -536,7 +540,7 @@ struct nk {
     return std::make_tuple(ret, sel);
   }
 
-  static std::tuple<bool, bool> tree_element_image_push_hashed(sol::this_state, const char* title, const int32_t type, const int32_t init_state, nk_bool sel, const char* hash, const int32_t id) {
+  std::tuple<bool, bool> tree_element_image_push_hashed(sol::this_state, const char* title, const int32_t type, const int32_t init_state, nk_bool sel, const char* hash, const int32_t id) {
     struct nk_image img;
     utils::error{}("Not implemented yet");
     const auto ret = nk_tree_element_image_push_hashed(ctx_ptr, nk_tree_type(type), img, title, nk_collapse_states(init_state), &sel, hash, strlen(hash), id);
@@ -550,7 +554,7 @@ struct nk {
   //nk_widget_layout_states
   // widget
 
-  static sol::table widget_state(sol::this_state s, const sol::table& rect) {
+  sol::table widget_state(sol::this_state s, const sol::table& rect) {
     sol::state_view lua(s);
     auto r = to_rect(rect);
     const auto ls = nk_widget(&r, ctx_ptr);
@@ -562,7 +566,7 @@ struct nk {
     return table;
   }
 
-  static sol::table widget_fitting_state(sol::this_state s, const sol::table& rect, const sol::table& vec) {
+  sol::table widget_fitting_state(sol::this_state s, const sol::table& rect, const sol::table& vec) {
     sol::state_view lua(s);
     auto r = to_rect(rect);
     const auto v = to_vec2(vec);
@@ -576,50 +580,50 @@ struct nk {
     return table;
   }
 
-  static auto widget_bounds() {
+  auto widget_bounds() {
     const auto r = nk_widget_bounds(ctx_ptr);
-    return sol::as_table(std::initializer_list{r.x, r.y, r.w, r.h});
+    return sol::as_table(std::array{r.x, r.y, r.w, r.h});
   }
 
-  static auto widget_position() {
+  auto widget_position() {
     const auto p = nk_widget_position(ctx_ptr);
-    return sol::as_table(std::initializer_list{p.x, p.y});
+    return sol::as_table(std::array{p.x, p.y});
   }
 
-  static auto widget_size() {
+  auto widget_size() {
     const auto s = nk_widget_size(ctx_ptr);
-    return sol::as_table(std::initializer_list{s.x, s.y});
+    return sol::as_table(std::array{s.x, s.y});
   }
 
-  static float widget_width() {
+  float widget_width() {
     return nk_widget_width(ctx_ptr);
   }
 
-  static float widget_height() {
+  float widget_height() {
     return nk_widget_height(ctx_ptr);
   }
 
-  static bool widget_is_hovered() {
+  bool widget_is_hovered() {
     return nk_widget_is_hovered(ctx_ptr);
   }
 
-  static bool widget_is_mouse_clicked(const int32_t buttons) {
+  bool widget_is_mouse_clicked(const int32_t buttons) {
     return nk_widget_is_mouse_clicked(ctx_ptr, nk_buttons(buttons));
   }
 
-  static bool widget_has_mouse_click_down(const int32_t buttons, const bool down) {
+  bool widget_has_mouse_click_down(const int32_t buttons, const bool down) {
     return nk_widget_has_mouse_click_down(ctx_ptr, nk_buttons(buttons), down);
   }
 
-  static void widget_disable_begin() {
+  void widget_disable_begin() {
     nk_widget_disable_begin(ctx_ptr);
   }
 
-  static void widget_disable_end() {
+  void widget_disable_end() {
     nk_widget_disable_end(ctx_ptr);
   }
 
-  static void spacing(const int32_t cols) {
+  void spacing(const int32_t cols) {
     nk_spacing(ctx_ptr, cols);
   }
 
@@ -627,7 +631,7 @@ struct nk {
 
   // цвет — sol::object (НЕ sol::optional): опциональный аргумент в средней позиции при nil из lua
   // не занимает слот стека -> flags читается неверно. См. sol-optional-middle-arg-gotcha.
-  static void text(const char* txt, const sol::object& color, const uint32_t flags) {
+  void text(const char* txt, const sol::object& color, const uint32_t flags) {
     if (color.is<sol::table>()) {
       const auto c = to_color(color.as<sol::table>());
       nk_text_colored(ctx_ptr, txt, strlen(txt), flags, c);
@@ -636,7 +640,7 @@ struct nk {
     }
   }
 
-  static void text_wrap(const char* txt, const sol::optional<sol::table>& opt_color) {
+  void text_wrap(const char* txt, const sol::optional<sol::table>& opt_color) {
     if (opt_color.has_value()) {
       auto t = opt_color.value();
       const auto c = to_color(t);
@@ -649,7 +653,7 @@ struct nk {
   // ВАЖНО: цвет — sol::object, а НЕ sol::optional<sol::table>. Опциональный аргумент в СРЕДНЕЙ
   // позиции при передаче nil из lua НЕ занимает слот стека -> следующий аргумент (flags) читается
   // неверно (=0), из-за чего nk_label с align 0 ничего не рисует. sol::object всегда занимает слот.
-  static void label(const char* txt, const sol::object& color, const uint32_t flags) {
+  void label(const char* txt, const sol::object& color, const uint32_t flags) {
     if (color.is<sol::table>()) {
       const auto c = to_color(color.as<sol::table>());
       nk_label_colored(ctx_ptr, txt, flags, c);
@@ -658,7 +662,7 @@ struct nk {
     }
   }
 
-  static void label_wrap(const char* txt, const sol::optional<sol::table>& opt_color) {
+  void label_wrap(const char* txt, const sol::optional<sol::table>& opt_color) {
     if (opt_color.has_value()) {
       auto t = opt_color.value();
       const auto c = to_color(t);
@@ -668,7 +672,7 @@ struct nk {
     }
   }
 
-  static void image(const struct nk_image* img, const sol::optional<sol::table>& opt_color) {
+  void image(const struct nk_image* img, const sol::optional<sol::table>& opt_color) {
     if (opt_color.has_value()) {
       auto t = opt_color.value();
       const auto c = to_color(t);
@@ -684,7 +688,7 @@ struct nk {
   // и по приходящему типу посмотреть просто
 
   // первый аргумент — сама таблица nk.button (приходит из __call метатаблицы), игнорируем
-  static bool button(sol::table, sol::object o) {
+  bool button(sol::table, sol::object o) {
     bool ret = false;
     if (o.is<std::string_view>()) {
       const auto txt = o.as<std::string_view>();
@@ -705,7 +709,14 @@ struct nk {
     return ret;
   }
 
-  static bool button(sol::table, sol::object o, const std::string_view& txt, const uint32_t flags) {
+  // `nk.button("txt")` -> (self, txt); `nk.button(symbol_or_image, "txt", flags)` -> (self, obj, txt, flags).
+  bool button_call(sol::table self_table, sol::variadic_args args) {
+    if (args.size() == 1) return button(self_table, args[0]);
+    if (args.size() == 3) return button(self_table, args[0], args[1].as<std::string_view>(), args[2].as<uint32_t>());
+    utils::error{}("'nk.button' takes (text|color|symbol|image) or (symbol|image, text, flags), got {} arguments", args.size());
+  }
+
+  bool button(sol::table, sol::object o, const std::string_view& txt, const uint32_t flags) {
     bool ret = false;
     if (!o.valid()) {
       ret = nk_button_text(ctx_ptr, txt.data(), txt.size());
@@ -724,7 +735,7 @@ struct nk {
     return ret;
   }
 
-  static bool button_text(const char* txt) {
+  bool button_text(const char* txt) {
     return nk_button_text(ctx_ptr, txt, strlen(txt));
   }
 
@@ -732,16 +743,16 @@ struct nk {
     return nk_button_label(ctx_ptr, txt);
   }*/
 
-  static bool button_color(const sol::table& t) {
+  bool button_color(const sol::table& t) {
     const auto c = to_color(t);
     return nk_button_color(ctx_ptr, c);
   }
 
-  static bool button_symbol(const uint32_t type) {
+  bool button_symbol(const uint32_t type) {
     return nk_button_symbol(ctx_ptr, nk_symbol_type(type));
   }
 
-  static bool button_image(const struct nk_image* img) {
+  bool button_image(const struct nk_image* img) {
     return nk_button_image(ctx_ptr, *img);
   }
 
@@ -749,7 +760,7 @@ struct nk {
     return nk_button_symbol_label(ctx_ptr, nk_symbol_type(type), txt, flags);
   }*/
 
-  static bool button_symbol_text(const uint32_t type, const char* txt, const uint32_t flags) {
+  bool button_symbol_text(const uint32_t type, const char* txt, const uint32_t flags) {
     return nk_button_symbol_text(ctx_ptr, nk_symbol_type(type), txt, strlen(txt), flags);
   }
 
@@ -757,53 +768,53 @@ struct nk {
     return nk_button_image_label(ctx_ptr, *img, txt, flags);
   }*/
 
-  static bool button_image_text(const struct nk_image* img, const char* txt, const uint32_t flags) {
+  bool button_image_text(const struct nk_image* img, const char* txt, const uint32_t flags) {
     return nk_button_image_text(ctx_ptr, *img, txt, strlen(txt), flags);
   }
 
   // TODO: сделать функции с учетом стиля (вообще нужно стиль сделать в наклире)
 
-  static void button_set_behavior(const uint32_t enm) {
+  void button_set_behavior(const uint32_t enm) {
     nk_button_set_behavior(ctx_ptr, nk_button_behavior(enm));
   }
 
-  static bool button_push_behavior(const uint32_t enm) {
+  bool button_push_behavior(const uint32_t enm) {
     return nk_button_push_behavior(ctx_ptr, nk_button_behavior(enm));
   }
 
-  static bool button_pop_behavior() {
+  bool button_pop_behavior() {
     return nk_button_pop_behavior(ctx_ptr);
   }
 
   // checkbox
 
-  static bool check(const char* txt, const bool active) {
+  bool check(const char* txt, const bool active) {
     return nk_check_text(ctx_ptr, txt, strlen(txt), active);
   }
 
-  static bool check_align(const char* txt, const bool active, const uint32_t widget_align, const uint32_t text_align) {
+  bool check_align(const char* txt, const bool active, const uint32_t widget_align, const uint32_t text_align) {
     return nk_check_text_align(ctx_ptr, txt, strlen(txt), active, widget_align, text_align);
   }
 
-  static uint32_t check_flags(const char* txt, const uint32_t flags, const uint32_t value) {
+  uint32_t check_flags(const char* txt, const uint32_t flags, const uint32_t value) {
     return nk_check_flags_text(ctx_ptr, txt, strlen(txt), flags, value);
   }
 
-  static bool check2(const char* txt, sol::table val) {
+  bool check2(const char* txt, sol::table val) {
     nk_bool active = val.get_or(1, false);
     const bool ret = nk_checkbox_text(ctx_ptr, txt, strlen(txt), &active);
     val[1] = bool(active);
     return ret;
   }
 
-  static bool check_align2(const char* txt, sol::table val, const uint32_t widget_align, const uint32_t text_align) {
+  bool check_align2(const char* txt, sol::table val, const uint32_t widget_align, const uint32_t text_align) {
     nk_bool active = val.get_or(1, false);
     const bool ret = nk_checkbox_text_align(ctx_ptr, txt, strlen(txt), &active, widget_align, text_align);
     val[1] = bool(active);
     return ret;
   }
 
-  static bool check_flags2(const char* txt, sol::table val, const uint32_t value) {
+  bool check_flags2(const char* txt, sol::table val, const uint32_t value) {
     uint32_t flags = val.get_or(1, 0u);
     const bool ret = nk_checkbox_flags_text(ctx_ptr, txt, strlen(txt), &flags, value);
     val[1] = flags;
@@ -812,22 +823,22 @@ struct nk {
 
   // option
 
-  static bool option(const char* txt, const bool active) {
+  bool option(const char* txt, const bool active) {
     return nk_option_text(ctx_ptr, txt, strlen(txt), active);
   }
 
-  static bool option_align(const char* txt, const bool active, const uint32_t widget_align, const uint32_t text_align) {
+  bool option_align(const char* txt, const bool active, const uint32_t widget_align, const uint32_t text_align) {
     return nk_option_text_align(ctx_ptr, txt, strlen(txt), active, widget_align, text_align);
   }
 
-  static bool radio(const char* txt, sol::table val) {
+  bool radio(const char* txt, sol::table val) {
     nk_bool active = val.get_or(1, false);
     const bool ret = nk_radio_text(ctx_ptr, txt, strlen(txt), &active);
     val[1] = bool(active);
     return ret;
   }
 
-  static bool radio_align(const char* txt, sol::table val, const uint32_t widget_align, const uint32_t text_align) {
+  bool radio_align(const char* txt, sol::table val, const uint32_t widget_align, const uint32_t text_align) {
     nk_bool active = val.get_or(1, false);
     const bool ret = nk_radio_text_align(ctx_ptr, txt, strlen(txt), &active, widget_align, text_align);
     val[1] = bool(active);
@@ -836,19 +847,19 @@ struct nk {
 
   // select
 
-  static bool select(const char* txt, const uint32_t align, const bool value) {
+  bool select(const char* txt, const uint32_t align, const bool value) {
     return nk_select_text(ctx_ptr, txt, strlen(txt), align, value);
   }
 
-  static bool select_image(const struct nk_image* img, const char* txt, const uint32_t align, const bool value) {
+  bool select_image(const struct nk_image* img, const char* txt, const uint32_t align, const bool value) {
     return nk_select_image_text(ctx_ptr, *img, txt, strlen(txt), align, value);
   }
 
-  static bool select_symbol(const uint32_t symb, const char* txt, const uint32_t align, const bool value) {
+  bool select_symbol(const uint32_t symb, const char* txt, const uint32_t align, const bool value) {
     return nk_select_symbol_text(ctx_ptr, nk_symbol_type(symb), txt, strlen(txt), align, value);
   }
 
-  static bool select2(const sol::object& o, const char* txt, const uint32_t align, const bool value) {
+  bool select2(const sol::object& o, const char* txt, const uint32_t align, const bool value) {
     bool ret = false;
     if (o.valid()) {
       if (o.is<uint32_t>()) {
@@ -866,7 +877,7 @@ struct nk {
     return ret;
   }
 
-  static bool selectable(const sol::object& o, const char* txt, const uint32_t align, sol::table val) {
+  bool selectable(const sol::object& o, const char* txt, const uint32_t align, sol::table val) {
     nk_bool value = val.get_or(1, false);
     bool ret = false;
     if (o.valid()) {
@@ -889,22 +900,22 @@ struct nk {
   // slider
 
   // нужен ли мне еще один слайдер?
-  static double slider_float(const double min, const double val, const double max, const double step) {
+  double slider_float(const double min, const double val, const double max, const double step) {
     return nk_slide_float(ctx_ptr, min, val, max, step);
   }
 
-  static int64_t slider_int(const int64_t min, const int64_t val, const int64_t max, const int64_t step) {
+  int64_t slider_int(const int64_t min, const int64_t val, const int64_t max, const int64_t step) {
     return nk_slide_int(ctx_ptr, min, val, max, step);
   }
 
-  static bool slider_float2(const double min, sol::table val, const double max, const double step) {
+  bool slider_float2(const double min, sol::table val, const double max, const double step) {
     float cur = val.get_or(1, min); // min ?
     const bool ret = nk_slider_float(ctx_ptr, min, &cur, max, step);
     val[1] = cur;
     return ret;
   }
 
-  static bool slider_int2(const int64_t min, sol::table val, const int64_t max, const int64_t step) {
+  bool slider_int2(const int64_t min, sol::table val, const int64_t max, const int64_t step) {
     int32_t cur = val.get_or(1, min); // min ?
     const bool ret = nk_slider_int(ctx_ptr, min, &cur, max, step);
     val[1] = cur;
@@ -913,26 +924,26 @@ struct nk {
 
   // knob
 
-  static float knob_float(const float min, float val, const float max, const float step, const uint32_t zero_direction, const float dead_zone_degrees) {
+  float knob_float(const float min, float val, const float max, const float step, const uint32_t zero_direction, const float dead_zone_degrees) {
     const bool ret = nk_knob_float(ctx_ptr, min, &val, max, step, nk_heading(zero_direction), dead_zone_degrees);
     static_cast<void>(ret); // че делать с этим?
     return val;
   }
 
-  static int32_t knob_int(const int32_t min, int32_t val, const int32_t max, const int32_t step, const uint32_t zero_direction, const float dead_zone_degrees) {
+  int32_t knob_int(const int32_t min, int32_t val, const int32_t max, const int32_t step, const uint32_t zero_direction, const float dead_zone_degrees) {
     const bool ret = nk_knob_int(ctx_ptr, min, &val, max, step, nk_heading(zero_direction), dead_zone_degrees);
     static_cast<void>(ret); // че делать с этим?
     return val;
   }
 
-  static bool knob_float2(const float min, sol::table val, const float max, const float step, const uint32_t zero_direction, const float dead_zone_degrees) {
+  bool knob_float2(const float min, sol::table val, const float max, const float step, const uint32_t zero_direction, const float dead_zone_degrees) {
     float cur = val.get_or(1, min); // min ?
     const bool ret = nk_knob_float(ctx_ptr, min, &cur, max, step, nk_heading(zero_direction), dead_zone_degrees);
     val[1] = cur;
     return ret;
   }
 
-  static int32_t knob_int2(const int32_t min, sol::table val, const int32_t max, const int32_t step, const uint32_t zero_direction, const float dead_zone_degrees) {
+  int32_t knob_int2(const int32_t min, sol::table val, const int32_t max, const int32_t step, const uint32_t zero_direction, const float dead_zone_degrees) {
     int32_t cur = val.get_or(1, min); // min ?
     const bool ret = nk_knob_int(ctx_ptr, min, &cur, max, step, nk_heading(zero_direction), dead_zone_degrees);
     val[1] = cur;
@@ -944,11 +955,11 @@ struct nk {
   // все функции в которых изменяется аргумент
   // могут принимать таблицу в которой первым слотом сидит этот аргумент
   // тогда можно легко повторить все наклир функции нормально
-  static size_t progress(const size_t cur, const size_t max, const sol::optional<bool> modifyable) {
+  size_t progress(const size_t cur, const size_t max, const sol::optional<bool> modifyable) {
     return nk_prog(ctx_ptr, cur, max, modifyable.has_value() && modifyable.value());
   }
 
-  static bool progress2(sol::table cur, const size_t max, const sol::optional<bool> modifyable) {
+  bool progress2(sol::table cur, const size_t max, const sol::optional<bool> modifyable) {
     size_t val = cur.get_or(1, 0ull);
     const auto ret = nk_progress(ctx_ptr, &val, max, modifyable.has_value() && modifyable.value());
     cur[1] = val;
@@ -957,7 +968,7 @@ struct nk {
 
   // color_picker
 
-  static bool color_picker(sol::table t, const uint32_t frm) {
+  bool color_picker(sol::table t, const uint32_t frm) {
     nk_colorf c = {};
     c.r = t.get_or(1, 0.0f);
     c.g = t.get_or(2, 0.0f);
@@ -973,11 +984,11 @@ struct nk {
 
   // property
 
-  static double property(const char* title, const double min, const double val, const double max, const double step, const double inc_per_pixel) {
+  double property(const char* title, const double min, const double val, const double max, const double step, const double inc_per_pixel) {
     return nk_propertyd(ctx_ptr, title, min, val, max, step, inc_per_pixel);
   }
 
-  static void property2(const char* title, const double min, sol::table val, const double max, const double step, const double inc_per_pixel) {
+  void property2(const char* title, const double min, sol::table val, const double max, const double step, const double inc_per_pixel) {
     double cur = val.get_or(1, min);
     nk_property_double(ctx_ptr, title, min, &cur, max, step, inc_per_pixel);
     val[1] = cur;
@@ -991,7 +1002,7 @@ struct nk {
     return bool(ret);
   }
 
-  static std::string edit_string(const char* str, const size_t max, const uint32_t flags, sol::object filter) {
+  std::string edit_string(const char* str, const size_t max, const uint32_t flags, sol::object filter) {
     default_text_editor_buffer.resize(max, '\0');
     int32_t size = strlen(str);
     memcpy(default_text_editor_buffer.data(), str, size);
@@ -1034,7 +1045,7 @@ struct nk {
     return final_str;
   }
 
-  static uint32_t edit_string2(sol::table t, const size_t max, const uint32_t flags, sol::object filter) {
+  uint32_t edit_string2(sol::table t, const size_t max, const uint32_t flags, sol::object filter) {
     //auto str = t.get_or(1, std::string()); // блин очень плохо =(
     //str.resize(std::max(str.size(), max));
     auto str = t.get_or(1, std::string_view());
@@ -1083,51 +1094,51 @@ struct nk {
     return ret_flags;
   }
 
-  static void edit_focus(const uint32_t flags) {
+  void edit_focus(const uint32_t flags) {
     nk_edit_focus(ctx_ptr, flags);
   }
 
-  static void edit_unfocus() {
+  void edit_unfocus() {
     nk_edit_unfocus(ctx_ptr);
   }
 
   // chart
 
-  static bool chart_begin(const uint32_t type, const int32_t count, const float min, const float max) {
+  bool chart_begin(const uint32_t type, const int32_t count, const float min, const float max) {
     return nk_chart_begin(ctx_ptr, nk_chart_type(type), count, min, max);
   }
 
-  static bool chart_begin_colored(const uint32_t type, const sol::table col1, const sol::table col2, const int32_t count, const float min, const float max) {
+  bool chart_begin_colored(const uint32_t type, const sol::table col1, const sol::table col2, const int32_t count, const float min, const float max) {
     const auto c1 = to_color(col1);
     const auto c2 = to_color(col2);
     return nk_chart_begin_colored(ctx_ptr, nk_chart_type(type), c1, c2, count, min, max);
   }
 
-  static void chart_add_slot(const uint32_t type, const int32_t count, const float min, const float max) {
+  void chart_add_slot(const uint32_t type, const int32_t count, const float min, const float max) {
     nk_chart_add_slot(ctx_ptr, nk_chart_type(type), count, min, max);
   }
 
-  static void chart_add_slot_colored(const uint32_t type, const sol::table col1, const sol::table col2, const int32_t count, const float min, const float max) {
+  void chart_add_slot_colored(const uint32_t type, const sol::table col1, const sol::table col2, const int32_t count, const float min, const float max) {
     const auto c1 = to_color(col1);
     const auto c2 = to_color(col2);
     nk_chart_add_slot_colored(ctx_ptr, nk_chart_type(type), c1, c2, count, min, max);
   }
 
-  static uint32_t chart_push(const float value) {
+  uint32_t chart_push(const float value) {
     return nk_chart_push(ctx_ptr, value);
   }
 
-  static uint32_t chart_push_slot(const float value, const int32_t slot) {
+  uint32_t chart_push_slot(const float value, const int32_t slot) {
     return nk_chart_push_slot(ctx_ptr, value, slot);
   }
 
-  static void chart_end(const uint32_t, const int32_t, const float, const float) {
+  void chart_end(const uint32_t, const int32_t, const float, const float) {
     nk_chart_end(ctx_ptr);
   }
 
   // Включить/выключить маркеры-точки на линиях графика (style.chart.show_markers).
   // Возвращает предыдущее значение — удобно восстановить после локальной отрисовки.
-  static bool chart_show_markers(const bool show) {
+  bool chart_show_markers(const bool show) {
     const bool prev = ctx_ptr->style.chart.show_markers != 0;
     ctx_ptr->style.chart.show_markers = show ? nk_true : nk_false;
     return prev;
@@ -1145,7 +1156,7 @@ struct nk {
     return float(ret);
   }
 
-  static void plot(const uint32_t type, sol::object v, const int32_t count, const int32_t offset) {
+  void plot(const uint32_t type, sol::object v, const int32_t count, const int32_t offset) {
     if (v.is<sol::table>()) {
       auto t = v.as<sol::table>();
       nk_plot_function(ctx_ptr, nk_chart_type(type), &t, &get_plot_value_from_table, count, offset);
@@ -1159,26 +1170,26 @@ struct nk {
 
   // popup
 
-  static bool popup_begin(const uint32_t type, const char* title, const uint32_t flags, const sol::table& rect) {
+  bool popup_begin(const uint32_t type, const char* title, const uint32_t flags, const sol::table& rect) {
     const auto r = to_rect(rect);
     return nk_popup_begin(ctx_ptr, nk_popup_type(type), title, flags, r);
   }
 
-  static void popup_close() {
+  void popup_close() {
     nk_popup_close(ctx_ptr);
   }
 
-  static void popup_end() {
+  void popup_end() {
     nk_popup_end(ctx_ptr);
   }
 
-  static std::tuple<uint32_t, uint32_t> popup_get_scroll() {
+  std::tuple<uint32_t, uint32_t> popup_get_scroll() {
     uint32_t x = 0, y = 0;
     nk_popup_get_scroll(ctx_ptr, &x, &y);
     return std::make_tuple(x, y);
   }
 
-  static void popup_set_scroll(const uint32_t x, const uint32_t y) {
+  void popup_set_scroll(const uint32_t x, const uint32_t y) {
     nk_popup_set_scroll(ctx_ptr, x, y);
   }
 
@@ -1200,7 +1211,7 @@ struct nk {
     *ptr = str;
   }
 
-  static int32_t combobox(const sol::object& o, const int32_t count, const int32_t selected, const int32_t item_size, const sol::table& vec) {
+  int32_t combobox(const sol::object& o, const int32_t count, const int32_t selected, const int32_t item_size, const sol::table& vec) {
     int32_t ret = 0;
     const auto v = to_vec2(vec);
     if (o.is<sol::table>()) {
@@ -1220,7 +1231,7 @@ struct nk {
 
   // name — sol::object (НЕ sol::optional): опциональный аргумент НЕ в конце при nil из lua не
   // занимает слот стека -> следующие аргументы читаются неверно. См. sol-optional-middle-arg-gotcha.
-  static bool combo_begin(const sol::object& name, const sol::object& symbol_or_img, const sol::table& vec) {
+  bool combo_begin(const sol::object& name, const sol::object& symbol_or_img, const sol::table& vec) {
     bool ret = false;
     const auto v = to_vec2(vec);
     const bool has_name = name.is<const char*>();
@@ -1267,7 +1278,7 @@ struct nk {
     return ret;
   }*/
 
-  static bool combo_item(const sol::object& symbol_or_img, const char* name, const uint32_t flags) {
+  bool combo_item(const sol::object& symbol_or_img, const char* name, const uint32_t flags) {
     bool ret = false;
     if (symbol_or_img.valid()) {
       if (symbol_or_img.is<const struct nk_image*>()) {
@@ -1286,23 +1297,23 @@ struct nk {
     return ret;
   }
 
-  static void combo_close() {
+  void combo_close() {
     nk_combo_close(ctx_ptr);
   }
 
-  static void combo_end() {
+  void combo_end() {
     nk_combo_end(ctx_ptr);
   }
 
   // contextual
 
-  static bool contextual_begin(const uint32_t flags, const sol::table& size, const sol::table& trigger_bounds) {
+  bool contextual_begin(const uint32_t flags, const sol::table& size, const sol::table& trigger_bounds) {
     const auto v1 = to_vec2(size);
     const auto v2 = to_rect(trigger_bounds);
     return nk_contextual_begin(ctx_ptr, flags, v1, v2);
   }
 
-  static bool contextual_item(const sol::object& symbol_or_img, const char* name, const uint32_t aligment) {
+  bool contextual_item(const sol::object& symbol_or_img, const char* name, const uint32_t aligment) {
     bool ret = false;
     if (symbol_or_img.valid()) {
       if (symbol_or_img.is<const struct nk_image*>()) {
@@ -1321,39 +1332,39 @@ struct nk {
     return ret;
   }
 
-  static void contextual_close() {
+  void contextual_close() {
     nk_contextual_close(ctx_ptr);
   }
 
-  static void contextual_end() {
+  void contextual_end() {
     nk_contextual_end(ctx_ptr);
   }
 
   // tooltip
 
-  static void tooltip(const char* str) {
+  void tooltip(const char* str) {
     nk_tooltip(ctx_ptr, str);
   }
 
-  static bool tooltip_begin(const float width) {
+  bool tooltip_begin(const float width) {
     return nk_tooltip_begin(ctx_ptr, width);
   }
 
-  static void tooltip_end() {
+  void tooltip_end() {
     nk_tooltip_end(ctx_ptr);
   }
 
   // menu
 
-  static void menubar_begin() {
+  void menubar_begin() {
     nk_menubar_begin(ctx_ptr);
   }
 
-  static void menubar_end() {
+  void menubar_end() {
     nk_menubar_end(ctx_ptr);
   }
 
-  static bool menu_begin_text(const char* name, const sol::object& symbol_or_img, const uint32_t align, const sol::table& vec) {
+  bool menu_begin_text(const char* name, const sol::object& symbol_or_img, const uint32_t align, const sol::table& vec) {
     bool ret = false;
     const auto v1 = to_vec2(vec);
     if (symbol_or_img.valid()) {
@@ -1373,7 +1384,7 @@ struct nk {
     return ret;
   }
 
-  static bool menu_begin(const char* name, const sol::object& symbol_or_img, const sol::table& vec) {
+  bool menu_begin(const char* name, const sol::object& symbol_or_img, const sol::table& vec) {
     bool ret = false;
     const auto v1 = to_vec2(vec);
     if (symbol_or_img.is<const struct nk_image*>()) {
@@ -1389,7 +1400,7 @@ struct nk {
     return ret;
   }
 
-  static bool menu_item(const char* name, const sol::object& symbol_or_img, const uint32_t align) {
+  bool menu_item(const char* name, const sol::object& symbol_or_img, const uint32_t align) {
     bool ret = false;
     if (symbol_or_img.valid()) {
       if (symbol_or_img.is<const struct nk_image*>()) {
@@ -1408,33 +1419,110 @@ struct nk {
     return ret;
   }
 
-  static void menu_close() {
+  void menu_close() {
     nk_menu_close(ctx_ptr);
   }
 
-  static void menu_end() {
+  void menu_end() {
     nk_menu_end(ctx_ptr);
   }
 
   // после чего стили ...
+
+  // canvas: primitives into the command buffer of the current window, in Nuklear screen coordinates
+  // (window bounds included, see nk.window.get_bounds). A colour is 0xRRGGBB (opaque) or {r, g, b, a} in 0..1,
+  // alpha 1 by default. Outside a window there is nothing to draw into: a critical error of the script.
+  static struct nk_color canvas_color(const sol::object& value) {
+    if (value.get_type() == sol::type::number) {
+      const auto rgb = uint32_t(value.as<double>());
+      return nk_rgb((rgb >> 16) & 0xff, (rgb >> 8) & 0xff, rgb & 0xff);
+    }
+    if (value.get_type() == sol::type::table) {
+      const sol::table t = value.as<sol::table>();
+      const auto byte = [&](const int i, const double fallback) {
+        return nk_byte(std::clamp(t.get_or(i, fallback), 0.0, 1.0) * 255.0 + 0.5);
+      };
+      return nk_rgba(byte(1, 0.0), byte(2, 0.0), byte(3, 0.0), byte(4, 1.0));
+    }
+    utils::error{}("'nk.canvas' colour must be 0xRRGGBB or {{r, g, b, a}}, got {}", sol::type_name(value.lua_state(), value.get_type()));
+  }
+
+  nk_command_buffer* canvas(const std::string_view what) const {
+    if (ctx_ptr->current == nullptr) utils::error{}("'nk.canvas.{}' is called outside a window", what);
+    return nk_window_get_canvas(ctx_ptr);
+  }
+
+  void canvas_fill_rect(const sol::table& rect, const float rounding, const sol::object colour) {
+    nk_fill_rect(canvas("fill_rect"), to_rect(rect), rounding, canvas_color(colour));
+  }
+  void canvas_stroke_rect(const sol::table& rect, const float rounding, const float thickness, const sol::object colour) {
+    nk_stroke_rect(canvas("stroke_rect"), to_rect(rect), rounding, thickness, canvas_color(colour));
+  }
+  void canvas_stroke_line(const float x0, const float y0, const float x1, const float y1, const float thickness,
+                          const sol::object colour) {
+    nk_stroke_line(canvas("stroke_line"), x0, y0, x1, y1, thickness, canvas_color(colour));
+  }
+  void canvas_fill_circle(const sol::table& rect, const sol::object colour) {
+    nk_fill_circle(canvas("fill_circle"), to_rect(rect), canvas_color(colour));
+  }
+  void canvas_stroke_circle(const sol::table& rect, const float thickness, const sol::object colour) {
+    nk_stroke_circle(canvas("stroke_circle"), to_rect(rect), thickness, canvas_color(colour));
+  }
+  void canvas_fill_triangle(const float x0, const float y0, const float x1, const float y1, const float x2,
+                            const float y2, const sol::object colour) {
+    nk_fill_triangle(canvas("fill_triangle"), x0, y0, x1, y1, x2, y2, canvas_color(colour));
+  }
+  void canvas_stroke_arc(const float cx, const float cy, const float radius, const float a_min, const float a_max,
+                         const float thickness, const sol::object colour) {
+    nk_stroke_arc(canvas("stroke_arc"), cx, cy, radius, a_min, a_max, thickness, canvas_color(colour));
+  }
+  // Text in the current style font (nk.push_font), left-aligned from rect.x, without wrapping or fitting.
+  void canvas_draw_text(const sol::table& rect, const std::string_view value, const sol::object colour) {
+    const auto* font = ctx_ptr->style.font;
+    if (font == nullptr) utils::error{}("'nk.canvas.draw_text' has no current font");
+    nk_draw_text(canvas("draw_text"), to_rect(rect), value.data(), int(value.size()), font, nk_rgba(0, 0, 0, 0),
+                 canvas_color(colour));
+  }
+  // Width of value in the current style font, in pixels.
+  float canvas_text_width(const std::string_view value) const {
+    const auto* font = ctx_ptr->style.font;
+    if (font == nullptr) utils::error{}("'nk.canvas.text_width' has no current font");
+    return font->width(font->userdata, font->height, value.data(), int(value.size()));
+  }
+  // The height of the current style font, in pixels.
+  float canvas_font_height() const {
+    const auto* font = ctx_ptr->style.font;
+    if (font == nullptr) utils::error{}("'nk.canvas.font_height' has no current font");
+    return font->height;
+  }
+  // texture_id as the renderer packs it (visage tex_id::pack), the whole texture stretched over rect.
+  void canvas_draw_image(const sol::table& rect, const uint32_t texture_id, const sol::object tint) {
+    const struct nk_image image = nk_image_id(int(texture_id));
+    nk_draw_image(canvas("draw_image"), to_rect(rect), &image,
+                  tint.valid() && tint != sol::nil ? canvas_color(tint) : nk_rgb(255, 255, 255));
+  }
+  void canvas_push_scissor(const sol::table& rect) { nk_push_scissor(canvas("push_scissor"), to_rect(rect)); }
+
+  // input: the mouse of this context in Nuklear screen coordinates. Buttons: nk.buttons.left/middle/right.
+  std::tuple<float, float> input_mouse_position() const { return {ctx_ptr->input.mouse.pos.x, ctx_ptr->input.mouse.pos.y}; }
+  bool input_is_mouse_hovering_rect(const sol::table& rect) const { return nk_input_is_mouse_hovering_rect(&ctx_ptr->input, to_rect(rect)); }
+  bool input_is_mouse_down(const uint32_t button) const { return nk_input_is_mouse_down(&ctx_ptr->input, nk_buttons(button)); }
+  bool input_is_mouse_pressed(const uint32_t button) const { return nk_input_is_mouse_pressed(&ctx_ptr->input, nk_buttons(button)); }
+  bool input_is_mouse_released(const uint32_t button) const { return nk_input_is_mouse_released(&ctx_ptr->input, nk_buttons(button)); }
+  bool input_is_mouse_click_in_rect(const uint32_t button, const sol::table& rect) const {
+    return nk_input_is_mouse_click_in_rect(&ctx_ptr->input, nk_buttons(button), to_rect(rect));
+  }
+  bool input_has_mouse_click_down_in_rect(const uint32_t button, const sol::table& rect, const bool down) const {
+    return nk_input_has_mouse_click_down_in_rect(&ctx_ptr->input, nk_buttons(button), to_rect(rect), down);
+  }
+
 };
 
-nk_context* nk::ctx_ptr = nullptr;
 std::unique_ptr<nk_text_edit> nk::default_editor;
 std::string nk::default_text_editor_buffer;
 sol::function nk::text_edit_filter;
 
-void setup_nk_context(nk_context* ptr) {
-  nk::ctx_ptr = ptr;
-}
-
-void release_nk_context(nk_context* expected) {
-  if (nk::ctx_ptr == expected) {
-    nk::ctx_ptr = nullptr;
-  }
-}
-
-void nk_functions(sol::table t) {
+static void install(sol::table t, nk* self) {
   auto nk = t.create_named("nk");
   /*{
     auto enm = nk.create_named("window_flags");
@@ -1673,241 +1761,285 @@ void nk_functions(sol::table t) {
     enm.set_function(sol::meta_function::new_index, sol::detail::fail_on_newindex);
   }
 
-  nk.set_function("begin", &nk::begin);
-  nk.set_function("begin_titled", &nk::begin_titled);
-  nk.set_function("fin", &nk::end);
-  nk.set_function("item_is_any_active", &nk::item_is_any_active);
-  nk.set_function("rule_horizontal", &nk::rule_horizontal);
-  nk.set_function("spacer", &nk::spacer);
-  nk.set_function("spacing", &nk::spacing);
-  nk.set_function("text", &nk::text);
-  nk.set_function("label", &nk::label);
-  nk.set_function("text_wrap", &nk::text_wrap);
-  nk.set_function("label_wrap", &nk::label_wrap);
-  nk.set_function("image", &nk::image);
-  nk.set_function("checkbox", &nk::check);
-  nk.set_function("checkbox_align", &nk::check_align);
-  nk.set_function("checkbox_flags", &nk::check_flags);
-  nk.set_function("checkbox2", &nk::check2);
-  nk.set_function("checkbox_align2", &nk::check_align2);
-  nk.set_function("checkbox_flags2", &nk::check_flags2);
-  nk.set_function("option", &nk::option);
-  nk.set_function("option_align", &nk::option_align);
-  nk.set_function("radio", &nk::radio);
-  nk.set_function("radio_align", &nk::radio_align);
-  nk.set_function("slider", &nk::slider_float);
-  nk.set_function("slider2", &nk::slider_float2);
-  nk.set_function("progress", &nk::progress);
-  nk.set_function("progress2", &nk::progress2);
-  nk.set_function("color_picker", &nk::color_picker);
-  nk.set_function("property", &nk::property);
-  nk.set_function("property2", &nk::property2);
-  nk.set_function("knob", &nk::knob_float);
-  nk.set_function("knob2", &nk::knob_float2);
+  nk.set_function("begin", &nk::begin, self);
+  nk.set_function("begin_titled", &nk::begin_titled, self);
+  nk.set_function("fin", &nk::end, self);
+  nk.set_function("item_is_any_active", &nk::item_is_any_active, self);
+  nk.set_function("rule_horizontal", &nk::rule_horizontal, self);
+  nk.set_function("spacer", &nk::spacer, self);
+  nk.set_function("spacing", &nk::spacing, self);
+  nk.set_function("text", &nk::text, self);
+  nk.set_function("label", &nk::label, self);
+  nk.set_function("text_wrap", &nk::text_wrap, self);
+  nk.set_function("label_wrap", &nk::label_wrap, self);
+  nk.set_function("image", &nk::image, self);
+  nk.set_function("checkbox", &nk::check, self);
+  nk.set_function("checkbox_align", &nk::check_align, self);
+  nk.set_function("checkbox_flags", &nk::check_flags, self);
+  nk.set_function("checkbox2", &nk::check2, self);
+  nk.set_function("checkbox_align2", &nk::check_align2, self);
+  nk.set_function("checkbox_flags2", &nk::check_flags2, self);
+  nk.set_function("option", &nk::option, self);
+  nk.set_function("option_align", &nk::option_align, self);
+  nk.set_function("radio", &nk::radio, self);
+  nk.set_function("radio_align", &nk::radio_align, self);
+  nk.set_function("slider", &nk::slider_float, self);
+  nk.set_function("slider2", &nk::slider_float2, self);
+  nk.set_function("progress", &nk::progress, self);
+  nk.set_function("progress2", &nk::progress2, self);
+  nk.set_function("color_picker", &nk::color_picker, self);
+  nk.set_function("property", &nk::property, self);
+  nk.set_function("property2", &nk::property2, self);
+  nk.set_function("knob", &nk::knob_float, self);
+  nk.set_function("knob2", &nk::knob_float2, self);
 
   // селект напрашивается на отдельную штуку
-  //nk.set_function("select", &nk::select);
-  //nk.set_function("select_image", &nk::select_image);
-  //nk.set_function("select_symbol", &nk::select_symbol);
-  nk.set_function("select", &nk::select2);
-  nk.set_function("selectable", &nk::selectable);
+  //nk.set_function("select", &nk::select, self);
+  //nk.set_function("select_image", &nk::select_image, self);
+  //nk.set_function("select_symbol", &nk::select_symbol, self);
+  nk.set_function("select", &nk::select2, self);
+  nk.set_function("selectable", &nk::selectable, self);
 
-  nk.set_function("edit_string", &nk::edit_string);
-  nk.set_function("edit_string2", &nk::edit_string2);
-  nk.set_function("edit_focus", &nk::edit_focus);
-  nk.set_function("edit_unfocus", &nk::edit_unfocus);
+  nk.set_function("edit_string", &nk::edit_string, self);
+  nk.set_function("edit_string2", &nk::edit_string2, self);
+  nk.set_function("edit_focus", &nk::edit_focus, self);
+  nk.set_function("edit_unfocus", &nk::edit_unfocus, self);
 
-  nk.set_function("plot", &nk::plot);
-  nk.set_function("combobox", &nk::combobox);
+  nk.set_function("plot", &nk::plot, self);
+  nk.set_function("combobox", &nk::combobox, self);
 
-  nk.set_function("tooltip", &nk::tooltip);
-  nk.set_function("tooltip_begin", &nk::tooltip_begin);
-  nk.set_function("tooltip_end", &nk::tooltip_end);
+  nk.set_function("tooltip", &nk::tooltip, self);
+  nk.set_function("tooltip_begin", &nk::tooltip_begin, self);
+  nk.set_function("tooltip_end", &nk::tooltip_end, self);
 
   {
     auto w = nk.create_named("window");
-    w.set_function("get_bounds", &nk::window_get_bounds);
-    w.set_function("get_position", &nk::window_get_position);
-    w.set_function("get_size", &nk::window_get_size);
-    w.set_function("get_width", &nk::window_get_width);
-    w.set_function("get_height", &nk::window_get_height);
-    w.set_function("get_content_region", &nk::window_get_content_region);
-    w.set_function("get_content_region_min", &nk::window_get_content_region_min);
-    w.set_function("get_content_region_max", &nk::window_get_content_region_max);
-    w.set_function("get_content_region_size", &nk::window_get_content_region_size);
-    w.set_function("get_scroll", &nk::window_get_scroll);
-    w.set_function("has_focus", &nk::window_has_focus);
-    w.set_function("is_hovered", &nk::window_is_hovered);
-    w.set_function("is_any_hovered", &nk::window_is_any_hovered);
-    w.set_function("is_collapsed", &nk::window_is_collapsed);
-    w.set_function("is_closed", &nk::window_is_closed);
-    w.set_function("is_hidden", &nk::window_is_hidden);
-    w.set_function("is_active", &nk::window_is_active);
-    w.set_function("set_bounds", &nk::window_set_bounds);
-    w.set_function("set_position", &nk::window_set_position);
-    w.set_function("set_size", &nk::window_set_size);
-    w.set_function("set_focus", &nk::window_set_focus);
-    w.set_function("set_scroll", &nk::window_set_scroll);
-    w.set_function("close", &nk::window_close);
-    w.set_function("collapse", &nk::window_collapse);
-    w.set_function("collapse_if", &nk::window_collapse_if);
-    w.set_function("show", &nk::window_show);
-    w.set_function("show_if", &nk::window_show_if);
+    w.set_function("get_bounds", &nk::window_get_bounds, self);
+    w.set_function("get_position", &nk::window_get_position, self);
+    w.set_function("get_size", &nk::window_get_size, self);
+    w.set_function("get_width", &nk::window_get_width, self);
+    w.set_function("get_height", &nk::window_get_height, self);
+    w.set_function("get_content_region", &nk::window_get_content_region, self);
+    w.set_function("get_content_region_min", &nk::window_get_content_region_min, self);
+    w.set_function("get_content_region_max", &nk::window_get_content_region_max, self);
+    w.set_function("get_content_region_size", &nk::window_get_content_region_size, self);
+    w.set_function("get_scroll", &nk::window_get_scroll, self);
+    w.set_function("has_focus", &nk::window_has_focus, self);
+    w.set_function("is_hovered", &nk::window_is_hovered, self);
+    w.set_function("is_any_hovered", &nk::window_is_any_hovered, self);
+    w.set_function("is_collapsed", &nk::window_is_collapsed, self);
+    w.set_function("is_closed", &nk::window_is_closed, self);
+    w.set_function("is_hidden", &nk::window_is_hidden, self);
+    w.set_function("is_active", &nk::window_is_active, self);
+    w.set_function("set_bounds", &nk::window_set_bounds, self);
+    w.set_function("set_position", &nk::window_set_position, self);
+    w.set_function("set_size", &nk::window_set_size, self);
+    w.set_function("set_focus", &nk::window_set_focus, self);
+    w.set_function("set_scroll", &nk::window_set_scroll, self);
+    w.set_function("close", &nk::window_close, self);
+    w.set_function("collapse", &nk::window_collapse, self);
+    w.set_function("collapse_if", &nk::window_collapse_if, self);
+    w.set_function("show", &nk::window_show, self);
+    w.set_function("show_if", &nk::window_show_if, self);
     w.set_function(sol::meta_function::new_index, sol::detail::fail_on_newindex);
   }
   {
     auto l = nk.create_named("layout");
-    l.set_function("set_min_row_height", &nk::layout_set_min_row_height);
-    l.set_function("reset_min_row_height", &nk::layout_reset_min_row_height);
-    l.set_function("widget_bounds", &nk::layout_widget_bounds);
-    l.set_function("ratio_from_pixel", &nk::layout_ratio_from_pixel);
-    l.set_function("row_dynamic", &nk::layout_row_dynamic);
-    l.set_function("row_static", &nk::layout_row_static);
-    l.set_function("row_begin", &nk::layout_row_begin);
-    l.set_function("row_push", &nk::layout_row_push);
-    l.set_function("row_end", &nk::layout_row_end); // ???
-    l.set_function("row", &nk::layout_row);
-    l.set_function("row_template_begin", &nk::layout_row_template_begin);
-    l.set_function("row_template_push_dynamic", &nk::layout_row_template_push_dynamic);
-    l.set_function("row_template_push_variable", &nk::layout_row_template_push_variable);
-    l.set_function("row_template_push_static", &nk::layout_row_template_push_static);
-    l.set_function("row_template_end", &nk::layout_row_template_end);
-    l.set_function("space_begin", &nk::layout_space_begin);
-    l.set_function("space_push", &nk::layout_space_push);
-    l.set_function("space_end", &nk::layout_space_end);
-    l.set_function("space_bounds", &nk::layout_space_bounds);
-    l.set_function("space_to_screen", &nk::layout_space_to_screen);
-    l.set_function("space_to_local", &nk::layout_space_to_local);
-    l.set_function("space_rect_to_screen", &nk::layout_space_rect_to_screen);
-    l.set_function("space_rect_to_local", &nk::layout_space_rect_to_local);
+    l.set_function("set_min_row_height", &nk::layout_set_min_row_height, self);
+    l.set_function("reset_min_row_height", &nk::layout_reset_min_row_height, self);
+    l.set_function("widget_bounds", &nk::layout_widget_bounds, self);
+    l.set_function("ratio_from_pixel", &nk::layout_ratio_from_pixel, self);
+    l.set_function("row_dynamic", &nk::layout_row_dynamic, self);
+    l.set_function("row_static", &nk::layout_row_static, self);
+    l.set_function("row_begin", &nk::layout_row_begin, self);
+    l.set_function("row_push", &nk::layout_row_push, self);
+    l.set_function("row_end", &nk::layout_row_end, self); // ???
+    l.set_function("row", &nk::layout_row, self);
+    l.set_function("row_template_begin", &nk::layout_row_template_begin, self);
+    l.set_function("row_template_push_dynamic", &nk::layout_row_template_push_dynamic, self);
+    l.set_function("row_template_push_variable", &nk::layout_row_template_push_variable, self);
+    l.set_function("row_template_push_static", &nk::layout_row_template_push_static, self);
+    l.set_function("row_template_end", &nk::layout_row_template_end, self);
+    l.set_function("space_begin", &nk::layout_space_begin, self);
+    l.set_function("space_push", &nk::layout_space_push, self);
+    l.set_function("space_end", &nk::layout_space_end, self);
+    l.set_function("space_bounds", &nk::layout_space_bounds, self);
+    l.set_function("space_to_screen", &nk::layout_space_to_screen, self);
+    l.set_function("space_to_local", &nk::layout_space_to_local, self);
+    l.set_function("space_rect_to_screen", &nk::layout_space_rect_to_screen, self);
+    l.set_function("space_rect_to_local", &nk::layout_space_rect_to_local, self);
     l.set_function(sol::meta_function::new_index, sol::detail::fail_on_newindex);
   }
   {
     auto g = nk.create_named("group");
-    g.set_function("begin", &nk::group_begin);
-    g.set_function("begin_titled", &nk::group_begin_titled);
-    g.set_function("fin", &nk::group_end);
-    g.set_function("scrolled_begin", &nk::group_scrolled_begin);
-    g.set_function("scrolled_end", &nk::group_scrolled_end);
-    g.set_function("get_scroll", &nk::group_get_scroll);
-    g.set_function("set_scroll", &nk::group_set_scroll);
+    g.set_function("begin", &nk::group_begin, self);
+    g.set_function("begin_titled", &nk::group_begin_titled, self);
+    g.set_function("fin", &nk::group_end, self);
+    g.set_function("scrolled_begin", &nk::group_scrolled_begin, self);
+    g.set_function("scrolled_end", &nk::group_scrolled_end, self);
+    g.set_function("get_scroll", &nk::group_get_scroll, self);
+    g.set_function("set_scroll", &nk::group_set_scroll, self);
     g.set_function(sol::meta_function::new_index, sol::detail::fail_on_newindex);
   }
   {
     auto t = nk.create_named("tree");
-    t.set_function("push", &nk::tree_push);
-    t.set_function("push_id", &nk::tree_push_id);
-    t.set_function("push_hashed", &nk::tree_push_hashed);
-    t.set_function("image_push", &nk::tree_image_push);
-    t.set_function("image_push_id", &nk::tree_image_push_id);
-    t.set_function("image_push_hashed", &nk::tree_image_push_hashed);
-    t.set_function("pop", &nk::tree_pop);
-    t.set_function("state_push", &nk::tree_state_push);
-    t.set_function("state_image_push", &nk::tree_state_image_push);
-    t.set_function("state_pop", &nk::tree_state_pop);
-    t.set_function("element_push", &nk::tree_element_push);
-    t.set_function("element_push_id", &nk::tree_element_push_id);
-    t.set_function("element_push_hashed", &nk::tree_element_push_hashed);
-    t.set_function("element_image_push", &nk::tree_element_image_push);
-    t.set_function("element_image_push_id", &nk::tree_element_image_push_id);
-    t.set_function("element_image_push_hashed", &nk::tree_element_image_push_hashed);
+    t.set_function("push", &nk::tree_push, self);
+    t.set_function("push_id", &nk::tree_push_id, self);
+    t.set_function("push_hashed", &nk::tree_push_hashed, self);
+    t.set_function("image_push", &nk::tree_image_push, self);
+    t.set_function("image_push_id", &nk::tree_image_push_id, self);
+    t.set_function("image_push_hashed", &nk::tree_image_push_hashed, self);
+    t.set_function("pop", &nk::tree_pop, self);
+    t.set_function("state_push", &nk::tree_state_push, self);
+    t.set_function("state_image_push", &nk::tree_state_image_push, self);
+    t.set_function("state_pop", &nk::tree_state_pop, self);
+    t.set_function("element_push", &nk::tree_element_push, self);
+    t.set_function("element_push_id", &nk::tree_element_push_id, self);
+    t.set_function("element_push_hashed", &nk::tree_element_push_hashed, self);
+    t.set_function("element_image_push", &nk::tree_element_image_push, self);
+    t.set_function("element_image_push_id", &nk::tree_element_image_push_id, self);
+    t.set_function("element_image_push_hashed", &nk::tree_element_image_push_hashed, self);
     t.set_function(sol::meta_function::new_index, sol::detail::fail_on_newindex);
   }
   {
     auto w = nk.create_named("widget");
-    w.set_function("state", &nk::widget_state);
-    w.set_function("fitting_state", &nk::widget_fitting_state);
-    w.set_function("bounds", &nk::widget_bounds);
-    w.set_function("position", &nk::widget_position);
-    w.set_function("size", &nk::widget_size);
-    w.set_function("width", &nk::widget_width);
-    w.set_function("height", &nk::widget_height);
-    w.set_function("is_hovered", &nk::widget_is_hovered);
-    w.set_function("is_mouse_clicked", &nk::widget_is_mouse_clicked);
-    w.set_function("has_mouse_click_down", &nk::widget_has_mouse_click_down);
-    w.set_function("disable_begin", &nk::widget_disable_begin);
-    w.set_function("disable_end", &nk::widget_disable_end);
+    w.set_function("state", &nk::widget_state, self);
+    w.set_function("fitting_state", &nk::widget_fitting_state, self);
+    w.set_function("bounds", &nk::widget_bounds, self);
+    w.set_function("position", &nk::widget_position, self);
+    w.set_function("size", &nk::widget_size, self);
+    w.set_function("width", &nk::widget_width, self);
+    w.set_function("height", &nk::widget_height, self);
+    w.set_function("is_hovered", &nk::widget_is_hovered, self);
+    w.set_function("is_mouse_clicked", &nk::widget_is_mouse_clicked, self);
+    w.set_function("has_mouse_click_down", &nk::widget_has_mouse_click_down, self);
+    w.set_function("disable_begin", &nk::widget_disable_begin, self);
+    w.set_function("disable_end", &nk::widget_disable_end, self);
     w.set_function(sol::meta_function::new_index, sol::detail::fail_on_newindex);
   }
   {
     // __call метатаблицы передаёт сам объект как первый аргумент (self), поэтому nk::button
     // принимает ведущую таблицу и игнорирует её. Перегрузка разрешается по числу аргументов:
     // `nk.button("txt")` -> (self, txt); `nk.button(symbol_or_image, "txt", flags)` -> (self, obj, txt, flags).
-    using bf1_t = bool (*)(sol::table, sol::object);
-    using bf2_t = bool (*)(sol::table, sol::object, const std::string_view&, const uint32_t);
-    bf1_t f1 = &nk::button;
-    bf2_t f2 = &nk::button;
     auto b = nk.create_named("button");
-    b.set_function(sol::meta_function::call, sol::overload(f1, f2));
+    b.set_function(sol::meta_function::call, &nk::button_call, self);
     // чтобы `nk.button(...)` вызывался: __call живёт в МЕТАтаблице вызываемого объекта,
     // а не в самой таблице. Делаем таблицу-кнопку своей же метатаблицей.
     b[sol::metatable_key] = b;
     /*
-    b.set_function("text", &nk::button_text);
-    b.set_function("color", &nk::button_color);
-    b.set_function("symbol", &nk::button_symbol);
-    b.set_function("image", &nk::button_image);
-    b.set_function("symbol_text", &nk::button_symbol_text);
-    b.set_function("image_text", &nk::button_image_text);
+    b.set_function("text", &nk::button_text, self);
+    b.set_function("color", &nk::button_color, self);
+    b.set_function("symbol", &nk::button_symbol, self);
+    b.set_function("image", &nk::button_image, self);
+    b.set_function("symbol_text", &nk::button_symbol_text, self);
+    b.set_function("image_text", &nk::button_image_text, self);
     */
-    b.set_function("set_behavior", &nk::button_set_behavior);
-    b.set_function("push_behavior", &nk::button_push_behavior);
-    b.set_function("pop_behavior", &nk::button_pop_behavior);
+    b.set_function("set_behavior", &nk::button_set_behavior, self);
+    b.set_function("push_behavior", &nk::button_push_behavior, self);
+    b.set_function("pop_behavior", &nk::button_pop_behavior, self);
     b.set_function(sol::meta_function::new_index, sol::detail::fail_on_newindex);
   }
   {
     auto b = nk.create_named("chart");
-    b.set_function("begin", &nk::chart_begin);
-    b.set_function("begin_colored", &nk::chart_begin_colored);
-    b.set_function("add_slot", &nk::chart_add_slot);
-    b.set_function("add_slot_colored", &nk::chart_add_slot_colored);
-    b.set_function("push", &nk::chart_push);
-    b.set_function("push_slot", &nk::chart_push_slot);
-    b.set_function("fin", &nk::chart_end);
-    b.set_function("show_markers", &nk::chart_show_markers);
+    b.set_function("begin", &nk::chart_begin, self);
+    b.set_function("begin_colored", &nk::chart_begin_colored, self);
+    b.set_function("add_slot", &nk::chart_add_slot, self);
+    b.set_function("add_slot_colored", &nk::chart_add_slot_colored, self);
+    b.set_function("push", &nk::chart_push, self);
+    b.set_function("push_slot", &nk::chart_push_slot, self);
+    b.set_function("fin", &nk::chart_end, self);
+    b.set_function("show_markers", &nk::chart_show_markers, self);
     b.set_function(sol::meta_function::new_index, sol::detail::fail_on_newindex);
   }
   {
     auto b = nk.create_named("popup");
-    b.set_function("begin", &nk::popup_begin);
-    b.set_function("close", &nk::popup_close);
-    b.set_function("fin", &nk::popup_end);
-    b.set_function("get_scroll", &nk::popup_get_scroll);
-    b.set_function("set_scroll", &nk::popup_set_scroll);
+    b.set_function("begin", &nk::popup_begin, self);
+    b.set_function("close", &nk::popup_close, self);
+    b.set_function("fin", &nk::popup_end, self);
+    b.set_function("get_scroll", &nk::popup_get_scroll, self);
+    b.set_function("set_scroll", &nk::popup_set_scroll, self);
     b.set_function(sol::meta_function::new_index, sol::detail::fail_on_newindex);
   }
   {
     auto b = nk.create_named("combo");
-    b.set_function("begin", &nk::combo_begin);
-    b.set_function("item", &nk::combo_item);
-    b.set_function("close", &nk::combo_close);
-    b.set_function("fin", &nk::combo_end);
+    b.set_function("begin", &nk::combo_begin, self);
+    b.set_function("item", &nk::combo_item, self);
+    b.set_function("close", &nk::combo_close, self);
+    b.set_function("fin", &nk::combo_end, self);
     b.set_function(sol::meta_function::new_index, sol::detail::fail_on_newindex);
   }
   {
     auto b = nk.create_named("contextual");
-    b.set_function("begin", &nk::contextual_begin);
-    b.set_function("item", &nk::contextual_item);
-    b.set_function("close", &nk::contextual_close);
-    b.set_function("fin", &nk::contextual_end);
+    b.set_function("begin", &nk::contextual_begin, self);
+    b.set_function("item", &nk::contextual_item, self);
+    b.set_function("close", &nk::contextual_close, self);
+    b.set_function("fin", &nk::contextual_end, self);
     b.set_function(sol::meta_function::new_index, sol::detail::fail_on_newindex);
   }
   {
     auto b1 = nk.create_named("menubar");
-    b1.set_function("begin", &nk::menubar_begin);
-    b1.set_function("fin", &nk::menubar_end);
+    b1.set_function("begin", &nk::menubar_begin, self);
+    b1.set_function("fin", &nk::menubar_end, self);
     b1.set_function(sol::meta_function::new_index, sol::detail::fail_on_newindex);
 
     auto b = nk.create_named("menu");
-    b.set_function("begin_text", &nk::menu_begin_text);
-    b.set_function("begin", &nk::menu_begin);
-    b.set_function("item", &nk::menu_item);
-    b.set_function("close", &nk::menu_close);
-    b.set_function("fin", &nk::menu_end);
+    b.set_function("begin_text", &nk::menu_begin_text, self);
+    b.set_function("begin", &nk::menu_begin, self);
+    b.set_function("item", &nk::menu_item, self);
+    b.set_function("close", &nk::menu_close, self);
+    b.set_function("fin", &nk::menu_end, self);
     b.set_function(sol::meta_function::new_index, sol::detail::fail_on_newindex);
+  }
+
+  {
+    auto c = nk.create_named("canvas");
+    c.set_function("fill_rect", &nk::canvas_fill_rect, self);
+    c.set_function("stroke_rect", &nk::canvas_stroke_rect, self);
+    c.set_function("stroke_line", &nk::canvas_stroke_line, self);
+    c.set_function("fill_circle", &nk::canvas_fill_circle, self);
+    c.set_function("stroke_circle", &nk::canvas_stroke_circle, self);
+    c.set_function("fill_triangle", &nk::canvas_fill_triangle, self);
+    c.set_function("stroke_arc", &nk::canvas_stroke_arc, self);
+    c.set_function("draw_text", &nk::canvas_draw_text, self);
+    c.set_function("text_width", &nk::canvas_text_width, self);
+    c.set_function("font_height", &nk::canvas_font_height, self);
+    c.set_function("draw_image", &nk::canvas_draw_image, self);
+    c.set_function("push_scissor", &nk::canvas_push_scissor, self);
+    c.set_function(sol::meta_function::new_index, sol::detail::fail_on_newindex);
+  }
+  {
+    auto i = nk.create_named("input");
+    i.set_function("mouse_position", &nk::input_mouse_position, self);
+    i.set_function("is_mouse_hovering_rect", &nk::input_is_mouse_hovering_rect, self);
+    i.set_function("is_mouse_down", &nk::input_is_mouse_down, self);
+    i.set_function("is_mouse_pressed", &nk::input_is_mouse_pressed, self);
+    i.set_function("is_mouse_released", &nk::input_is_mouse_released, self);
+    i.set_function("is_mouse_click_in_rect", &nk::input_is_mouse_click_in_rect, self);
+    i.set_function("has_mouse_click_down_in_rect", &nk::input_has_mouse_click_down_in_rect, self);
+    i.set_function(sol::meta_function::new_index, sol::detail::fail_on_newindex);
+  }
+  {
+    auto enm = nk.create_named("buttons");
+    enm.set("left", uint32_t(NK_BUTTON_LEFT));
+    enm.set("middle", uint32_t(NK_BUTTON_MIDDLE));
+    enm.set("right", uint32_t(NK_BUTTON_RIGHT));
+    enm.set_function(sol::meta_function::new_index, sol::detail::fail_on_newindex);
   }
 
   nk.set_function(sol::meta_function::new_index, sol::detail::fail_on_newindex);
 }
+
+nk_binding::nk_binding(sol::table target, nk_context* context) : state_(std::make_unique<nk>()) {
+  if (context == nullptr) utils::error{}("bindings::nk_binding: the Nuklear context is null");
+  state_->ctx_ptr = context;
+  install(target, state_.get());
+  table_ = target["nk"];
+}
+
+nk_binding::~nk_binding() noexcept = default;
+nk_binding::nk_binding(nk_binding&&) noexcept = default;
+nk_binding& nk_binding::operator=(nk_binding&&) noexcept = default;
+
+nk_context* nk_binding::context() const noexcept { return state_->ctx_ptr; }
 } // namespace bindings
 } // namespace devils_engine

@@ -98,58 +98,22 @@ void spark_and_flame(const equipment& board, const cabin_state& state) {
   }
 }
 
+// A still part of scene/equipment.tavl; a breaker part may look different while its module is faulty.
+void draw_part(const equipment& board, const equipment_part& part, const cabin_state& state) {
+  const bool faulty = part.fault_module >= 0 && state.ship.breaker.condition[size_t(part.fault_module)] != fault::fixed;
+  const auto paint = faulty ? part.fault_paint : part.paint;
+  switch (part.kind) {
+    case part_kind::block: board.block(faulty && part.fault_area ? *part.fault_area : part.area, part.depth, part.thickness, paint); break;
+    case part_kind::pin: board.pin(part.point, part.depth, part.thickness, part.radius, paint); break;
+    case part_kind::wire: wiring(board, part.path, part.depth, paint); break;
+  }
+}
+
 void draw_breaker(vertices& mesh, const cabin_state& state, const operator_state& hands, const bool focused) {
   const auto& face = station_surface(station_id::breaker);
   const equipment board{mesh, face, face.normal()};
-  const auto& breaker = state.ship.breaker;
   const auto& work = state.crew.work;
-  board.block({.02f, .018f, .96f, .964f}, .004f, .018f, 0x29322f);
-  board.block({.047f, .048f, .906f, .896f}, .015f, .012f, 0x45524b);
-  for (const float x : {.018f, .951f}) board.block({x, .025f, .031f, .95f}, .030f, .047f, 0x87918b);
-  for (const float y : {.025f, .946f}) board.block({.049f, y, .902f, .029f}, .030f, .047f, 0x87918b);
-  for (const float x : {.029f, .967f})
-    for (const float y : {.053f, .929f}) board.pin({x, y}, .060f, .013f, .009f, 0xb9b5a6);
-
-  board.block({.076f, .271f, .848f, .045f}, .021f, .023f, 0x9aa39a);
-  board.block({.076f, .635f, .848f, .043f}, .021f, .023f, 0x9aa39a);
-  const std::array route{glm::vec2(.290f, .765f), glm::vec2(.294f, .877f), glm::vec2(.334f, .895f), glm::vec2(.568f, .895f)};
-  wiring(board, route, .040f, 0xb69f59);
-  constexpr std::array<uint32_t, 3> cable_colour{0xc77649, 0x829ba5, 0xcdb15c};
-  for (size_t n = 0; n < cable_colour.size(); ++n) {
-    const float x = .411f + .085f * n;
-    const float cable_end = .642f + .083f * n;
-    const std::array cable{glm::vec2(x, .384f), glm::vec2(x, .447f), glm::vec2(cable_end, .47f), glm::vec2(cable_end, .547f)};
-    wiring(board, cable, .043f, cable_colour[n]);
-  }
-
-  board.block({.347f, .186f, .305f, .236f}, .044f, .045f, 0xc5c5aa);
-  board.block({.360f, .245f, .282f, .099f}, .070f, .016f, 0x343b37);
-  for (size_t i = 0; i < 3; ++i) {
-    const float x = .38f + .089f * i;
-    const bool tripped = i == 1 && breaker.condition[0] != fault::fixed;
-    board.block({x, tripped ? .294f : .257f, .060f, .048f}, .084f, .022f, tripped ? 0xa07447 : 0xa2ac9f);
-    board.pin({x + .030f, .216f}, .070f, .011f, .009f, 0x6d7469);
-    board.pin({x + .030f, .380f}, .070f, .011f, .009f, 0x6d7469);
-  }
-
-  board.block({.101f, .516f, .325f, .317f}, .038f, .038f, 0x28312e);
-  const bool scorched = breaker.condition[1] != fault::fixed;
-  board.block({.143f, .552f, .242f, .227f}, .065f, .070f, scorched ? 0x3f3229 : 0xa57e48);
-  for (int row = 0; row < 4; ++row)
-    board.block({.166f, .584f + row * .039f, .130f, .015f}, .103f, .008f, scorched ? 0x604332 : 0xd7a55e);
-  board.pin({.343f, .602f}, .105f, .014f, .009f, scorched ? 0x764832 : 0x89d7a8);
-
-  const bool terminal_damaged = breaker.condition[2] != fault::fixed;
-  board.block({.581f, .517f, .305f, .319f}, .036f, .029f, 0x242e2d);
-  for (size_t n = 0; n < cable_colour.size(); ++n) {
-    const float x = .607f + .083f * n;
-    board.block({x, .551f, .071f, .238f}, .063f, .055f, terminal_damaged && n == 1 ? 0x49342c : 0xa5a38a);
-    board.pin({x + .035f, .609f}, .095f, .013f, .012f, 0x888f80);
-    board.pin({x + .035f, .729f}, .095f, .013f, .012f, 0x888f80);
-    const std::array exit{glm::vec2(x + .035f, .785f), glm::vec2(x + .035f, .871f), glm::vec2(x + .053f, .928f)};
-    wiring(board, exit, .051f, cable_colour[n]);
-    board.pin({x + .053f, .926f}, .070f, .024f, .014f, 0x353b37);
-  }
+  for (const auto& part : equipment_geometry().breaker) draw_part(board, part, state);
   spark_and_flame(board, state);
 
   if (!focused) return;
@@ -202,11 +166,7 @@ void draw_optic_mount(const equipment& stand, const rect area, const glm::vec2 a
 void draw_optics(vertices& mesh, const cabin_state& state, const operator_state& hands, const bool focused) {
   const auto& face = station_surface(station_id::optics);
   const equipment stand{mesh, face, face.normal()};
-  stand.block({.04f, .055f, .92f, .904f}, -.186f, .035f, 0x4c5d5c);
-  stand.block({.04f, .866f, .92f, .08f}, -.114f, .160f, 0x616f6d);
-  stand.block({.510f, .085f, .024f, .77f}, -.154f, .036f, 0x263a3f);
-  for (const float x : {.07f, .927f})
-    for (const float y : {.09f, .85f}) stand.pin({x, y}, -.156f, .012f, .015f, 0x9c9f8e);
+  for (const auto& part : equipment_geometry().optics) draw_part(stand, part, state);
   const auto& optics = state.ship.optics;
   draw_optic_mount(stand, layout::scope, optics.aim[0], true, focused && layout::scope.contains(hands.cursor));
   draw_optic_mount(stand, layout::turret, optics.aim[1], false, focused && layout::turret.contains(hands.cursor));

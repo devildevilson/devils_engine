@@ -44,30 +44,18 @@ const glm::vec3 crate_half{.36f, .36f, .36f};
 const glm::vec3 spawn_feet{-4.0f, .025f, 0};
 const glm::vec3 spawn_crate{.58f, .38f, .05f};
 
-// Hull's forward axis is +X. Floor level is Y = 0.
-const std::array<fixture, 25> room{{
-  {{0, -.12f, 0}, {4.8f, .12f, 1.90f}, 0x485761},
-  {{0, 2.69f, 0}, {4.8f, .09f, 1.90f}, 0x293942, true},
-  {{0, 1.3f, -1.89f}, {4.8f, 1.30f, .14f}, 0x365661},
-  {{-4.51f, 1.3f, 1.89f}, {.29f, 1.30f, .14f}, 0x365661},
-  {{1.05f, 1.3f, 1.89f}, {3.75f, 1.30f, .14f}, 0x365661},
-  {{airlock::x, 2.375f, 1.89f}, {airlock::half_width, .225f, .14f}, 0x365661},
-  {{-4.88f, 1.3f, 0}, {.12f, 1.30f, 1.89f}, 0x34464e},
-  {{4.88f, 1.3f, 0}, {.12f, 1.30f, 1.89f}, 0x34464e},
-  {{-1.45f, 1.3f, -1.39f}, {.13f, 1.30f, .49f}, 0x587984},
-  {{-1.45f, 1.3f, 1.39f}, {.13f, 1.30f, .49f}, 0x587984},
-  {{-1.45f, 2.44f, 0}, {.13f, .16f, .90f}, 0x587984},
-  {{-3.10f, .55f, -1.54f}, {1.03f, .55f, .21f}, 0x46616b},
-  {{3.63f, .57f, -.48f}, {.32f, .57f, .75f}, 0x2b414c},
-  {{3.59f, 1.50f, -.15f}, {.35f, .478f, 1.17f}, 0x4a636b},
-  {{-1.619f, 1.15f, .82f}, {.034f, .034f, .15f}, 0xcda357},
-  {{1.30f, .43f, -1.49f}, {.72f, .43f, .26f}, 0x3d5660},
-  {{-1.65f, 1.63f, 1.34f}, {.086f, .37f, .39f}, 0x3f4946},
-  {{1.47f, 1.61f, 1.655f}, {.76f, .51f, .095f}, 0x384449},
-  airlock::flange[0], airlock::flange[1], airlock::flange[2], airlock::flange[3],
-  airlock::station_floor,
-  airlock::station_frame[0], airlock::station_frame[1],
-}};
+// The boxes that collide in the cabin world: the room of scene/room.tavl and the boat's side of the airlock. The
+// station floor and the two side posts of its frame are the boat's too until the actor crosses the seam (voyage.cpp).
+std::vector<fixture> cabin_bodies() {
+  const auto& room = room_geometry();
+  const auto& air = room.airlock;
+  auto result = room.fixtures;
+  result.insert(result.end(), air.flange.begin(), air.flange.end());
+  result.push_back(air.station_floor);
+  result.push_back(air.station_frame[0]);
+  result.push_back(air.station_frame[1]);
+  return result;
+}
 
 Vec3 fp(const glm::vec3 p) { return {p.x, p.y, p.z}; }
 glm::vec3 glm_vec(const Vec3 p) { return {p.GetX(), p.GetY(), p.GetZ()}; }
@@ -92,7 +80,6 @@ JPH::RefConst<JPH::Shape> capsule_at_feet(const float radius, const float cylind
 
 }
 
-std::span<const fixture> fixtures() { return room; }
 glm::vec3 cargo_half_extent() { return crate_half; }
 
 struct cabin::world {
@@ -102,7 +89,7 @@ struct cabin::world {
   JPH::PhysicsSystem physics;
   JPH::JobSystemSingleThreaded jobs{JPH::cMaxPhysicsJobs};
   JPH::TempAllocatorImpl scratch{2 * 1024 * 1024};
-  std::array<JPH::BodyID, room.size()> fixed_ids;
+  std::vector<JPH::BodyID> fixed_ids;
   JPH::BodyID crate;
   JPH::BodyID hatch;
   JPH::Ref<JPH::CharacterVirtual> actor;
@@ -124,6 +111,8 @@ struct cabin::world {
     physics.Init(body_budget, 0, 256, 256, broad, *broad_filter, pairs);
 
     // On constructor failure the physics system owns the body allocations.
+    const auto room = cabin_bodies();
+    fixed_ids.assign(room.size(), JPH::BodyID());
     for (size_t i = 0; i < room.size(); ++i) {
       const auto& item = room[i];
       JPH::BodyCreationSettings settings(new JPH::BoxShape(fp(item.half), .012f), fp(item.centre),
@@ -191,7 +180,7 @@ struct cabin::world {
       hatch = {};
       return;
     }
-    const auto& door = airlock::shutter;
+    const auto& door = airlock_geometry().shutter;
     const JPH::BodyCreationSettings settings(new JPH::BoxShape(fp(door.half), .012f), fp(door.centre),
                                              Quat::sIdentity(), JPH::EMotionType::Static, wall_layer);
     hatch = bodies().CreateAndAddBody(settings, JPH::EActivation::DontActivate);

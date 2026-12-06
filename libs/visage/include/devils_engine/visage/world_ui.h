@@ -93,6 +93,9 @@ public:
   // не войдёт по ширине и высоте. Пиксельные размеры берутся из таблицы шрифта face пакета.
   void text(ui_rect area, std::string_view value, int preferred_px, nk_color paint,
             text_align where = text_align::left, float padding_px = 4.0f, uint32_t face = 0) const;
+  // То же в пикселях контекста Nuklear (координаты commands(), со сдвигом окна).
+  void text_in(struct nk_rect cell, std::string_view value, int preferred_px, nk_color paint,
+               text_align where = text_align::left, float padding_px = 4.0f, uint32_t face = 0) const;
   // Ширина строки в пикселях окна при размере px шрифта face, без вписывания в ячейку.
   float text_width(std::string_view value, int px, uint32_t face = 0) const;
   // texture_id упакован tex_id::pack.
@@ -130,6 +133,14 @@ struct world_ui_options {
   bool anti_aliasing = true;
 };
 
+// Указатель оператора панели в пикселях её окна: позиция (дробная, без округления до пикселя) и зажатые
+// кнопки в этом кадре.
+struct world_ui_pointer {
+  glm::vec2 position{0.0f};
+  bool left = false;
+  bool right = false;
+};
+
 class world_ui_batch {
 public:
   // Шрифт копируется в таблицу размеров; его userdata и атлас должны жить дольше пакета.
@@ -143,13 +154,17 @@ public:
   world_ui_batch(const world_ui_batch&) = delete;
   world_ui_batch& operator=(const world_ui_batch&) = delete;
 
-  // Начало кадра: очищает прошлый вывод.
-  void begin();
+  // Начало кадра: очищает прошлый вывод и команды кадра, не прошедшего convert (рисование без экрана).
+  // pointer — ввод оператора для окна, которое откроется с interactive = true; без указателя ввода нет ни
+  // у одного окна.
+  void begin(const std::optional<world_ui_pointer>& pointer = std::nullopt);
   // Окно получает номер window_count() до вызова. Имя должно быть уникальным в кадре. Между
   // begin_window и end_window можно рисовать через холст и вызывать виджеты context().
   // Пустой результат значит, что Nuklear не открыл окно; end_window всё равно обязателен.
+  // interactive: окно получает указатель кадра (в пикселях окна); такое окно в кадре одно, и begin должен
+  // был получить указатель, иначе utils::error. Остальные окна ввода не видят.
   std::optional<world_ui_canvas> begin_window(std::string_view name, glm::vec2 size_px,
-                                              const world_ui_transform& placement);
+                                              const world_ui_transform& placement, bool interactive = false);
   void end_window();
   // Один nk_convert для всех окон кадра. Ножницы команд — весь вьюпорт.
   void convert(uint32_t viewport_width, uint32_t viewport_height);

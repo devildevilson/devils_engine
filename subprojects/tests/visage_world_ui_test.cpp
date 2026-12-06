@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <optional>
 #include <span>
 #include <string_view>
 
@@ -242,6 +243,57 @@ TEST_CASE("one convert serves several windows with local pixels and window ids")
   CHECK(text_right <= (cell.x + cell.w) * first.x - 4 + .5f);
   CHECK(text_top >= cell.y * first.y - 1);
   CHECK(text_bottom <= (cell.y + cell.h) * first.y + 1);
+}
+
+// Указатель кадра видит одно интерактивное окно на любом месте кадра; позиция дробная (пиксель панели в мире крупный),
+// нажатие приходит один раз, а кадр без convert (рисование без экрана) не копит команды Nuklear.
+TEST_CASE("the pointer reaches the interactive window with sub-pixel position and one press") {
+  visage::world_ui_batch batch(fake_font(), {.max_font_px = 48, .default_font_px = 16});
+  const world_surface face{{0, 2, 0}, {2, 0, 0}, {0, -1, 0}};
+  const glm::vec2 size{240, 120};
+  // Кнопка от 10.5 до 20.5 px: указатель на 10.75 внутри, хотя целая часть 10 — снаружи.
+  const struct nk_rect button = nk_rect(10.5f, 10.5f, 10.0f, 10.0f);
+  const auto frame = [&](const std::optional<visage::world_ui_pointer> pointer, const bool convert) {
+    batch.begin(pointer);
+    // Окно перед интерактивным сдвигает его по x контекста.
+    if (const auto canvas = batch.begin_window("backdrop", size, visage::place_on_screen({1, 1}, size)))
+      canvas->fill({0, 0, 1, 1}, nk_rgb(0, 0, 0));
+    batch.end_window();
+    bool pressed = false;
+    if (const auto canvas = batch.begin_window("panel", size, visage::place_on_surface(face, size), pointer.has_value())) {
+      canvas->fill({0, 0, 1, 1}, nk_rgb(20, 30, 40));
+      const auto& input = batch.context().input;
+      const auto bounds = nk_window_get_bounds(&batch.context());
+      const struct nk_rect at = nk_rect(bounds.x + button.x, bounds.y + button.y, button.w, button.h);
+      pressed = nk_input_is_mouse_pressed(&input, NK_BUTTON_LEFT) &&
+                nk_input_has_mouse_click_down_in_rect(&input, NK_BUTTON_LEFT, at, nk_true);
+    }
+    batch.end_window();
+    if (convert) batch.convert(800, 600);
+    return pressed;
+  };
+  const visage::world_ui_pointer up{{10.75f, 15.0f}, false, false};
+  const visage::world_ui_pointer down{{10.75f, 15.0f}, true, false};
+  CHECK_FALSE(frame(up, true));
+  CHECK(frame(down, true));
+  CHECK_FALSE(frame(down, false)); // удержание — не новое нажатие
+  CHECK_FALSE(frame(up, false));
+  CHECK(frame(down, false));
+  CHECK_FALSE(frame(visage::world_ui_pointer{{10.25f, 15.0f}, false, false}, false));
+  CHECK_FALSE(frame(visage::world_ui_pointer{{10.25f, 15.0f}, true, false}, false)); // мимо кнопки на четверть пикселя
+  // Кадры без convert не копят память команд Nuklear (её освобождает nk_clear).
+  frame(up, false);
+  frame(up, false);
+  const auto used = batch.context().memory.allocated;
+  for (int i = 0; i < 50; ++i) frame(up, false);
+  CHECK(batch.context().memory.allocated == used);
+  // Интерактивное окно в кадре одно, и только с указателем.
+  batch.begin(std::nullopt);
+  CHECK_THROWS(batch.begin_window("panel", size, visage::place_on_surface(face, size), true));
+  batch.begin(up);
+  batch.begin_window("panel", size, visage::place_on_surface(face, size), true);
+  batch.end_window();
+  CHECK_THROWS(batch.begin_window("second", size, visage::place_on_surface(face, size), true));
 }
 
 TEST_CASE("each font of the batch keeps its own size table, texture and cap centre") {

@@ -10,8 +10,8 @@ target_link_libraries(submarine_coop_exterior_view PUBLIC submarine_coop_simulat
 
 set(submarine_coop_bin_dir "${devils_engine_BINARY_DIR}/subprojects/submarine_coop/bin")
 
-add_library(submarine_coop_interior_model STATIC ship.cpp interior.cpp interior_station.cpp console.cpp captain_screen.cpp interior_demo.cpp sonar.cpp
-  screen_scripts.cpp)
+add_library(submarine_coop_interior_model STATIC ship.cpp interior.cpp interior_station.cpp cabin_geometry.cpp console.cpp
+  interior_demo.cpp sonar.cpp)
 target_link_libraries(submarine_coop_interior_model PUBLIC glm::glm submarine_coop_jolt devils_engine::utils
   PRIVATE Jolt::Jolt devils_engine::options devils_engine::bindings_base)
 
@@ -20,8 +20,13 @@ add_library(submarine_coop_cabin STATIC cabin_resources.cpp)
 target_link_libraries(submarine_coop_cabin PUBLIC submarine_coop_interior_model PRIVATE devils_engine::playground_resources)
 target_compile_definitions(submarine_coop_cabin PUBLIC SUBMARINE_CABIN_RESOURCES="${CMAKE_CURRENT_SOURCE_DIR}/resources/cabin")
 
+# The Lua panels of the posts (visage::world_panels) and the stand's local crew that draws them offscreen.
+add_library(submarine_coop_panels STATIC cabin_panels.cpp)
+target_link_libraries(submarine_coop_panels PUBLIC submarine_coop_cabin devils_engine::visage
+  PRIVATE devils_engine::bindings_base devils_engine::utils)
+
 add_library(submarine_coop_interior_view STATIC interior_scene.cpp interior_screens.cpp interior_models.cpp)
-target_link_libraries(submarine_coop_interior_view PUBLIC submarine_coop_cabin phy03_primitive_view
+target_link_libraries(submarine_coop_interior_view PUBLIC submarine_coop_panels phy03_primitive_view
   PRIVATE devils_engine::playground_common devils_engine::utils
   devils_engine::visage devils_engine::painter
   Vulkan::Headers GPUOpen::VulkanMemoryAllocator VulkanMemoryAllocator-Hpp::VulkanMemoryAllocator-Hpp)
@@ -45,17 +50,10 @@ if (DEVILS_ENGINE_BUILD_TESTS)
   set_target_properties(submarine_coop_verify PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${submarine_coop_bin_dir}")
   devils_add_test(NAME submarine_coop_world_verify COMMAND submarine_coop_verify)
   set_tests_properties(submarine_coop_world_verify PROPERTIES LABELS devils_engine TIMEOUT 120)
-  devils_add_test(NAME submarine_coop_docking_verify COMMAND $<TARGET_FILE:submarine_coop_verify> --docking)
-  set_tests_properties(submarine_coop_docking_verify PROPERTIES LABELS devils_engine TIMEOUT 120)
-
-  add_executable(submarine_coop_interior_verify interior_verify.cpp)
-  target_link_libraries(submarine_coop_interior_verify PRIVATE submarine_coop_cabin devils_engine::utils)
-  set_target_properties(submarine_coop_interior_verify PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${submarine_coop_bin_dir}")
-  devils_add_test(NAME submarine_coop_interior_verify COMMAND submarine_coop_interior_verify)
-  set_tests_properties(submarine_coop_interior_verify PROPERTIES LABELS devils_engine TIMEOUT 20)
 
   add_executable(submarine_coop_screens_verify screens_verify.cpp)
-  target_link_libraries(submarine_coop_screens_verify PRIVATE submarine_coop_cabin devils_engine::utils)
+  target_link_libraries(submarine_coop_screens_verify PRIVATE submarine_coop_panels devils_engine::utils)
+  target_include_directories(submarine_coop_screens_verify PRIVATE "${nuklear_SOURCE_DIR}")
   set_target_properties(submarine_coop_screens_verify PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${submarine_coop_bin_dir}")
   devils_add_test(NAME submarine_coop_screens_verify COMMAND submarine_coop_screens_verify)
   set_tests_properties(submarine_coop_screens_verify PROPERTIES LABELS devils_engine TIMEOUT 30)

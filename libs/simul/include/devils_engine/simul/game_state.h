@@ -15,6 +15,7 @@
 #include <devils_engine/utils/string_id.h>
 #include <devils_engine/utils/timeline.h>
 #include <devils_engine/visage/system.h>
+#include <devils_engine/visage/user_interface.h>
 
 #include "loading_runtime.h"
 #include "lua_app_bindings.h"
@@ -42,7 +43,10 @@ struct standard_game_state : standard_loading_state {
   bool is_fullscreen = false;
   std::unique_ptr<input::init> in;
 
-  std::unique_ptr<visage::system> ui;
+  // Общее состояние visage (Lua-стейт, шрифты) и модуль интерфейса пользователя поверх него;
+  // ui объявлен позже и уничтожается раньше своего system.
+  std::unique_ptr<visage::system> ui_shared;
+  std::unique_ptr<visage::user_interface> ui;
   bool ui_logged = false;
   utils::xoshiro256starstar::state ui_rng =
     utils::xoshiro256starstar::init(utils::string_hash("visage_ui"));

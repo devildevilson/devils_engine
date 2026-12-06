@@ -13,6 +13,8 @@ set(SRC_LIST
   src/visage/header.cpp
   src/visage/render_output.cpp
   src/visage/system.cpp
+  src/visage/user_interface.cpp
+  src/visage/world_panels.cpp
   src/visage/font_atlas_packer.cpp
   src/visage/font_resource.cpp
   src/visage/world_ui.cpp
@@ -23,6 +25,8 @@ set(HDR_LIST
   include/devils_engine/visage/font.h
   include/devils_engine/visage/header.h
   include/devils_engine/visage/system.h
+  include/devils_engine/visage/user_interface.h
+  include/devils_engine/visage/world_panels.h
   include/devils_engine/visage/font_atlas_packer.h
   include/devils_engine/visage/font_resource.h
   include/devils_engine/visage/world_ui.h

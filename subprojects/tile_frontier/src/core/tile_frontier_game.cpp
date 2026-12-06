@@ -16,7 +16,7 @@
 #include <devils_engine/utils/core.h>
 #include <devils_engine/utils/string_id.h>
 #include <devils_engine/utils/time-utils.hpp>
-#include <devils_engine/visage/system.h>
+#include <devils_engine/visage/user_interface.h>
 
 #include "brain_config_loader.h"
 #include "broker.h"
@@ -448,7 +448,7 @@ void tile_frontier_game::reset_metrics() noexcept {
 // функции делят метатаблицу __gc в sol2), регистрация — в register_ui_bindings.
 struct tile_frontier_game::lua_bindings {
   tile_frontier_game* game = nullptr;
-  visage::system* ui = nullptr;
+  visage::user_interface* ui = nullptr;
 
   sol::table perf_stats() const {
     auto& lua = ui->script_state();
@@ -517,7 +517,7 @@ struct tile_frontier_game::lua_bindings {
   }
 };
 
-void tile_frontier_game::register_ui_bindings(visage::system& ui) {
+void tile_frontier_game::register_ui_bindings(visage::user_interface& ui) {
   sol::environment env = ui.script_env();
   sol::table app = env["app"].get_or_create<sol::table>();
   const lua_bindings bindings{this, &ui};
@@ -531,7 +531,7 @@ void tile_frontier_game::register_ui_bindings(visage::system& ui) {
   app.set_function("act_describe", &lua_bindings::act_describe, bindings);
 }
 
-void tile_frontier_game::before_ui_update(visage::system& ui) const {
+void tile_frontier_game::before_ui_update(visage::user_interface& ui) const {
   ui.set_env_number("tf_main_fps", ui_main_fps_);
   ui.set_env_number("tf_actor_count", double(actors_last_metrics_.actors));
   ui.set_env_number("tf_actor_intents", double(actors_last_metrics_.intents));

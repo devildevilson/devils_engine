@@ -1,0 +1,71 @@
+//--- cabin equipment
+// Неподвижные детали оборудования на поверхностях постов (posts/cabin.tavl). Положение — в долях поверхности поста:
+// x вправо по across, y вниз по down; depth — высота над поверхностью по её нормали, thickness — толщина по нормали,
+// метры (у стойки оптики depth отрицателен: детали за поверхностью). Деталь — одно из:
+//   block = [x, y, w, h] — коробка над прямоугольником;
+//   pin = [x, y] — цилиндр по нормали радиусом radius;
+//   wire = [[x, y], ...] — провод радиусом 7 мм по точкам на высоте depth.
+// paint — цвет 0xRRGGBB. fault — вид детали щитка, пока модуль неисправен: module ("switch", "relay" или "terminal"),
+// paint и, если деталь сдвигается, свой block. Искры, пламя, поворот приборов оптики, инструмент в руках, подсветка
+// и курсор зависят от хода игры и рисуются кодом (interior_models.cpp).
+breaker = [
+  { block = [0.02, 0.018, 0.96, 0.964], depth = 0.004, thickness = 0.018, paint = 0x29322f },
+  { block = [0.047, 0.048, 0.906, 0.896], depth = 0.015, thickness = 0.012, paint = 0x45524b },
+  { block = [0.018, 0.025, 0.031, 0.95], depth = 0.03, thickness = 0.047, paint = 0x87918b },
+  { block = [0.951, 0.025, 0.031, 0.95], depth = 0.03, thickness = 0.047, paint = 0x87918b },
+  { block = [0.049, 0.025, 0.902, 0.029], depth = 0.03, thickness = 0.047, paint = 0x87918b },
+  { block = [0.049, 0.946, 0.902, 0.029], depth = 0.03, thickness = 0.047, paint = 0x87918b },
+  { pin = [0.029, 0.053], depth = 0.06, thickness = 0.013, radius = 0.009, paint = 0xb9b5a6 },
+  { pin = [0.029, 0.929], depth = 0.06, thickness = 0.013, radius = 0.009, paint = 0xb9b5a6 },
+  { pin = [0.967, 0.053], depth = 0.06, thickness = 0.013, radius = 0.009, paint = 0xb9b5a6 },
+  { pin = [0.967, 0.929], depth = 0.06, thickness = 0.013, radius = 0.009, paint = 0xb9b5a6 },
+  { block = [0.076, 0.271, 0.848, 0.045], depth = 0.021, thickness = 0.023, paint = 0x9aa39a },
+  { block = [0.076, 0.635, 0.848, 0.043], depth = 0.021, thickness = 0.023, paint = 0x9aa39a },
+  { wire = [[0.29, 0.765], [0.294, 0.877], [0.334, 0.895], [0.568, 0.895]], depth = 0.04, paint = 0xb69f59 },
+  { wire = [[0.411, 0.384], [0.411, 0.447], [0.642, 0.47], [0.642, 0.547]], depth = 0.043, paint = 0xc77649 },
+  { wire = [[0.496, 0.384], [0.496, 0.447], [0.725, 0.47], [0.725, 0.547]], depth = 0.043, paint = 0x829ba5 },
+  { wire = [[0.581, 0.384], [0.581, 0.447], [0.808, 0.47], [0.808, 0.547]], depth = 0.043, paint = 0xcdb15c },
+  { block = [0.347, 0.186, 0.305, 0.236], depth = 0.044, thickness = 0.045, paint = 0xc5c5aa },
+  { block = [0.36, 0.245, 0.282, 0.099], depth = 0.07, thickness = 0.016, paint = 0x343b37 },
+  { block = [0.38, 0.257, 0.06, 0.048], depth = 0.084, thickness = 0.022, paint = 0xa2ac9f },
+  { pin = [0.41, 0.216], depth = 0.07, thickness = 0.011, radius = 0.009, paint = 0x6d7469 },
+  { pin = [0.41, 0.38], depth = 0.07, thickness = 0.011, radius = 0.009, paint = 0x6d7469 },
+  { block = [0.469, 0.257, 0.06, 0.048], depth = 0.084, thickness = 0.022, paint = 0xa2ac9f, fault = { module = "switch", paint = 0xa07447, block = [0.469, 0.294, 0.06, 0.048] } },
+  { pin = [0.499, 0.216], depth = 0.07, thickness = 0.011, radius = 0.009, paint = 0x6d7469 },
+  { pin = [0.499, 0.38], depth = 0.07, thickness = 0.011, radius = 0.009, paint = 0x6d7469 },
+  { block = [0.558, 0.257, 0.06, 0.048], depth = 0.084, thickness = 0.022, paint = 0xa2ac9f },
+  { pin = [0.588, 0.216], depth = 0.07, thickness = 0.011, radius = 0.009, paint = 0x6d7469 },
+  { pin = [0.588, 0.38], depth = 0.07, thickness = 0.011, radius = 0.009, paint = 0x6d7469 },
+  { block = [0.101, 0.516, 0.325, 0.317], depth = 0.038, thickness = 0.038, paint = 0x28312e },
+  { block = [0.143, 0.552, 0.242, 0.227], depth = 0.065, thickness = 0.07, paint = 0xa57e48, fault = { module = "relay", paint = 0x3f3229 } },
+  { block = [0.166, 0.584, 0.13, 0.015], depth = 0.103, thickness = 0.008, paint = 0xd7a55e, fault = { module = "relay", paint = 0x604332 } },
+  { block = [0.166, 0.623, 0.13, 0.015], depth = 0.103, thickness = 0.008, paint = 0xd7a55e, fault = { module = "relay", paint = 0x604332 } },
+  { block = [0.166, 0.662, 0.13, 0.015], depth = 0.103, thickness = 0.008, paint = 0xd7a55e, fault = { module = "relay", paint = 0x604332 } },
+  { block = [0.166, 0.701, 0.13, 0.015], depth = 0.103, thickness = 0.008, paint = 0xd7a55e, fault = { module = "relay", paint = 0x604332 } },
+  { pin = [0.343, 0.602], depth = 0.105, thickness = 0.014, radius = 0.009, paint = 0x89d7a8, fault = { module = "relay", paint = 0x764832 } },
+  { block = [0.581, 0.517, 0.305, 0.319], depth = 0.036, thickness = 0.029, paint = 0x242e2d },
+  { block = [0.607, 0.551, 0.071, 0.238], depth = 0.063, thickness = 0.055, paint = 0xa5a38a },
+  { pin = [0.642, 0.609], depth = 0.095, thickness = 0.013, radius = 0.012, paint = 0x888f80 },
+  { pin = [0.642, 0.729], depth = 0.095, thickness = 0.013, radius = 0.012, paint = 0x888f80 },
+  { wire = [[0.642, 0.785], [0.642, 0.871], [0.66, 0.928]], depth = 0.051, paint = 0xc77649 },
+  { pin = [0.66, 0.926], depth = 0.07, thickness = 0.024, radius = 0.014, paint = 0x353b37 },
+  { block = [0.69, 0.551, 0.071, 0.238], depth = 0.063, thickness = 0.055, paint = 0xa5a38a, fault = { module = "terminal", paint = 0x49342c } },
+  { pin = [0.725, 0.609], depth = 0.095, thickness = 0.013, radius = 0.012, paint = 0x888f80 },
+  { pin = [0.725, 0.729], depth = 0.095, thickness = 0.013, radius = 0.012, paint = 0x888f80 },
+  { wire = [[0.725, 0.785], [0.725, 0.871], [0.743, 0.928]], depth = 0.051, paint = 0x829ba5 },
+  { pin = [0.743, 0.926], depth = 0.07, thickness = 0.024, radius = 0.014, paint = 0x353b37 },
+  { block = [0.773, 0.551, 0.071, 0.238], depth = 0.063, thickness = 0.055, paint = 0xa5a38a },
+  { pin = [0.808, 0.609], depth = 0.095, thickness = 0.013, radius = 0.012, paint = 0x888f80 },
+  { pin = [0.808, 0.729], depth = 0.095, thickness = 0.013, radius = 0.012, paint = 0x888f80 },
+  { wire = [[0.808, 0.785], [0.808, 0.871], [0.826, 0.928]], depth = 0.051, paint = 0xcdb15c },
+  { pin = [0.826, 0.926], depth = 0.07, thickness = 0.024, radius = 0.014, paint = 0x353b37 }
+]
+optics = [
+  { block = [0.04, 0.055, 0.92, 0.904], depth = -0.186, thickness = 0.035, paint = 0x4c5d5c },
+  { block = [0.04, 0.866, 0.92, 0.08], depth = -0.114, thickness = 0.16, paint = 0x616f6d },
+  { block = [0.51, 0.085, 0.024, 0.77], depth = -0.154, thickness = 0.036, paint = 0x263a3f },
+  { pin = [0.07, 0.09], depth = -0.156, thickness = 0.012, radius = 0.015, paint = 0x9c9f8e },
+  { pin = [0.07, 0.85], depth = -0.156, thickness = 0.012, radius = 0.015, paint = 0x9c9f8e },
+  { pin = [0.927, 0.09], depth = -0.156, thickness = 0.012, radius = 0.015, paint = 0x9c9f8e },
+  { pin = [0.927, 0.85], depth = -0.156, thickness = 0.012, radius = 0.015, paint = 0x9c9f8e }
+]

@@ -31,7 +31,7 @@
 #include <devils_engine/utils/string_id.h>
 #include <devils_engine/utils/time-utils.hpp>
 #include <devils_engine/utils/timeline.h>
-#include <devils_engine/visage/system.h>
+#include <devils_engine/visage/user_interface.h>
 
 namespace devils_engine {
 namespace simul {
@@ -445,9 +445,9 @@ void run_visage_frame(State& c, const size_t time, const bool render_enabled, Be
     ui_timestamp = c.ui_timestamp;
   }
   using update_perf = standard_ui_perf_domain::fn_traits<
-    &visage::system::update, "lua.update", "ui", "time", "timestamp", "rng_state">;
+    &visage::user_interface::update, "lua.update", "ui", "time", "timestamp", "rng_state">;
   using convert_perf = standard_ui_perf_domain::fn_traits<
-    &visage::system::convert, "nuklear.convert", "ui">;
+    &visage::user_interface::convert, "nuklear.convert", "ui">;
   using update_fn_t = update_perf::loc_fn_t;
   using convert_fn_t = convert_perf::loc_fn_t;
   ensure_standard_ui_perf_introspection();

@@ -94,6 +94,9 @@ struct world_ui_batch::impl {
   std::string name;
   float next_x = 0.0f;
   bool open = false;
+  std::optional<world_ui_pointer> pointer; // Указатель кадра, ещё не отданный окну.
+  bool fed = true; // Ввод этого кадра уже передан Nuklear.
+  bool converted = true; // Прошлый кадр прошёл convert (и nk_clear).
 
   impl(const std::span<const world_ui_face> faces, const world_ui_options requested) : options(requested) {
     if (options.max_font_px < 1 || options.default_font_px < 1 || options.default_font_px > options.max_font_px)
@@ -171,8 +174,13 @@ void world_ui_canvas::disc(const glm::vec2 centre, const float radius_px, const 
 void world_ui_canvas::text(const ui_rect area, const std::string_view value, const int preferred_px,
                            const nk_color paint, const text_align where, const float padding_px,
                            const uint32_t face) const {
+  text_in(pixels(area), value, preferred_px, paint, where, padding_px, face);
+}
+
+void world_ui_canvas::text_in(struct nk_rect cell, const std::string_view value, const int preferred_px,
+                              const nk_color paint, const text_align where, const float padding_px,
+                              const uint32_t face) const {
   if (value.empty()) return;
-  auto cell = pixels(area);
   cell.x += padding_px;
   cell.w -= 2 * padding_px;
   if (cell.w <= 2 || cell.h <= 4) return;
@@ -212,7 +220,32 @@ world_ui_batch::~world_ui_batch() noexcept = default;
 world_ui_batch::world_ui_batch(world_ui_batch&&) noexcept = default;
 world_ui_batch& world_ui_batch::operator=(world_ui_batch&&) noexcept = default;
 
-void world_ui_batch::begin() {
+namespace {
+
+// Один ввод Nuklear на кадр. at — в координатах контекста; без указателя мышь уходит далеко за все окна, и
+// прошлое нажатие отпускается там же.
+void feed_input(nk_context& context, const glm::vec2 at, const bool left, const bool right) {
+  const int x = int(std::floor(at.x)), y = int(std::floor(at.y));
+  nk_input_begin(&context);
+  nk_input_motion(&context, x, y);
+  nk_input_button(&context, NK_BUTTON_LEFT, x, y, left);
+  nk_input_button(&context, NK_BUTTON_RIGHT, x, y, right);
+  nk_input_end(&context);
+  // API ввода Nuklear целочисленный, а пиксель панели в мире — заметная доля её кнопки (панель меньше экрана,
+  // указатель приходит из долей поверхности). Позиция и место нажатия кладутся без округления.
+  auto& mouse = context.input.mouse;
+  mouse.pos = nk_vec2(at.x, at.y);
+  mouse.delta = nk_vec2(at.x - mouse.prev.x, at.y - mouse.prev.y);
+  for (const auto button : {NK_BUTTON_LEFT, NK_BUTTON_RIGHT}) {
+    if (mouse.buttons[button].clicked != 0) mouse.buttons[button].clicked_pos = mouse.pos;
+  }
+}
+
+const glm::vec2 nowhere{-100000.0f};
+
+} // namespace
+
+void world_ui_batch::begin(const std::optional<world_ui_pointer>& pointer) {
   auto& out = *state_;
   if (out.open) utils::error{}("visage world UI: begin() inside an open window");
   out.origins.clear();
@@ -221,14 +254,24 @@ void world_ui_batch::begin() {
   out.commands.clear();
   out.transforms.clear();
   out.next_x = 0.0f;
-  nk_input_begin(&out.context);
-  nk_input_end(&out.context);
+  // Кадр без convert (панели, нарисованные без экрана) сбрасывается здесь, иначе команды копились бы.
+  if (!out.converted) nk_clear(&out.context);
+  out.converted = false;
+  // Прошлый кадр получил указатель, но интерактивного окна в нём не было: кнопки отпускаются за окнами.
+  if (!out.fed) feed_input(out.context, nowhere, false, false);
+  // Указатель получит окно, открытое с interactive = true: его место в контексте известно только тогда.
+  out.pointer = pointer;
+  out.fed = !pointer.has_value();
+  if (!pointer) feed_input(out.context, nowhere, false, false);
 }
 
 std::optional<world_ui_canvas> world_ui_batch::begin_window(const std::string_view name, const glm::vec2 size_px,
-                                                            const world_ui_transform& placement) {
+                                                            const world_ui_transform& placement, const bool interactive) {
   auto& out = *state_;
   if (out.open) utils::error{}("visage world UI: window '{}' opened inside another window", name);
+  if (interactive && (!out.pointer || out.fed))
+    utils::error{}("visage world UI: window '{}' wants the pointer, but {}", name,
+                   out.pointer ? "another window of the frame has received it" : "begin() got no pointer");
   if (!(size_px.x > 0.0f) || !(size_px.y > 0.0f))
     utils::error{}("visage world UI: window '{}' has size {}x{} px", name, size_px.x, size_px.y);
   nk_handle owner{};
@@ -239,11 +282,16 @@ std::optional<world_ui_canvas> world_ui_batch::begin_window(const std::string_vi
   out.name.assign(name);
   const float x = out.next_x;
   out.next_x += size_px.x + 16.0f;
+  if (interactive) {
+    // Пиксели окна -> координаты контекста: окна кадра стоят в ряд по x.
+    feed_input(out.context, out.pointer->position + glm::vec2(x, 0.0f), out.pointer->left, out.pointer->right);
+    out.fed = true;
+  }
   // nk_set_user_data меняет ctx->current, который после nk_end ещё указывает на прошлое окно.
   // Значение в контексте nk_begin скопирует в буфер команд нового окна.
   out.context.userdata = owner;
   if (!nk_begin(&out.context, out.name.c_str(), nk_rect(x, 0.0f, size_px.x, size_px.y),
-                NK_WINDOW_NO_INPUT | NK_WINDOW_NO_SCROLLBAR))
+                interactive ? nk_flags(NK_WINDOW_NO_SCROLLBAR) : nk_flags(NK_WINDOW_NO_INPUT | NK_WINDOW_NO_SCROLLBAR)))
     return std::nullopt;
   // Теперь current — это окно: каждая следующая команда получает его userdata.
   nk_set_user_data(&out.context, owner);
@@ -317,6 +365,7 @@ void world_ui_batch::convert(const uint32_t viewport_width, const uint32_t viewp
     out.commands.push_back(draw);
   }
   nk_clear(&out.context);
+  out.converted = true;
 }
 
 nk_context& world_ui_batch::context() noexcept { return state_->context; }

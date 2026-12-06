@@ -17,7 +17,7 @@
 #include <devils_engine/utils/log.h>
 #include <devils_engine/utils/string_id.h>
 #include <devils_engine/utils/time-utils.hpp>
-#include <devils_engine/visage/system.h>
+#include <devils_engine/visage/user_interface.h>
 
 #include "core/brain_config_loader.h"
 #include "core/causal_content.h"
@@ -557,7 +557,7 @@ void frontier_online_game::reset_metrics() noexcept {
 // функции делят метатаблицу __gc в sol2), регистрация — в register_ui_bindings.
 struct frontier_online_game::lua_bindings {
   frontier_online_game* game = nullptr;
-  visage::system* ui = nullptr;
+  visage::user_interface* ui = nullptr;
 
   sol::table perf_stats() const {
     auto& lua = ui->script_state();
@@ -648,7 +648,7 @@ struct frontier_online_game::lua_bindings {
   }
 };
 
-void frontier_online_game::register_ui_bindings(visage::system& ui) {
+void frontier_online_game::register_ui_bindings(visage::user_interface& ui) {
   sol::environment env = ui.script_env();
   sol::table app = env["app"].get_or_create<sol::table>();
   const lua_bindings bindings{this, &ui};
@@ -663,7 +663,7 @@ void frontier_online_game::register_ui_bindings(visage::system& ui) {
   app.set_function("net_status", &lua_bindings::net_status, bindings);
 }
 
-void frontier_online_game::before_ui_update(visage::system& ui) const {
+void frontier_online_game::before_ui_update(visage::user_interface& ui) const {
   ui.set_env_number("tf_main_fps", ui_main_fps_);
   ui.set_env_number("tf_actor_count", double(actors_last_metrics_.actors));
   ui.set_env_number("tf_actor_intents", double(actors_last_metrics_.intents));

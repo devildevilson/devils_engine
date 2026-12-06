@@ -8,14 +8,12 @@
 
 #include <glm/gtc/quaternion.hpp>
 
-#include "airlock.h"
+#include "cabin_geometry.h"
 #include "frame.h"
 #include "interior_station.h"
 #include "jolt_runtime.h"
 
 namespace submarine_coop::interior {
-
-std::span<const fixture> fixtures();
 
 struct actor_pose {
   glm::vec3 feet;

@@ -160,16 +160,17 @@ struct crew_state {
 };
 
 // The closed vocabulary of the boat's posts. Setpoints carry the value to set, so repeats are harmless.
+// Switches carry the wanted position (flag), never "flip": a repeated or delayed command cannot undo itself.
 enum class verb : uint8_t {
-  heave_to, toggle_auto, set_thrust, set_vertical, set_depth, set_course, cruise,
-  toggle_sonar, sonar_scale, mark_plan, mark_depth, take_radio_mark,
-  toggle_power,
+  heave_to, set_auto, set_thrust, set_vertical, set_depth, set_course, cruise,
+  set_sonar, sonar_scale, mark_plan, mark_depth, take_radio_mark,
+  set_engines,
   repair, extinguish,
-  status_filter, status_select,
+  set_status_filter, status_select,
   radio_select, radio_send,
   locker_select, locker_take, locker_put,
-  optics_open, optics_light, optics_aim, optics_close,
-  dock_port, dock_toggle,
+  optics_open, set_optics_light, optics_aim, optics_close,
+  dock_port, set_berth,
 };
 
 struct command {
@@ -184,8 +185,8 @@ std::string_view station_name(station_id);
 std::optional<station_id> station_by_name(std::string_view);
 
 // What a verb carries. index: a list position below count; number: a finite value, |value| <= limit when limit > 0;
-// point: finite coordinates (count of them).
-enum class verb_argument : uint8_t { none, index, number, point };
+// point: finite coordinates (count of them); flag: a switch position, index 0 (off) or 1 (on), a boolean in Lua.
+enum class verb_argument : uint8_t { none, index, number, point, flag };
 struct verb_schema {
   std::string_view name;
   verb_argument argument = verb_argument::none;
@@ -210,7 +211,8 @@ void cancel_work(crew_state&);
 
 // Helm actions that also have system triggers, such as a power cut or the docking clamp.
 void heave_to(helm_system&, const cabin_motion&);
-void toggle_auto(helm_system&, const cabin_motion&);
+// engage: hold the current position; release: manual. Engaging an automatic helm changes nothing.
+void set_auto(helm_system&, const cabin_motion&, bool engage);
 void cruise_to(helm_system&, glm::dvec3 destination, const cabin_motion&);
 
 // The autopilot.

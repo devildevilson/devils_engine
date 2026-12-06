@@ -202,7 +202,7 @@ public:
     const auto origin = chunks::chunk_offset(hull.position.key, frame.key, chunk_span) +
                         glm::vec3(hull.position.position) + hull.rotation * cabin_origin;
     const auto transform = glm::translate(glm::mat4(1), origin) * glm::mat4_cast(hull.rotation);
-    screens.upload(graphics, trip_.screens(), trip_.room.state(), trip_.desk.hands(), eye_, shown_ == viewpoint::deck, glass_, width, height, trip_.sonar,
+    screens.upload(graphics, trip_.room.state(), trip_.desk, eye_, shown_ == viewpoint::deck, glass_, width, height, trip_.sonar,
                    transform, shown_ != viewpoint::optics);
   }
 
@@ -299,6 +299,8 @@ int main(int argc, char** argv) {
     if (!options.screenshot.empty() && options.frames == 0) options.frames = 1;
 
     gn09_next::runtime world;
+    // Место стыковки считается по шлюзу отсека (scene/room.tavl): модуль отсека загружается раньше.
+    const auto cabin_module = interior::load_cabin(SUBMARINE_CABIN_RESOURCES);
     auto dock = local_outpost(world, options.seed);
     const bool at_dock = start_near_dock || replay == "dock";
     if (at_dock && !dock) devils_engine::utils::error{}("submarine_coop seed {}: no side dock in the local sectors", options.seed);
@@ -308,9 +310,8 @@ int main(int argc, char** argv) {
     options.start_offset = start.position.position;
     chunks::world_memory memory;
     options.memory = &memory;
-    const auto scripts = interior::load_cabin(SUBMARINE_CABIN_RESOURCES);
     const jolt_runtime physics;
-    voyage trip(physics, world, *scripts, options.seed, start, options.window, std::move(dock));
+    voyage trip(physics, world, cabin_module, options.seed, start, options.window, std::move(dock));
     const auto mode = replay == "panel" ? replay_mode::panel : replay == "optics" ? replay_mode::optics :
                       replay == "dock" ? replay_mode::dock : replay_mode::manual;
     voyage_view view(trip, mode);
@@ -321,8 +322,8 @@ int main(int argc, char** argv) {
       .modules = {SUBMARINE_VOYAGE_RESOURCES, SUBMARINE_DECK_RESOURCES},
       .graph = "submarine_voyage",
       .bind_input = bind_input,
-      .setup = [&view, sonar_hz](auto& resources, auto& graphics, auto& assets) -> chunks::viewer_scene::frame_upload {
-        auto screens = std::make_shared<interior::cabin_screens>(resources, graphics, assets, sonar_hz);
+      .setup = [&view, &cabin_module, sonar_hz](auto& resources, auto& graphics, auto& assets) -> chunks::viewer_scene::frame_upload {
+        auto screens = std::make_shared<interior::cabin_screens>(resources, graphics, assets, cabin_module, sonar_hz);
         return [&view, screens = std::move(screens)](auto& base, const auto& frame, const uint32_t width, const uint32_t height) {
           view.upload(*screens, base, frame, width, height);
         };

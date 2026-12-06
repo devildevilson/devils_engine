@@ -11,7 +11,7 @@ sonar = {
   width = 0.412, top = 0.124, plan_x = 0.042, profile_x = 0.518,
   rim = 0.0035, frame_overhang = 0.018,
   // Где на сонаре стоит своя лодка, в долях его прямоугольника.
-  plan_origin = [0.5, 0.70], profile_origin = [0.28, 0.35]
+  plan_origin = [0.5, 0.70], profile_origin = [0.28, 0.5]
 }
 depth_track = { gap = 0.009, inset = 0.032, width = 0.031, grip = 0.013 }
 // Прямоугольники x, y, w, h.

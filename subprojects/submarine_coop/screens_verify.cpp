@@ -1,74 +1,28 @@
-// Lua screens without Vulkan. The input of the radio, status, locker and engineering posts is compared on a grid of
-// cursor positions with the C++ console these scripts replaced (frozen below as it was on 2026-12-05). The host's
-// guarantees are checked with small scripts: the closed vocabulary of a post, argument checks, the command budget,
-// setpoint folding, the operator table's lifetime, the instruction budget and script errors.
+// Lua panels without Vulkan (visage::world_panels with headless fonts). Only what new screens and new content do not
+// change is checked: the host's guarantees with small scripts (the closed vocabulary of a post, argument checks, the
+// command budget of a draw, setpoint folding, the operator table's lifetime, passers-by without cmd, the instruction
+// budget and script errors), the console's press latch against lagging frames, and that every shipped screen draws in
+// a spread of states without a script error and inside its window.
 
+#include "cabin_panels.h"
 #include "cabin_resources.h"
+#include "interior_demo.h"
 
-#include <algorithm>
-#include <array>
 #include <format>
 #include <functional>
 #include <iostream>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
 
 #include "devils_engine/utils/error.h"
+#include "devils_engine/visage/header.h"
 
 namespace submarine_coop::interior {
 namespace {
 
 using devils_engine::utils::error;
-
-// The C++ console of these posts before the scripts.
-struct frozen_rect {
-  float x, y, w, h;
-  bool contains(const glm::vec2 p) const { return p.x >= x && p.x <= x + w && p.y >= y && p.y <= y + h; }
-};
-constexpr std::array<frozen_rect, 3> rows{{{.07f, .27f, .86f, .17f}, {.07f, .47f, .86f, .17f}, {.07f, .67f, .86f, .17f}}};
-constexpr frozen_rect take{.58f, .74f, .31f, .17f};
-constexpr frozen_rect return_item{.11f, .74f, .31f, .17f};
-constexpr frozen_rect engine_switch{.10f, .68f, .80f, .22f};
-
-int row_at(const glm::vec2 p) {
-  for (size_t i = 0; i < rows.size(); ++i) {
-    if (rows[i].contains(p)) return int(i);
-  }
-  return -1;
-}
-
-std::vector<command> frozen_console(const station_id at, const glm::vec2 cursor, const bool primary) {
-  std::vector<command> out;
-  const auto send = [&](const verb what, const int32_t index = 0) { out.push_back({at, what, index, glm::dvec3(0)}); };
-  if (!primary) return out;
-  switch (at) {
-    case station_id::engineering:
-      if (engine_switch.contains(cursor)) send(verb::toggle_power);
-      break;
-    case station_id::status:
-      if (cursor.y < .22f) send(verb::status_filter);
-      if (const int row = row_at(cursor); row >= 0) send(verb::status_select, row);
-      break;
-    case station_id::radio:
-      if (const int row = row_at(cursor); row >= 0) send(verb::radio_select, row);
-      if (cursor.y > .86f) send(verb::radio_send);
-      break;
-    case station_id::locker:
-      if (const int row = row_at(cursor); row >= 0 && row < 2) send(verb::locker_select, row);
-      if (take.contains(cursor)) send(verb::locker_take);
-      if (return_item.contains(cursor)) send(verb::locker_put);
-      break;
-    default: break;
-  }
-  return out;
-}
-
-bool same(const std::vector<command>& a, const std::vector<command>& b) {
-  return std::ranges::equal(a, b, [](const command& x, const command& y) {
-    return x.station == y.station && x.what == y.what && x.index == y.index && x.value == y.value;
-  });
-}
 
 std::string describe(const std::vector<command>& list) {
   std::string text;
@@ -76,40 +30,110 @@ std::string describe(const std::vector<command>& list) {
   return text.empty() ? " nothing" : text;
 }
 
-void verify_against_console(screen_scripts& scripts) {
-  cabin_state state;
-  size_t compared = 0;
-  size_t commanding = 0;
-  for (const auto post : {station_id::status, station_id::radio, station_id::locker, station_id::engineering}) {
-    state.crew.focused = post;
-    scripts.observe(post);
-    for (const bool faults_only : {false, true}) {
-      state.ship.status.faults_only = faults_only;
-      // 1/97 steps never land on a layout edge, where float and double bounds may round apart.
-      for (int i = 0; i < 97; ++i) {
-        for (int j = 0; j < 97; ++j) {
-          const glm::vec2 cursor{.007f + .986f * (float(i) + .5f) / 97, .007f + .986f * (float(j) + .5f) / 97};
-          for (const bool primary : {false, true}) {
-            std::vector<command> lua;
-            scripts.input(post, {.cursor = cursor, .primary = primary, .primary_held = primary, .dt = tick_seconds}, state, lua);
-            const auto expected = frozen_console(post, cursor, primary);
-            if (!same(lua, expected))
-              error{}("screens verify: {} at ({:.4f}, {:.4f}) primary {}: script sent{}, console sent{}", station_name(post),
-                      cursor.x, cursor.y, primary, describe(lua), describe(expected));
-            ++compared;
-            commanding += !expected.empty();
-          }
-        }
-      }
-    }
-  }
-  scripts.observe(station_id::none);
-  std::cout << std::format("Console: {} inputs on four posts match the former C++ console, {} of them sent commands\n",
-                           compared, commanding);
+constexpr devils_engine::visage::world_ui_options panel_options{.max_font_px = 128, .default_font_px = 24};
+
+// One frame of the operator at post with the pointer at cursor (fractions of the panel).
+std::vector<command> operator_frame(cabin_panels& panels, const station_id post, const glm::vec2 cursor, const bool left,
+                                    const cabin_state& state) {
+  const auto& face = station_surface(post);
+  const auto size = panel_size(face);
+  panels.begin(post, devils_engine::visage::world_ui_pointer{cursor * size, left, false});
+  std::vector<command> out;
+  panels.draw(post, size, devils_engine::visage::place_on_surface(face, size), state, true, out);
+  return out;
 }
 
-screen_settings settings(const uint64_t instructions = 200000) {
-  return {.kit = "screens/kit", .instructions_per_call = instructions, .commands_per_input = 4};
+// One frame of a passer-by looking at post.
+void passer_frame(cabin_panels& panels, const station_id post, const cabin_state& state, const station_id focus = station_id::none) {
+  const auto& face = station_surface(post);
+  const auto size = panel_size(face);
+  panels.begin(focus, std::nullopt);
+  std::vector<command> out;
+  panels.draw(post, size, devils_engine::visage::place_on_surface(face, size), state, false, out);
+  if (!out.empty()) error{}("screens verify: a passer-by at {} sent{}", station_name(post), describe(out));
+}
+
+// A press is one command: the button held over the next frames sends nothing more, and a press shorter than a frame
+// reaches the panel through the console's latch.
+void verify_press_edges(cabin_panels& panels) {
+  cabin_state state;
+  state.crew.focused = station_id::engineering;
+  const glm::vec2 power_switch{.5f, .79f};
+  const auto first = operator_frame(panels, station_id::engineering, power_switch, true, state);
+  const auto held = operator_frame(panels, station_id::engineering, power_switch, true, state);
+  const auto released = operator_frame(panels, station_id::engineering, power_switch, false, state);
+  if (first.size() != 1 || !held.empty() || !released.empty())
+    error{}("screens verify: press, hold, release sent{} /{} /{} instead of one set_engines", describe(first),
+            describe(held), describe(released));
+  // A press that starts outside the switch and slides onto it is not a press of the switch.
+  operator_frame(panels, station_id::engineering, {.5f, .1f}, true, state);
+  const auto slid = operator_frame(panels, station_id::engineering, power_switch, true, state);
+  operator_frame(panels, station_id::engineering, power_switch, false, state);
+  if (!slid.empty()) error{}("screens verify: a press slid onto the switch sent{}", describe(slid));
+
+  console desk(panels.scripted());
+  desk.observe(state);
+  std::vector<command> out;
+  // Pressed and released within one tick, before any frame.
+  desk.handle(point_at(desk.hands(), power_switch), state, out);
+  desk.handle({}, state, out);
+  draw_operator_frame(panels, desk, state);
+  draw_operator_frame(panels, desk, state);
+  desk.take_panel_commands(out);
+  if (out.size() != 1 || out[0].what != verb::set_engines)
+    error{}("screens verify: a press shorter than a frame sent{} instead of one set_engines", describe(out));
+  // Two presses in a row with no release between them: the renderer's next frame shows the button up and the
+  // press waits for the frame after it.
+  out.clear();
+  auto held_press = point_at(desk.hands(), power_switch);
+  held_press.primary_held = true;
+  desk.handle(held_press, state, out);
+  draw_operator_frame(panels, desk, state);
+  desk.handle(held_press, state, out);
+  const auto up = desk.take_pointer();
+  if (!up || up->left || !desk.press_pending())
+    error{}("screens verify: a second press over a held button did not get a frame with the button up");
+  panels.begin(station_id::engineering, std::nullopt);
+  draw_operator_frame(panels, desk, state);
+  desk.take_panel_commands(out);
+  if (out.size() != 2) error{}("screens verify: two presses in a row sent{} instead of two set_engines", describe(out));
+  panels.begin(station_id::none, std::nullopt);
+
+  // The renderer's frames lag the ticks: the cursor moves on in a later tick before the frame comes. A press is shown
+  // where it was pressed and a release where it was released, else a lever follows the cursor after the release.
+  const glm::vec2 pressed_at{.3f, .4f};
+  const glm::vec2 released_at{.6f, .45f};
+  const glm::vec2 moved_to{.8f, .2f};
+  const auto expect = [](console& hands, const glm::vec2 at, const bool left, const std::string_view what) {
+    const auto frame = hands.take_pointer();
+    if (!frame || frame->left != left || glm::distance(frame->cursor, at) > 1e-6f)
+      error{}("screens verify: a lagging frame {}: expected {} at ({:.2f}, {:.2f}), got {}", what, left ? "down" : "up",
+              at.x, at.y,
+              frame ? std::format("{} at ({:.2f}, {:.2f})", frame->left ? "down" : "up", frame->cursor.x, frame->cursor.y) :
+                      std::string("no pointer"));
+  };
+  console lag(panels.scripted());
+  lag.observe(state);
+  lag.handle(point_at(lag.hands(), pressed_at), state, out);
+  lag.handle({.cursor_delta = moved_to - lag.hands().cursor}, state, out);
+  expect(lag, pressed_at, true, "of a click");
+  expect(lag, pressed_at, false, "after a click");
+  expect(lag, moved_to, false, "after the click's release");
+  auto hold = point_at(lag.hands(), pressed_at);
+  hold.primary_held = true;
+  lag.handle(hold, state, out);
+  lag.handle({.cursor_delta = released_at - lag.hands().cursor}, state, out);
+  lag.handle({.cursor_delta = moved_to - lag.hands().cursor}, state, out);
+  expect(lag, pressed_at, true, "of a held press");
+  expect(lag, released_at, false, "after a held press");
+  expect(lag, moved_to, false, "after the held press's release");
+  std::cout << "Presses: one command per press, none for a hold or a slide, a press between frames is latched, presses in a row each count, lagging frames see presses and releases where the ticks saw them\n";
+}
+
+cabin_sources inline_sources(const uint64_t instructions, std::vector<screen_source> screens) {
+  return {{.kit = "screens/kit", .instructions_per_call = instructions, .commands_per_input = 4},
+          {station_id::none, "inline/kit.lua", "return {}"},
+          std::move(screens)};
 }
 
 screen_source inline_script(const station_id post, std::string text) {
@@ -129,134 +153,130 @@ void expect_contains(const std::string& text, const std::string_view part, const
   if (text.find(part) == std::string::npos) error{}("screens verify: {} reported '{}', expected '{}'", what, text, part);
 }
 
-const screen_source empty_kit{station_id::none, "inline/kit.lua", "kit = {}"};
-
 void verify_vocabulary() {
-  for (size_t i = 0; i <= size_t(verb::dock_toggle); ++i) {
+  for (size_t i = 0; i <= size_t(verb::set_berth); ++i) {
     const auto what = verb(i);
     if (verb_by_name(schema_of(what).name) != what) error{}("screens verify: verb {} has a broken name table", i);
   }
-  // Everything a script may try in one input, with the results it reports into its operator table.
+  // Everything a script may try in one draw. A passer-by gets neither the operator table nor cmd.
   const auto probe = inline_script(station_id::radio, R"(
-    function draw(ui) end
-    function input(event, view, operator, cmd)
-      operator.results = {}
-      local function try(...) local ok, reason = cmd:send(...); table.insert(operator.results, ok and "ok" or reason) end
+    local function draw(view, operator, cmd)
+      if operator == nil then
+        assert(cmd == nil, "a passer-by got cmd")
+        return
+      end
+      local function try(...) cmd:send(...) end
       try("radio_select", 2)         -- ok
       try("radio_select", 4)         -- outside 1..3
       try("radio_select", 1.5)       -- not an index
       try("radio_select")            -- missing argument
-      try("toggle_power")            -- another post's verb
+      try("set_engines", true)       -- another post's verb
       try("self_destruct")           -- unknown
       try("radio_send", 1)           -- extra argument
       try("radio_send")              -- ok
       try("radio_send")              -- ok
       try("radio_send")              -- ok: four of four
       try("radio_send")              -- budget
-      last = operator.results
     end
+    return draw
   )");
-  // Setpoints fold: a lever dragged many times in one input is one command.
+  // Setpoints fold: a lever dragged many times in one draw is one command.
   const auto lever = inline_script(station_id::captain, R"(
-    function draw(ui) end
-    function input(event, view, operator, cmd)
+    local function draw(view, operator, cmd)
+      if operator == nil then return end
       for i = 1, 50 do cmd:send("set_thrust", i / 100) end
       operator.calls = (operator.calls or 0) + 1
       cmd:send("sonar_scale", operator.calls)
       cmd:send("set_thrust", 1.5)
     end
+    return { draw = draw }
   )");
-  const std::array screens{probe, lever};
-  screen_scripts scripts(settings(), empty_kit, screens);
+  const auto faces = headless_faces();
+  cabin_panels panels(faces, panel_options, inline_sources(200000, {probe, lever}));
   cabin_state state;
-  state.crew.focused = station_id::radio;
-  scripts.observe(station_id::radio);
-  std::vector<command> out;
-  scripts.input(station_id::radio, {}, state, out);
+  passer_frame(panels, station_id::radio, state);
+  auto out = operator_frame(panels, station_id::radio, glm::vec2(.5f), false, state);
   if (out.size() != 4 || out[0].what != verb::radio_select || out[0].index != 1 || out[3].what != verb::radio_send)
     error{}("screens verify: the probe sent{} instead of radio_select[1] and three radio_send", describe(out));
-  if (scripts.refusals() != 7) error{}("screens verify: {} refusals instead of 7", scripts.refusals());
+  if (panels.refusals() != 7) error{}("screens verify: {} refusals instead of 7", panels.refusals());
 
   out.clear();
-  state.crew.focused = station_id::captain;
-  scripts.observe(station_id::captain);
-  scripts.input(station_id::captain, {}, state, out);
-  scripts.input(station_id::captain, {}, state, out);
-  // The operator table counts inputs while the focus lasts; a new focus starts a fresh one.
-  scripts.observe(station_id::none);
-  scripts.observe(station_id::captain);
-  scripts.input(station_id::captain, {}, state, out);
+  const auto lever_frame = [&] {
+    const auto sent = operator_frame(panels, station_id::captain, glm::vec2(.5f), false, state);
+    out.insert(out.end(), sent.begin(), sent.end());
+  };
+  lever_frame();
+  lever_frame();
+  // The operator table counts draws while the focus lasts; a new focus starts a fresh one.
+  passer_frame(panels, station_id::captain, state);
+  lever_frame();
   const auto lever_at = [&](const size_t i, const int32_t calls) {
     return out[i].what == verb::set_thrust && out[i].value.x == .5 && out[i + 1].what == verb::sonar_scale &&
            out[i + 1].index == calls - 1;
   };
   if (out.size() != 6 || !lever_at(0, 1) || !lever_at(2, 2) || !lever_at(4, 1))
-    error{}("screens verify: lever inputs sent{} instead of set_thrust 0.5 with sonar_scale 0, 1, then 0", describe(out));
-  if (scripts.refusals() != 10) error{}("screens verify: {} refusals instead of 10 after three levers past 1", scripts.refusals());
-  std::cout << "Vocabulary: closed verbs, post rights, arguments, budget of four, lever folding and operator tables hold\n";
+    error{}("screens verify: lever draws sent{} instead of set_thrust 0.5 with sonar_scale 0, 1, then 0", describe(out));
+  if (panels.refusals() != 10) error{}("screens verify: {} refusals instead of 10 after three levers past 1", panels.refusals());
+  std::cout << "Vocabulary: closed verbs, post rights, arguments, budget of four, lever folding, operator tables and "
+               "passers-by without cmd hold\n";
 
-  const auto text = critical_message([&] { scripts.input(station_id::radio, {}, state, out); });
-  expect_contains(text, "input without the operator's focus", "input at an unfocused post");
+  const auto text = critical_message([&] {
+    panels.begin(station_id::captain, std::nullopt);
+    std::vector<command> sent;
+    const auto size = panel_size(station_surface(station_id::radio));
+    panels.draw(station_id::radio, size, devils_engine::visage::place_on_surface(station_surface(station_id::radio), size),
+                state, true, sent);
+  });
+  expect_contains(text, "drawn as focused while the operator is at", "a focused draw at another post");
 }
 
+// A critical error ends the host: every case gets a fresh one.
 void verify_failures() {
-  const auto spin = inline_script(station_id::status, "function draw(ui) while true do end end");
-  const auto broken = inline_script(station_id::radio, "function draw(ui, view) return view.nothing.at_all end");
-  const auto keeper = inline_script(station_id::locker, R"(
-    function draw(ui) kept = ui end
-    function input(event, view, operator, cmd) kept:fill(0, 0, 1, 1, 0xffffff) end
-  )");
-  const std::array screens{spin, broken, keeper};
-  screen_scripts scripts(settings(5000), empty_kit, screens);
-  struct null_painter final : screen_painter {
-    glm::vec2 size() const override { return {320, 240}; }
-    void fill(float, float, float, float, uint32_t, float) override {}
-    void line(float, float, float, float, uint32_t, float) override {}
-    void disc(float, float, float, uint32_t) override {}
-    void text(float, float, float, float, std::string_view, int, uint32_t, align, float) override {}
-  } painter;
+  const auto faces = headless_faces();
   cabin_state state;
-  expect_contains(critical_message([&] { scripts.draw(station_id::status, painter, state); }),
-                  "draw exceeded the budget of 5000 instructions", "an endless draw");
-  expect_contains(critical_message([&] { scripts.draw(station_id::radio, painter, state); }),
-                  "inline/radio.lua", "a script error");
-  scripts.draw(station_id::locker, painter, state);
-  state.crew.focused = station_id::locker;
-  scripts.observe(station_id::locker);
-  std::vector<command> out;
-  expect_contains(critical_message([&] { scripts.input(station_id::locker, {}, state, out); }), "ui is used outside draw",
-                  "a kept ui");
-  expect_contains(critical_message([] {
-                    const std::array none{inline_script(station_id::radio, "function input() end")};
-                    screen_scripts host(settings(), empty_kit, none);
+  const auto host = [&](screen_source script) {
+    return std::make_unique<cabin_panels>(faces, panel_options, inline_sources(5000, {std::move(script)}));
+  };
+  const auto spin_text = critical_message([&] {
+    passer_frame(*host(inline_script(station_id::status, "return function() while true do end end")), station_id::status, state);
+  });
+  expect_contains(spin_text, "instruction budget exceeded", "an endless draw");
+  expect_contains(spin_text, "inline/status.lua", "an endless draw");
+  expect_contains(critical_message([&] {
+                    passer_frame(*host(inline_script(station_id::radio, "return function(view) return view.nothing.at_all end")),
+                                 station_id::radio, state);
                   }),
-                  "defines no draw function", "a script without draw");
-  std::cout << "Failures: instruction budget, script error, ui kept after draw and missing draw stop with the post named\n";
+                  "inline/radio.lua", "a script error");
+  const auto keeper = host(inline_script(station_id::locker, R"(
+    local function draw(view, operator, cmd)
+      if cmd then kept = cmd else kept:send("locker_take") end
+    end
+    return draw
+  )"));
+  operator_frame(*keeper, station_id::locker, glm::vec2(.5f), false, state);
+  expect_contains(critical_message([&] { passer_frame(*keeper, station_id::locker, state); }),
+                  "cmd is used outside the operator's draw", "a kept cmd");
+  expect_contains(critical_message([&] { host(inline_script(station_id::radio, "function draw() end")); }),
+                  "must return its draw function", "a script that does not return draw");
+  expect_contains(critical_message([&] {
+                    passer_frame(*host(inline_script(station_id::status,
+                                                     "local kit = require('screens/kit') return function() kit.ink = 0 end")),
+                                 station_id::status, state);
+                  }),
+                  "required module is read-only", "a write into the kit");
+  expect_contains(critical_message([&] { host(inline_script(station_id::radio, "local kit = require('screens/none')")); }),
+                  "require('screens/none'): no such module", "an unknown module");
+  std::cout << "Failures: instruction budget, script error, cmd kept after the operator's draw, a script without "
+               "returned draw, a write into the required kit and an unknown module stop with the script named\n";
 }
 
-// The shipped screens draw in every state they can show without a script error and stay inside the canvas.
-void verify_drawing(screen_scripts& scripts) {
-  struct recording_painter final : screen_painter {
-    size_t primitives = 0;
-    size_t outside = 0;
-    void note(const float x, const float y, const float w = 0, const float h = 0) {
-      ++primitives;
-      outside += x < -.01f || y < -.01f || x + w > 1.01f || y + h > 1.01f;
-    }
-    glm::vec2 size() const override { return {480, 240}; }
-    void fill(const float x, const float y, const float w, const float h, uint32_t, float) override { note(x, y, w, h); }
-    void line(const float x1, const float y1, const float x2, const float y2, uint32_t, float) override {
-      note(x1, y1);
-      note(x2, y2);
-    }
-    void disc(const float x, const float y, float, uint32_t) override { note(x, y); }
-    void text(const float x, const float y, const float w, const float h, std::string_view, int, uint32_t, align, float) override {
-      note(x, y, w, h);
-    }
-  };
+// The shipped screens draw in every state they can show without a script error and stay inside their window.
+void verify_drawing(cabin_panels& panels) {
+  auto& context = panels.panels().batch().context();
   size_t frames = 0;
   for (const auto& face : stations()) {
-    if (!scripts.has(face.id)) continue;
+    if (!panels.has(face.id)) continue;
+    const auto size = panel_size(face);
     for (int variant = 0; variant < 8; ++variant) {
       cabin_state state;
       state.ship.status.faults_only = variant & 1;
@@ -265,18 +285,153 @@ void verify_drawing(screen_scripts& scripts) {
       state.motion.preview_contacts = !(variant & 4);
       state.ship.status.module = variant % 3 - 1;
       state.ship.locker.slot = size_t(variant % 2);
-      state.crew.focused = variant & 1 ? face.id : station_id::none;
-      scripts.observe(state.crew.focused);
-      recording_painter painter;
-      scripts.draw(face.id, painter, state);
-      if (painter.primitives == 0 || painter.outside != 0)
-        error{}("screens verify: {} variant {} drew {} primitives, {} outside the canvas", station_name(face.id), variant,
-                painter.primitives, painter.outside);
+      if (variant & 1) {
+        state.crew.focused = face.id;
+        operator_frame(panels, face.id, {.5f, .5f}, false, state);
+      } else {
+        passer_frame(panels, face.id, state);
+      }
+      size_t primitives = 0;
+      size_t texts = 0;
+      size_t outside = 0;
+      const auto note = [&](const float x, const float y, const float w, const float h) {
+        ++primitives;
+        outside += x < -1 || y < -1 || x + w > size.x + 1 || y + h > size.y + 1;
+      };
+      const nk_command* command = nullptr;
+      nk_foreach(command, &context) {
+        if (command->type == NK_COMMAND_RECT_FILLED) {
+          const auto* r = reinterpret_cast<const nk_command_rect_filled*>(command);
+          note(r->x, r->y, r->w, r->h);
+        } else if (command->type == NK_COMMAND_TEXT) {
+          const auto* t = reinterpret_cast<const nk_command_text*>(command);
+          note(t->x, t->y, t->w, t->h);
+          ++texts;
+        }
+      }
+      if (primitives == 0 || texts == 0 || outside != 0)
+        error{}("screens verify: {} variant {} drew {} primitives ({} texts), {} outside the window", station_name(face.id),
+                variant, primitives, texts, outside);
       ++frames;
     }
   }
-  scripts.observe(station_id::none);
+  panels.begin(station_id::none, std::nullopt);
   std::cout << std::format("Drawing: {} frames of the shipped screens in focus and for passers-by\n", frames);
+}
+
+// ---- The captain's console.
+
+namespace visage = devils_engine::visage;
+
+std::vector<cabin_state> captain_states() {
+  std::vector<cabin_state> states;
+  for (int variant = 0; variant < 8; ++variant) {
+    cabin_state state;
+    state.crew.focused = station_id::captain;
+    state.motion.position = {12.5, -61.25, -7.75};
+    state.motion.heading = .4f + .7f * float(variant);
+    state.motion.forward_speed = 1.25f * float(variant % 3) - .5f;
+    auto& ship = state.ship;
+    ship.power.engines = variant != 3;
+    ship.sonar.scale = size_t(variant % 3);
+    ship.sonar.active = variant % 2 == 0;
+    if (variant >= 4) {
+      ship.helm.mode = variant == 5 ? helm_mode::cruising : helm_mode::holding;
+      ship.helm.target_position = state.motion.position + glm::dvec3(9, 3.5, -4);
+    } else {
+      ship.helm.thrust = variant == 1 ? .6f : 0;
+      ship.helm.vertical = variant == 2 ? -.4f : 0;
+    }
+    if (variant % 3 == 1) ship.sonar.mark = navigation_mark{state.motion.position + glm::dvec3(14, 0, 6), "MARK"};
+    if (variant % 4 == 2) ship.sonar.target_y = -58.5;
+    if (variant == 6) ship.radio.mark = navigation_mark{{40, -60, 2}, "HUB"};
+    if (variant >= 6) ship.airlock.docking = dock_panel{variant == 6 ? 3.25 : 0.4, variant == 6 ? dock_status::ready : dock_status::berthed};
+    states.push_back(state);
+  }
+  return states;
+}
+
+// The captain's console draws in every state and gesture without a script error and inside its window: on the post
+// (720 px) for passers-by and full-screen for the operator, with and without sonar pictures, with a press held on the
+// plan past the course time.
+void verify_captain_drawing(cabin_panels& panels) {
+  const auto& face = station_surface(station_id::captain);
+  const auto post_size = panel_size(face, post_panel_height(station_id::captain));
+  const glm::vec2 full_size{std::round(613.0f * layout::console().aspect), 613.0f};
+  auto& context = panels.panels().batch().context();
+  size_t frames = 0;
+  size_t primitives = 0;
+  const auto check = [&](const glm::vec2 size, const std::string_view what) {
+    size_t drawn = 0;
+    const nk_command* command = nullptr;
+    nk_foreach(command, &context) {
+      glm::ivec4 box;
+      if (command->type == NK_COMMAND_RECT_FILLED) {
+        const auto* r = reinterpret_cast<const nk_command_rect_filled*>(command);
+        box = {r->x, r->y, r->w, r->h};
+      } else if (command->type == NK_COMMAND_TEXT) {
+        const auto* t = reinterpret_cast<const nk_command_text*>(command);
+        box = {t->x, t->y, t->w, t->h};
+      } else {
+        continue;
+      }
+      if (box.x < -1 || box.y < -1 || box.x + box.z > size.x + 1 || box.y + box.w > size.y + 1)
+        error{}("screens verify: captain drawing {}: a primitive at ({}, {}, {}, {}) leaves the {}x{} window", what, box.x,
+                box.y, box.z, box.w, size.x, size.y);
+      ++drawn;
+    }
+    if (drawn == 0) error{}("screens verify: captain drawing {}: nothing drawn", what);
+    ++frames;
+    primitives += drawn;
+  };
+  for (const bool sonar : {false, true}) {
+    panels.set_sonar_ready(sonar);
+    for (auto state : captain_states()) {
+      for (const auto aimed : {station_id::none, station_id::captain}) {
+        state.crew.aimed_at = aimed;
+        state.crew.focused = station_id::none;
+        panels.begin(station_id::none, std::nullopt);
+        std::vector<command> sent;
+        panels.draw(station_id::captain, post_size, visage::place_on_surface(face, post_size), state, false, sent);
+        check(post_size, std::format("on the post, sonar {}, aimed {}", sonar, station_name(aimed)));
+      }
+      state.crew.focused = station_id::captain;
+      state.crew.aimed_at = station_id::none;
+      const auto& console = layout::console();
+      const auto operator_frame = [&](const glm::vec2 cursor, const bool held, const std::string_view what) {
+        panels.begin(station_id::captain, visage::world_ui_pointer{cursor * full_size, held, false});
+        std::vector<command> sent;
+        panels.draw(station_id::captain, full_size, visage::place_on_surface(face, full_size), state, true, sent);
+        check(full_size, std::format("{}, sonar {}", what, sonar));
+        ++state.tick;
+      };
+      const auto hover = console.sonar_plan.point({.41f, .37f});
+      operator_frame(hover, false, "hover on the plan");
+      for (uint32_t t = 0; t < console.course_hold_ticks + 2; ++t) operator_frame(hover, true, "held on the plan");
+      operator_frame(hover, false, "released on the plan");
+      operator_frame(console.thrust.point({.3f, .5f}), false, "off the plan");
+    }
+  }
+  // Every dock status and numbers past the indicators' slots: a value too long for its slots is a script error, a
+  // number past the scale shows dashes.
+  for (int status = 0; status <= int(dock_status::berthed); ++status) {
+    for (const double scale : {1.0, 1000.0}) {
+      auto state = captain_states().front();
+      state.crew.focused = station_id::none;
+      state.motion.position = {-12.34 * scale, -1.234 * scale, 9.87 * scale};
+      state.motion.forward_speed = float(-.1234 * scale);
+      state.motion.vertical_speed = float(.1234 * scale);
+      state.ship.airlock.docking = dock_panel{.357 * scale * scale, dock_status(status)};
+      panels.begin(station_id::none, std::nullopt);
+      std::vector<command> sent;
+      panels.draw(station_id::captain, post_size, visage::place_on_surface(face, post_size), state, false, sent);
+      check(post_size, std::format("dock status {}, scale {}", status, scale));
+    }
+  }
+  panels.set_sonar_ready(false);
+  panels.begin(station_id::none, std::nullopt);
+  std::cout << std::format("Captain drawing: {} frames on the post and full-screen, {} primitives inside the window\n",
+                           frames, primitives);
 }
 
 } // namespace
@@ -285,9 +440,11 @@ void verify_drawing(screen_scripts& scripts) {
 int main() {
   try {
     using namespace submarine_coop::interior;
-    const auto scripts = load_cabin(SUBMARINE_CABIN_RESOURCES);
-    verify_against_console(*scripts);
-    verify_drawing(*scripts);
+    const auto faces = headless_faces();
+    cabin_panels panels(faces, panel_options, load_cabin(SUBMARINE_CABIN_RESOURCES));
+    verify_press_edges(panels);
+    verify_drawing(panels);
+    verify_captain_drawing(panels);
     verify_vocabulary();
     verify_failures();
     return 0;

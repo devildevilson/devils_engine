@@ -31,7 +31,8 @@ std::optional<outpost_dock> local_outpost(gn09_next::runtime& world, const uint6
     const auto half = point(station->field("station_rooms", "half"), 0);
     // The GN09 shell centres a half-metre slab on the room boundary.
     seam.y = centre.y - half.y + .25;
-    const auto mate = seam - forward * double(airlock::x) - normal * double(airlock::seam) - glm::dvec3(cabin_origin);
+    const auto& air = interior::airlock_geometry();
+    const auto mate = seam - forward * double(air.x) - normal * double(air.seam) - glm::dvec3(cabin_origin);
     outpost_dock result{{{{}, mate}, heading_of(forward)}, mate - normal * .9,
                         point(station->field("station_meta", "beacon"), 0), sector};
     chunks::rebase(result.mate.position, chunk_span);
@@ -65,10 +66,10 @@ interior::cabin_motion cabin_sample(const hull_state& before, const hull_state& 
   };
 }
 
-voyage::voyage(const jolt_runtime& physics, gn09_next::runtime& world, interior::screen_scripts& screens, const uint64_t seed,
+voyage::voyage(const jolt_runtime& physics, gn09_next::runtime& world, const interior::cabin_sources& sources, const uint64_t seed,
                const launch_site& start, const chunks::chunk_window window, std::optional<outpost_dock> dock)
     : boat(physics, world, seed, start, window), room(physics, cabin_sample(boat.hull(), boat.hull()), cargo_friction),
-      desk(screens), screens_(&screens),
+      desk(sources.scripted()),
       beacon_(dock ? dock->beacon : chunks::absolute_position(start.position, chunk_span) + glm::dvec3(6, 3, 8)),
       dock_(std::move(dock)) {}
 
@@ -89,8 +90,9 @@ void voyage::tick(const interior::actor_input& input) {
   boat.tick(room.state().command());
   const auto motion = cabin_sample(before, boat.hull());
   if (!latched_before && boat.berthed()) {
-    const std::array fixtures{airlock::approach_floor, airlock::station_floor, airlock::flange[0], airlock::flange[1], airlock::flange[2],
-        airlock::flange[3], airlock::station_frame[0], airlock::station_frame[1], airlock::station_frame[2]};
+    const auto& air = airlock_geometry();
+    const std::array fixtures{air.approach_floor, air.station_floor, air.flange[0], air.flange[1], air.flange[2],
+                              air.flange[3], air.station_frame[0], air.station_frame[1], air.station_frame[2]};
     boat.install_berth_fixtures(fixtures, cabin_origin);
   }
   if (boat.walker()) {
@@ -98,8 +100,9 @@ void voyage::tick(const interior::actor_input& input) {
     boat.walk_outpost(input.forward, input.right, input.turn_delta, input.pitch_delta);
     const auto& walk = *boat.walker();
     const auto feet = to_cabin(chunks::absolute_position(walk.feet, chunk_span));
-    if (feet.z <= airlock::seam - airlock::transfer && std::abs(feet.x - airlock::x) < airlock::half_width &&
-        feet.z > airlock::seam - .72f && std::abs(feet.y) < .20f) {
+    const auto& air = airlock_geometry();
+    if (feet.z <= air.seam - air.transfer && std::abs(feet.x - air.x) < air.half_width && feet.z > air.seam - .72f &&
+        std::abs(feet.y) < .20f) {
       room.board_actor({feet, glm::conjugate(boat.hull().rotation) * walk.velocity, walk.heading - dock_->mate.heading, walk.pitch});
       boat.leave_outpost();
       desk.observe(room.state());
@@ -117,6 +120,7 @@ void voyage::step_cabin(const interior::actor_input& input, const interior::cabi
   room.update_hatch(boat.berthed() && !release_pending_);
   commands_.clear();
   desk.handle(input, room.state(), commands_);
+  desk.take_panel_commands(commands_);
   room.step(input, commands_, motion);
   desk.observe(room.state());
   if (!dock_) return;
@@ -124,9 +128,9 @@ void voyage::step_cabin(const interior::actor_input& input, const interior::cabi
   const bool ready = boat.can_berth(dock_->mate);
   for (const auto& order : room.outside()) {
     if (order.what == verb::dock_port) room.mark_port(dock_->approach);
-    if (order.what != verb::dock_toggle) continue;
-    if (boat.berthed()) release_pending_ = true;
-    else if (ready && boat.begin_berth(dock_->mate)) room.secure_helm();
+    if (order.what != verb::set_berth) continue;
+    if (order.index == 0 && boat.berthed()) release_pending_ = true;
+    else if (order.index == 1 && !boat.berthed() && ready && boat.begin_berth(dock_->mate)) room.secure_helm();
   }
   const auto& airlock_state = state.ship.airlock;
   if (release_pending_ && airlock_state.hatch_opening == 0 && boat.release_berth()) {
@@ -140,8 +144,9 @@ void voyage::step_cabin(const interior::actor_input& input, const interior::cabi
                       std::abs(heading_error) > berth_yaw_range ? dock_status::align : dock_status::slow_down;
   room.show_dock({distance, status});
   const auto& feet = state.crew.feet;
-  if (airlock_state.hatch_opening == 1 && feet.z >= airlock::seam + airlock::transfer && std::abs(feet.y) < .12f &&
-      std::abs(feet.x - airlock::x) < airlock::half_width) {
+  const auto& air = airlock_geometry();
+  if (airlock_state.hatch_opening == 1 && feet.z >= air.seam + air.transfer && std::abs(feet.y) < .12f &&
+      std::abs(feet.x - air.x) < air.half_width) {
     const auto actor = room.actor();
     chunks::local_frame world_feet{{}, to_world(actor.feet)};
     chunks::rebase(world_feet, chunk_span);
@@ -199,11 +204,12 @@ interior::actor_input docking_replay::next(const voyage& trip) {
   using namespace interior;
   const auto& state = trip.room.state();
   const auto& hands = trip.desk.hands();
+  const auto& air = airlock_geometry();
   if (complete_ || !trip.boat.stats().launched || !state.ship.airlock.docking) return {};
   if (const auto& walker = trip.boat.walker()) {
     const auto feet = chunks::absolute_position(walker->feet, chunk_span);
-    const auto delta = trip.to_world({airlock::x, 0, airlock::seam - .75f}) - feet;
-    walk_distance_ = std::max(walk_distance_, double(trip.to_cabin(feet).z - airlock::seam));
+    const auto delta = trip.to_world({air.x, 0, air.seam - .75f}) - feet;
+    walk_distance_ = std::max(walk_distance_, double(trip.to_cabin(feet).z - air.seam));
     const auto step = ++walk_ticks_;
     if (step <= 106) return {.forward = 1};
     if (step <= 196) return {.turn_delta = -.035f};
@@ -219,7 +225,7 @@ interior::actor_input docking_replay::next(const voyage& trip) {
 
   static const std::array helm_path{glm::vec2(1.10f, 0), glm::vec2(1.10f, -.91f), glm::vec2(2.20f, -.93f)};
   static const std::array hatch_path{glm::vec2(1.10f, -.91f), glm::vec2(1.10f, .54f),
-                                     glm::vec2(-2.30f, .53f), glm::vec2(airlock::x, 1.0f)};
+                                     glm::vec2(-2.30f, .53f), glm::vec2(air.x, 1.0f)};
   const auto feet = glm::vec2(state.crew.feet.x, state.crew.feet.z);
   if (state.ship.airlock.docking->status == dock_status::berthed) docked_ = true;
   if (docked_) {
@@ -229,8 +235,8 @@ interior::actor_input docking_replay::next(const voyage& trip) {
       if (glm::distance(feet, target) < .10f) ++to_hatch_;
       return walk_to(state, target);
     }
-    auto follow = walk_to(state, {airlock::x, airlock::seam + .9f});
-    const auto look = look_at(state, {airlock::x, 1.59f, airlock::seam + 5.0f}, false);
+    auto follow = walk_to(state, {air.x, air.seam + .9f});
+    const auto look = look_at(state, {air.x, 1.59f, air.seam + 5.0f}, false);
     follow.turn_delta = look.turn_delta;
     follow.pitch_delta = look.pitch_delta;
     // walk_to projects using the old view. Establish the look direction first.

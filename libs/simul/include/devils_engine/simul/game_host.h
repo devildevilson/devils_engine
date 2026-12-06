@@ -447,7 +447,9 @@ private:
                      default_font_id);
     }
 
-    c.ui = std::make_unique<visage::system>(default_font->font());
+    c.ui.reset();
+    c.ui_shared = std::make_unique<visage::system>(default_font->font());
+    c.ui = std::make_unique<visage::user_interface>(*c.ui_shared);
     if constexpr (requires { bootstrap_->settings.ui; }) {
       c.ui->set_budgets(make_visage_budgets(bootstrap_->settings.ui));
     }

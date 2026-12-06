@@ -31,7 +31,7 @@ bool lever(const double value) { return std::isfinite(value) && std::abs(value) 
 
 // While a crew member looks through an optic, the screen of the post only operates that optic.
 bool remote_verb(const verb what) {
-  return what == verb::optics_light || what == verb::optics_aim || what == verb::optics_close;
+  return what == verb::set_optics_light || what == verb::optics_aim || what == verb::optics_close;
 }
 
 void mark_plan(sonar_system& sonar, const glm::dvec3 position, const cabin_motion& motion) {
@@ -71,18 +71,18 @@ constexpr std::array<std::pair<station_id, std::string_view>, 9> station_names{{
 
 using enum verb_argument;
 // Indexed by verb. Index ranges follow the equipment of ship_state; apply checks them again.
-const std::array<verb_schema, size_t(verb::dock_toggle) + 1> verbs{{
-  {"heave_to"}, {"toggle_auto"}, {"set_thrust", number, 0, 1}, {"set_vertical", number, 0, 1},
+const std::array<verb_schema, size_t(verb::set_berth) + 1> verbs{{
+  {"heave_to"}, {"set_auto", flag}, {"set_thrust", number, 0, 1}, {"set_vertical", number, 0, 1},
   {"set_depth", number}, {"set_course", number}, {"cruise"},
-  {"toggle_sonar"}, {"sonar_scale", index, uint32_t(sonar_ranges.size())}, {"mark_plan", point, 3},
+  {"set_sonar", flag}, {"sonar_scale", index, uint32_t(sonar_ranges.size())}, {"mark_plan", point, 3},
   {"mark_depth", number}, {"take_radio_mark"},
-  {"toggle_power"},
+  {"set_engines", flag},
   {"repair", index, 3}, {"extinguish", index, 3},
-  {"status_filter"}, {"status_select", index, 3},
+  {"set_status_filter", flag}, {"status_select", index, 3},
   {"radio_select", index, uint32_t(contacts.size())}, {"radio_send"},
   {"locker_select", index, 2}, {"locker_take"}, {"locker_put"},
-  {"optics_open", index, 2}, {"optics_light"}, {"optics_aim", point, 2}, {"optics_close"},
-  {"dock_port"}, {"dock_toggle"},
+  {"optics_open", index, 2}, {"set_optics_light", flag}, {"optics_aim", point, 2}, {"optics_close"},
+  {"dock_port"}, {"set_berth", flag},
 }};
 }
 
@@ -111,16 +111,16 @@ std::optional<verb> verb_by_name(const std::string_view name) {
 
 bool allowed(const station_id at, const verb what) {
   switch (what) {
-    case verb::heave_to: case verb::toggle_auto: case verb::set_thrust: case verb::set_vertical: case verb::set_depth:
-    case verb::set_course: case verb::cruise: case verb::toggle_sonar: case verb::sonar_scale: case verb::mark_plan:
-    case verb::mark_depth: case verb::take_radio_mark: case verb::dock_port: case verb::dock_toggle:
+    case verb::heave_to: case verb::set_auto: case verb::set_thrust: case verb::set_vertical: case verb::set_depth:
+    case verb::set_course: case verb::cruise: case verb::set_sonar: case verb::sonar_scale: case verb::mark_plan:
+    case verb::mark_depth: case verb::take_radio_mark: case verb::dock_port: case verb::set_berth:
       return at == station_id::captain;
-    case verb::toggle_power: return at == station_id::engineering;
+    case verb::set_engines: return at == station_id::engineering;
     case verb::repair: case verb::extinguish: return at == station_id::breaker;
-    case verb::status_filter: case verb::status_select: return at == station_id::status;
+    case verb::set_status_filter: case verb::status_select: return at == station_id::status;
     case verb::radio_select: case verb::radio_send: return at == station_id::radio;
     case verb::locker_select: case verb::locker_take: case verb::locker_put: return at == station_id::locker;
-    case verb::optics_open: case verb::optics_light: case verb::optics_aim: case verb::optics_close:
+    case verb::optics_open: case verb::set_optics_light: case verb::optics_aim: case verb::optics_close:
       return at == station_id::optics || at == station_id::captain;
   }
   return false;
@@ -149,8 +149,8 @@ void heave_to(helm_system& helm, const cabin_motion& motion) {
   helm.thrust = helm.vertical = 0;
 }
 
-void toggle_auto(helm_system& helm, const cabin_motion& motion) {
-  const bool engage = !helm.automatic();
+void set_auto(helm_system& helm, const cabin_motion& motion, const bool engage) {
+  if (engage == helm.automatic()) return;
   heave_to(helm, motion);
   if (engage) helm.mode = helm_mode::holding;
 }
@@ -202,11 +202,13 @@ command_result apply(ship_state& ship, crew_state& crew, const command& order, c
   auto& helm = ship.helm;
   const auto value = order.value;
   const auto index = order.index;
+  const bool on = index != 0;
+  if (schema_of(order.what).argument == verb_argument::flag && index != 0 && index != 1) return command_result::refused;
   constexpr auto applied = command_result::applied;
   constexpr auto refused = command_result::refused;
   switch (order.what) {
     case verb::heave_to: heave_to(helm, motion); return applied;
-    case verb::toggle_auto: toggle_auto(helm, motion); return applied;
+    case verb::set_auto: set_auto(helm, motion, on); return applied;
     case verb::set_thrust:
       if (!ship.power.engines || helm.automatic() || !lever(value.x)) return refused;
       helm.thrust = float(value.x);
@@ -233,7 +235,7 @@ command_result apply(ship_state& ship, crew_state& crew, const command& order, c
       cruise_to(helm, *destination, motion);
       return applied;
     }
-    case verb::toggle_sonar: ship.sonar.active = !ship.sonar.active; return applied;
+    case verb::set_sonar: ship.sonar.active = on; return applied;
     case verb::sonar_scale:
       if (index < 0 || size_t(index) >= sonar_ranges.size()) return refused;
       ship.sonar.scale = size_t(index);
@@ -251,13 +253,13 @@ command_result apply(ship_state& ship, crew_state& crew, const command& order, c
       ship.sonar.mark = ship.radio.mark;
       ship.sonar.target_y = ship.radio.mark->position.y;
       return applied;
-    case verb::toggle_power:
-      ship.power.engines = !ship.power.engines;
-      if (!ship.power.engines) heave_to(helm, motion);
+    case verb::set_engines:
+      if (ship.power.engines && !on) heave_to(helm, motion);
+      ship.power.engines = on;
       return applied;
     case verb::repair: return begin_work(ship, crew, index, work_kind::repair);
     case verb::extinguish: return begin_work(ship, crew, index, work_kind::extinguish);
-    case verb::status_filter: ship.status.faults_only = !ship.status.faults_only; return applied;
+    case verb::set_status_filter: ship.status.faults_only = on; return applied;
     case verb::status_select:
       if (index < 0 || size_t(index) >= ship.breaker.condition.size() ||
           (ship.status.faults_only && ship.breaker.condition[size_t(index)] == fault::fixed)) return refused;
@@ -297,18 +299,14 @@ command_result apply(ship_state& ship, crew_state& crew, const command& order, c
       ship.optics.periscope = index == 0;
       crew.remote = true;
       return applied;
-    case verb::optics_light: {
-      auto& light = ship.optics.light[ship.optics.device()];
-      light = !light;
-      return applied;
-    }
+    case verb::set_optics_light: ship.optics.light[ship.optics.device()] = on; return applied;
     case verb::optics_aim:
       if (!finite(value)) return refused;
       ship.optics.aim_target[ship.optics.device()] =
         glm::clamp(glm::vec2(value), -optic_aim_limit, optic_aim_limit);
       return applied;
     case verb::optics_close: crew.remote = false; return applied;
-    case verb::dock_port: case verb::dock_toggle: return command_result::outside;
+    case verb::dock_port: case verb::set_berth: return command_result::outside;
   }
   return refused;
 }

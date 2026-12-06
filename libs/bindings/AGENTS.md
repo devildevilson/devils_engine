@@ -17,8 +17,11 @@
   одинаковой сигнатуры из одной функции (коллизия metatable __gc и повреждение при lua_close).
 - Sandbox не получает filesystem/package.searchers через обычный require; engine module API
   задаёт consumer. Optional параметры binding должны быть trailing.
-- Nuklear context глобален в существующей реализации; multi-context требует явного redesign
-  владения, а не только второй sol::environment.
+- Nuklear: `nk_binding(env, ctx)` ставит `env.nk`, функции — методы объекта с этим контекстом
+  (регистрация `set_function(name, &nk::method, self)`). Глобального контекста нет; C-коллбеки
+  Nuklear (фильтры, plot/combobox getters) остаются static. Привязка живёт дольше вызовов из Lua.
+- Не возвращать `sol::as_table(std::initializer_list{...})`: массив списка умирает с `return`,
+  Lua читает висячую память. Брать `std::array`/`std::vector`.
 
 ## Проверка
 

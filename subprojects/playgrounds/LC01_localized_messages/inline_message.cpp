@@ -9,7 +9,7 @@
 
 #include <devils_engine/visage/font.h>
 #include <devils_engine/visage/header.h>
-#include <devils_engine/visage/system.h>
+#include <devils_engine/visage/user_interface.h>
 
 namespace devils_engine::lc01 {
 namespace {
@@ -262,7 +262,7 @@ struct nk_rect bounds_of(const struct nk_rect widget, const run& item) {
   return nk_rect(widget.x + item.x, widget.y + item.y, item.width, item.line_height);
 }
 
-void paint(visage::system& ui, const visage::font_t& italic, const std::vector<part>& parts, const layout& text,
+void paint(visage::user_interface& ui, const visage::font_t& italic, const std::vector<part>& parts, const layout& text,
            const struct nk_rect widget, const std::optional<size_t> hovered, const nk_color normal) {
   auto& context = *ui.ctx_native();
   auto& canvas = *nk_window_get_canvas(&context);
@@ -295,7 +295,7 @@ void paint(visage::system& ui, const visage::font_t& italic, const std::vector<p
 
 } // namespace
 
-inline_message::inline_message(visage::system& ui, const visage::font_t& italic)
+inline_message::inline_message(visage::user_interface& ui, const visage::font_t& italic)
   : ui_(ui), context_(*ui.ctx_native()), italic_(italic) {}
 
 sol::object inline_message::draw(const sol::table& fragments, const sol::table& terms, const sol::this_state state) {

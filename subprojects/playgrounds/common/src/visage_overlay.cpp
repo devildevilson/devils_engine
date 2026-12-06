@@ -9,12 +9,14 @@
 #include <devils_engine/visage/font.h>
 #include <devils_engine/visage/font_resource.h>
 #include <devils_engine/visage/system.h>
+#include <devils_engine/visage/user_interface.h>
 
 namespace devils_engine::playground {
 
 struct visage_overlay::impl {
   demiurg::resource_handle font;
-  std::unique_ptr<visage::system> ui;
+  std::unique_ptr<visage::system> shared;
+  std::unique_ptr<visage::user_interface> ui;
   double smoothed_frame_ms = 0.0;
   size_t detail_count = 0;
 };
@@ -28,7 +30,8 @@ visage_overlay::visage_overlay(
   state_->font = resources.load_overlay_font(assets);
   auto* font = state_->font.get<visage::font_resource>();
   font->font()->set_texture_id(font->gpu_index);
-  state_->ui = std::make_unique<visage::system>(font->font());
+  state_->shared = std::make_unique<visage::system>(font->font());
+  state_->ui = std::make_unique<visage::user_interface>(*state_->shared);
 
   auto& env = state_->ui->script_env();
   env["playground_title"] = std::move(description.title);

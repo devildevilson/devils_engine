@@ -27,27 +27,34 @@ Lua-биндинги к Nuklear живут в `libs/bindings`. Отдельно�
 - чтение состояния ресурсов из demiurg;
 - debug overlay и метрики движка.
 
-## system
+## system и модули
 
-`visage::system` - основной runtime-объект UI. Он владеет:
+С 2026-12-06 `visage` разделён на общее состояние и модули отрисовки (решение автора: интерфейс
+пользователя сам создаёт окна, панелям в игровом мире дополнительные окна ни к чему).
 
-- `sol::state`;
-- `sol::environment`;
-- `nk_context`;
-- `nk_buffer` для draw commands;
-- Lua entry function;
-- списком зарегистрированных шрифтов;
-- CPU-ареной SDF-эффектов текста;
-- выходными буферами `vertices_`, `indices_`, `commands_`.
+`visage::system` (`system.h`) — общее состояние, само ничего не рисует:
 
-Порядок работы за кадр:
+- один `sol::state`; `create_env()` даёт новое окружение с базовыми функциями, у каждого модуля своё;
+- шрифт по умолчанию и кэш его размеров (`sized_font`);
+- бюджет одного вызова Lua: модуль открывает `system::call_scope(budget, имя)` вокруг вызова,
+  превышение инструкций или времени — `utils::error` с владельцем и местом в скрипте.
+
+Модули держат ссылку на `system`, она живёт дольше них. У каждого модуля свой `nk_context` и своя
+таблица `nk` (`bindings::nk_binding`), глобального контекста больше нет.
+
+- `visage::user_interface` (`user_interface.h`) — интерфейс пользователя: Lua-entry каждый кадр сам
+  создаёт окна. Владеет `nk_context`, буфером draw-команд, entry, ареной SDF-эффектов, выходными
+  буферами. Методы прежнего `visage::system` переехали сюда с теми же именами.
+- `visage::world_panels` (`world_panels.h`) — панели в игровом мире, см. «Окна в мире».
+
+Порядок работы интерфейса за кадр:Порядок работы за кадр:
 
 1. `input(input_snapshot_t)` - передает ввод в Nuklear.
 2. `set_env_number(...)` или host-specific API - обновляет значения, доступные Lua.
 3. `update(time, timestamp, rng_state)` - вызывает Lua entry-point.
 4. `convert()` - вызывает `nk_convert()` и заполняет POD-буферы вывода.
 
-Lua entry-point загружается через `load_entry_point(path)`. Скрипт должен вернуть функцию, которую `visage::system` вызывает каждый кадр с аргументами:
+Lua entry-point задаёт хост (`set_entry_point`); `user_interface` вызывает его каждый кадр с аргументами:
 
 - `time` - длительность кадра;
 - `timestamp` - монотонное UI-время;
@@ -67,7 +74,7 @@ Lua entry-point загружается через `load_entry_point(path)`. Ск
 
 `bindings::basic_functions()` добавляет namespace `base`: упаковку чисел, deterministic PRNG helpers, dice/interval, создание таблиц, очереди обхода, `perf`, `script_stack`, информацию о platform/project.
 
-В `visage::system` дополнительно ставится Lua hook по числу инструкций. Сейчас он служит защитой от зависшего скрипта: если UI слишком долго исполняется, hook формирует ошибку с source/name/currentline. Это не полноценный бюджет исполнения, но уже ловит бесконечные циклы.
+Lua hook по числу инструкций и времени ставит `system::call_scope` на время одного вызова модуля: превышение — ошибка с source/name/currentline.
 
 ## Nuklear Bindings
 
@@ -80,9 +87,9 @@ Lua entry-point загружается через `load_entry_point(path)`. Ск
 - edit string, plot, combo, tooltip, popup, contextual/menu APIs;
 - enums Nuklear для flags, align, colors, symbols и прочего.
 
-Контекст Nuklear сейчас передается в bindings через `bindings::setup_nk_context(ctx)`, то есть фактически глобальным указателем внутри binding layer. Для одного UI-контекста это работает, но для нескольких независимых `visage::system` или UI над юнитами это потребует пересмотра.
+С 2026-12-06 таблица `nk` привязана к своему контексту: `bindings::nk_binding(env, ctx)` ставит `env.nk`, и все её функции работают с этим `nk_context`. Интерфейс пользователя и панели в мире живут рядом, каждый со своей привязкой. Кроме виджетов в таблице есть `nk.canvas` (примитивы в текущее окно: `fill_rect`, `stroke_rect`, `stroke_line`, `fill_circle`, `stroke_circle`, `fill_triangle`, `stroke_arc`, `draw_text`, `text_width`, `font_height`, `draw_image`, `push_scissor`; цвет `0xRRGGBB` или `{r, g, b, a}`) и `nk.input` (мышь контекста: `mouse_position`, `is_mouse_hovering_rect`, `is_mouse_down/pressed/released`, `is_mouse_click_in_rect`, `has_mouse_click_down_in_rect`, кнопки `nk.buttons`). Координаты — пиксели контекста; вызов холста вне окна — критическая ошибка.
 
-Image API (Стадия 1, 2026-07-05): картинка = `visage::image` (POD-хендл `texture_id`+`w`/`h`+`region`, хедер `image.h`, без зависимостей от nuklear/vulkan). `visage::system` регистрирует usertype `image`, таблицу-битмаску `nk.placement` (fill/stretch/scale_ratio/center/left/right/top/bottom + mirror_u/mirror_v) и `nk.image(img [, placement] [, color])` (берёт bounds виджета через `nk_widget`, считает целевой прямоугольник по placement, рисует `nk_draw_image`). Хендл строит хост — `app.image("name")` из загруженной `gpu_texture_resource` (мост к будущему demiurg `require`). Слоты 0–7 (проектный лимит `tex[8]`).
+Image API (Стадия 1, 2026-07-05): картинка = `visage::image` (POD-хендл `texture_id`+`w`/`h`+`region`, хедер `image.h`, без зависимостей от nuklear/vulkan). `user_interface` регистрирует usertype `image`, таблицу-битмаску `nk.placement` (fill/stretch/scale_ratio/center/left/right/top/bottom + mirror_u/mirror_v) и `nk.image(img [, placement] [, color])` (берёт bounds виджета через `nk_widget`, считает целевой прямоугольник по placement, рисует `nk_draw_image`). Хендл строит хост — `app.image("name")` из загруженной `gpu_texture_resource` (мост к будущему demiurg `require`). Слоты 0–7 (проектный лимит `tex[8]`).
 
 **Кодировка id текстуры (2026-07-06):** одно слово несёт ТИП/MIRROR/ИНДЕКС (`tex_id` в `render_output.h`): `[0..13] индекс | [14/15] mirror u/v | [16..19] тип (=gui_draw_mode) | [20..30] свободно | [31] не используем`. Это убрало эвристики: `convert()` — passthrough упакованного id (нет `is_font_texture`, нет поля `mode`), `font_t::set_texture_id` пакует `type=msdf`, `nk.image` — `type=image`+mirror, фигуры nuklear с `texture.id==0` = `type=solid`. `ui.frag` декодит индекс/тип/mirror сам (маски держать в синхроне). Свободные биты + тип `composite` зарезервированы под Стадию 2.
 
@@ -111,11 +118,11 @@ Image API (Стадия 1, 2026-07-05): картинка = `visage::image` (POD-
 
 CPU-шаги нужны main/UI сразу, потому что Nuklear должен знать метрики glyph'ов. GPU-шаг идет через обычный путь demiurg/assets/render и в итоге выставляет `gpu_index`. После этого `font_t::set_texture_id(gpu_index)` обновляет `nk_user_font::texture.id`.
 
-`visage::system` поддерживает несколько именованных шрифтов через `add_font(name, font_t*)`. Lua выбирает шрифт и размер через `nk.push_font(...)`.
+Дополнительные шрифты интерфейс пользователя не хранит: Lua выбирает шрифт demiurg-хендлом и размер через `nk.push_font{font = handle, size = ...}`.
 
 ## Текст И SDF-Эффекты
 
-`nk.push_font()` расширен в `visage::system`, потому что bindings не должны зависеть от `font_t`.
+`nk.push_font()` расширен в `user_interface`, потому что bindings не должны зависеть от `font_t`.
 
 Поддержаны варианты:
 
@@ -127,7 +134,7 @@ SDF-эффекты складываются в frame arena, а offset запис
 
 ## Render Output
 
-Рабочий путь вывода UI сейчас находится в `render_output.h`, а не в старом `draw_resource`/`draw_stage` пути. `visage::system::convert()` производит:
+Рабочий путь вывода UI сейчас находится в `render_output.h`, а не в старом `draw_resource`/`draw_stage` пути. `user_interface::convert()` производит:
 
 - `gui_vertex_t` bytes: `pos`, `uv`, `color`;
 - 16-битные индексы;
@@ -152,11 +159,24 @@ Mode вычисляется по `texture.id`:
 ## Окна В Мире
 
 `world_ui.h` строит окна интерфейса, которые стоят не поверх кадра, а в сцене: экраны постов,
-таблички, подписи над объектами, полноэкранный пульт. Lua в этом пути пока не участвует: C++
-открывает окна в собственном `nk_context` пакета `world_ui_batch`.
+таблички, подписи над объектами, полноэкранный пульт. Нижний слой — `world_ui_batch`: C++ открывает
+окна в собственном `nk_context`. Над ним модуль `world_panels`: окно панели открывает модуль,
+скрипт панели возвращает функцию `draw(...)` (`return draw` или `return {draw = draw}`, аргументы
+задаёт хост) и рисует в immediate-режиме Nuklear. Общий код панелей хост регистрирует `add_module(id, ...)`,
+скрипт берёт его `require(id)`: модуль исполняется один раз в общем окружении, возвращает таблицу и
+отдаётся прокси только для чтения (как модули originator). Ввод оператора (`world_ui_pointer`: позиция в пикселях окна и кнопки) получает только
+панель в фокусе, одна в кадре и на любом месте в нём (`begin(pointer)`, `draw(..., focused = true, ...)`).
+В окружении панелей кроме `nk` из bindings есть `nk.push_font(face, px)`/`nk.pop_font()` (шрифты
+пакета), `nk.text_box(rect, text, px, colour, align, padding, face)` (строка, вписанная в ячейку) и
+`nk.text_width(text, px, face)`, `nk.font_count()`. Политика ошибок задаётся модулю
+(`panel_settings`): `critical` — `utils::error`, `skip` — предупреждение, кадр панели пропущен,
+скрипт выключается после N ошибок подряд.
 
 - `begin()` начинает кадр. `begin_window(name, size_px, placement)` открывает окно и даёт холст;
-  между ним и `end_window()` можно рисовать холстом или виджетами `context()`.
+  между ним и `end_window()` можно рисовать холстом или виджетами `context()`. Кадр можно не
+  конвертировать (панели без экрана: стенды, проверки): следующий `begin` сбрасывает его команды.
+- Позиция указателя дробная: API ввода Nuklear целочисленный, а пиксель панели в мире — заметная
+  доля кнопки, поэтому позиция и место нажатия кладутся в `nk_input` без округления.
 - `convert(width, height)` делает один `nk_convert` на все окна. Вершина `world_ui_vertex` — это
   `gui_vertex_t` с номером окна, позиция в локальных пикселях окна. Команды — обычные
   `gui_draw_command_t`, отдельная команда появляется только при смене текстуры.
@@ -243,7 +263,6 @@ ctest --test-dir build-release -R 'visage_world_ui_test' --output-on-failure
 - Разработать систему числовых units для размеров/координат Nuklear: DPI scaling, привязка к размеру окна, проценты/relative values и корректное восстановление позиции окон при изменении размеров, например `width = 80%`.
 - Подумать над UI над юнитами: использовать ли `visage` с несколькими контекстами, отдельный lightweight renderer, или специализированную систему world-space labels/widgets.
 - Профилировать и бюджетировать Nuklear: стоимость Lua update, `nk_convert`, аллокации буферов, количество вершин/индексов/команд, рост временных буферов.
-- Убрать глобальный `nk_context*` из bindings или явно ограничить `bindings` одним активным UI-контекстом. Несколько UI-контекстов сейчас будут конфликтовать.
 - Оформить read-only API к игровому состоянию и demiurg resource system: UI должен читать состояние ресурсов, но не должен напрямую запускать загрузку/выгрузку.
 - Довести debug overlay до системного инструмента: FPS, frame timings, actor stats, resource loading, render graph state, sound state, memory/channel budgets.
 - Разобраться со старым `draw_resource`/`draw_stage` кодом: удалить или перенести идеи в новый `render_output`/`draw_ui` контракт.

@@ -6,38 +6,6 @@
 
 namespace submarine_coop::interior {
 
-enum class trial_phase { helm, accelerating, steady, braking, stopped };
-
-class drive_mock {
-public:
-  cabin_motion step(const helm& command);
-  void start_brake_trial();
-  void displace(glm::vec3 metres) { motion_.position += metres; }
-  trial_phase phase() const noexcept { return phase_; }
-
-private:
-  cabin_motion motion_{.position = glm::vec3(0, -62, 0)};
-  trial_phase phase_ = trial_phase::helm;
-  uint32_t steady_ticks_ = 0;
-};
-
-std::string_view phase_label(trial_phase phase);
-
-// The single local player of a stand: the console turns the pointer into commands and the cabin applies them.
-class local_crew {
-public:
-  local_crew(cabin& room, screen_scripts& screens) : room_(&room), screens_(&screens), desk_(screens) {}
-  void step(const actor_input&, const cabin_motion& = {});
-  const operator_state& hands() const noexcept { return desk_.hands(); }
-  const cabin_state& state() const noexcept { return room_->state(); }
-
-private:
-  cabin* room_;
-  screen_scripts* screens_;
-  console desk_;
-  std::vector<command> commands_;
-};
-
 actor_input walk_to(const cabin_state&, glm::vec2 destination_xz);
 actor_input look_at(const cabin_state&, glm::vec3 destination, bool use = false);
 actor_input point_at(const operator_state&, glm::vec2 uv, bool repair = false);

@@ -12,7 +12,7 @@
 #include "devils_engine/playground/chunk_streaming.h"
 
 #include "helm.h"
-#include "airlock.h"
+#include "fixture.h"
 #include "frame.h"
 #include "jolt_runtime.h"
 

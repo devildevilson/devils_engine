@@ -17,7 +17,7 @@
 #include <devils_engine/sound/sound_resource.h>
 #include <devils_engine/utils/core.h>
 #include <devils_engine/visage/image.h>
-#include <devils_engine/visage/system.h>
+#include <devils_engine/visage/user_interface.h>
 
 #include "lifecycle.h"
 #include "messages.h" // resource_ref, command_sound_*, generate_task_id

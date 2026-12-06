@@ -28,6 +28,7 @@
 #include <devils_engine/visage/font_resource.h>
 #include <devils_engine/visage/header.h>
 #include <devils_engine/visage/system.h>
+#include <devils_engine/visage/user_interface.h>
 
 namespace devils_engine::lc01 {
 namespace {
@@ -119,7 +120,7 @@ uint8_t* mapped_buffer(painter::graphics_base& base, const std::string_view name
   return static_cast<uint8_t*>(frame.mapped) + frame.sub.offset;
 }
 
-void upload(painter::graphics_base& base, const visage::system& ui, const uint32_t width, const uint32_t height) {
+void upload(painter::graphics_base& base, const visage::user_interface& ui, const uint32_t width, const uint32_t height) {
   const std::array viewport{float(width), float(height), 0.0f, 0.0f};
   std::memcpy(mapped_buffer(base, "ui_viewport_buffer", sizeof(viewport)), viewport.data(), sizeof(viewport));
   const auto vertices = ui.vertices();
@@ -137,7 +138,7 @@ class preview_ui {
 public:
   preview_ui(const lyricist::catalog& catalog, const lyricist::language_id language, const visage::font_t& font,
              const visage::font_t& italic, const std::string& script)
-    : catalog_(catalog), adapter_(catalog, language, read_entity), ui_(&font) {
+    : catalog_(catalog), adapter_(catalog, language, read_entity), shared_(&font), ui_(shared_) {
     auto& env = ui_.script_env();
     auto& inline_draw = inline_draw_.emplace(ui_, italic);
     adapter_.bind(env);
@@ -173,7 +174,7 @@ public:
     return ui_.update(elapsed, timestamp, 0);
   }
 
-  visage::system& ui() {
+  visage::user_interface& ui() {
     return ui_;
   }
 
@@ -187,7 +188,8 @@ private:
   const lyricist::catalog& catalog_;
   lyricist::lua_catalog adapter_;
   std::optional<inline_message> inline_draw_;
-  visage::system ui_;
+  visage::system shared_;
+  visage::user_interface ui_;
 };
 
 float test_text_width(const nk_handle, const float height, const char* text, const int length) {

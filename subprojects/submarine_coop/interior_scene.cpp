@@ -59,38 +59,22 @@ cabin_mesh::cabin_mesh(const bool floor_seams)
   : cargo_mesh_(pv::make_box(fp(cargo_half_extent()))),
     cargo_band_(pv::make_box({.034f, .362f, .362f})),
     actor_mesh_(pv::make_round({phy::primitive::capsule, {.275f, .57f, .275f}, 0})) {
-  for (const auto& item : fixtures()) {
-    if (item.ceiling || item.centre == airlock::station_floor.centre ||
-        item.centre == airlock::station_frame[0].centre || item.centre == airlock::station_frame[1].centre) continue;
-    painted_box(shell_, item.centre, item.half, item.paint, item.centre.y < 0);
+  const auto& room = room_geometry();
+  const auto& air = room.airlock;
+  const auto paint = [](vertices& mesh, const fixture& item, const bool grid = false) {
+    painted_box(mesh, item.centre, item.half, item.paint, grid);
+  };
+  for (const auto& item : room.fixtures) {
+    if (item.ceiling) paint(overhead_, item);
+    else paint(shell_, item, item.centre.y < 0);
   }
-  for (const auto& item : airlock::flange) painted_box(flange_, item.centre, item.half, item.paint);
-  for (const auto& item : airlock::station_frame) painted_box(station_frame_, item.centre, item.half, item.paint);
-
-  painted_box(overhead_, {0, 2.69f, 0}, {4.80f, .09f, 1.90f}, 0x293942);
-  for (const float x : {-3.20f, .35f, 3.05f}) {
-    painted_box(overhead_, {x, 2.53f, 0}, {.31f, .075f, .23f}, 0x18232a);
-    painted_box(overhead_, {x, 2.45f, 0}, {.25f, .025f, .16f}, 0xa6bec1);
-  }
-  for (const float z : {-1.72f, 1.72f}) {
-    if (z < 0) {
-      painted_box(shell_, {0, .18f, z}, {4.72f, .125f, .028f}, 0x54666a);
-    } else {
-      painted_box(shell_, {-4.47f, .18f, z}, {.25f, .125f, .028f}, 0x54666a);
-      painted_box(shell_, {1.01f, .18f, z}, {3.71f, .125f, .028f}, 0x54666a);
-    }
-    painted_box(shell_, {0, 2.25f, z}, {4.68f, .045f, .030f}, 0x73949d);
-    painted_box(shell_, {-1.61f, 1.34f, z < 0 ? -.88f : .88f}, {.042f, 1.26f, .024f}, 0xcc9551);
-  }
-  for (int i = -2; i <= 2; ++i) {
-    painted_box(shell_, {-1.45f, .004f, float(i) * .29f}, {.17f, .004f, .083f}, 0xaa783f);
-  }
-
+  for (const auto& item : air.flange) paint(shell_, item, item.centre.y < 0);
+  for (const auto& item : air.flange) paint(flange_, item);
+  for (const auto& item : air.station_frame) paint(station_frame_, item);
+  for (const auto& item : room.lamps) paint(overhead_, item);
+  for (const auto& item : room.trim) paint(shell_, item);
   if (floor_seams) {
-    for (int x = -4; x <= 4; ++x)
-      painted_box(shell_, {float(x), .001f, 0}, {.009f, .001f, 1.75f}, 0x344652);
-    for (int z = -1; z <= 1; ++z)
-      painted_box(shell_, {0, .001f, float(z)}, {4.75f, .001f, .009f}, 0x344652);
+    for (const auto& item : room.seams) paint(shell_, item);
   }
 
   for (const auto& face : stations()) {
@@ -107,10 +91,11 @@ const vertices& cabin_mesh::update(const cabin_state& state, const operator_stat
   frame_ = shell_;
   if (!overview) frame_.insert(frame_.end(), overhead_.begin(), overhead_.end());
   if (state.ship.airlock.hatch_opening < 1.0f) {
-    const auto& hatch = airlock::shutter;
+    const auto& hatch = airlock_geometry().shutter;
+    const auto& handle = airlock_geometry().handle;
     const auto slide = glm::vec3(state.ship.airlock.hatch_opening * (hatch.half.x * 2 + .04f), 0, 0);
     painted_box(frame_, hatch.centre + slide, hatch.half, hatch.paint);
-    painted_box(frame_, hatch.centre + slide + glm::vec3(0, 0, -.07f), {.20f, .055f, .035f}, 0xb49761);
+    painted_box(frame_, hatch.centre + slide + handle.centre, handle.half, handle.paint);
   }
   const phy::transform cargo{fp(state.cargo_centre), fp(state.cargo_rotation)};
   pv::append(frame_, cargo_mesh_, cargo, 0xc9964d);

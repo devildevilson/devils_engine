@@ -27,7 +27,7 @@ namespace thread {
 class atomic_pool;
 }
 namespace visage {
-class system;
+class user_interface;
 }
 } // namespace devils_engine
 
@@ -88,8 +88,8 @@ public:
   bool loading_complete() const noexcept;
   std::pair<std::size_t, std::size_t> loading_progress() const noexcept;
 
-  void register_ui_bindings(devils_engine::visage::system& ui);
-  void before_ui_update(devils_engine::visage::system& ui) const;
+  void register_ui_bindings(devils_engine::visage::user_interface& ui);
+  void before_ui_update(devils_engine::visage::user_interface& ui) const;
 
 private:
   struct lua_bindings; // Lua-биндинги (реализация в .cpp)

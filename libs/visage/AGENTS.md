@@ -1,6 +1,9 @@
 # visage — карта правки
 
-Lua/Nuklear UI host и render output. `system.h`/`src/visage/system.cpp` — state/env/frame;
+Lua/Nuklear UI host и render output. `system.h` — общее состояние (Lua-стейт, окружения, шрифт по
+умолчанию, бюджет одного вызова `call_scope`); модули поверх него: `user_interface.h` — интерфейс
+пользователя (скрипт сам создаёт окна, input/update/convert), `world_panels.h` — панели в мире (окно
+открывает модуль, скрипт — одна функция draw, ввод только у панели в фокусе);
 `budget.h` — ограничения; `font_resource.h`, `font_atlas_packer.h`, `font.h` — fonts;
 `render_output.h` — draw data; `world_ui.h`/`src/visage/world_ui.cpp` — окна в мире (экраны постов,
 подписи над объектами) в собственном native nk_context. Nuklear bindings живут отдельно в libs/bindings.
@@ -17,14 +20,20 @@ Lua/Nuklear UI host и render output. `system.h`/`src/visage/system.cpp` — sta
   диагностики возможна, но задача «ввести бюджеты с нуля» устарела.
 - Font/image durable references — resource_handle. Atlas/draw buffers нельзя освобождать, пока
   GPU читает поколение output; сохранять font metrics и descriptor lifetime.
-- Nuklear bindings имеют global context ограничения: перед multi-context работой сначала проверить
-  все обращения nk_context и consumer lifetime. Не обещать независимые UI states по одному env.
+- `system` живёт дольше своих модулей; у каждого модуля свой nk_context и своя `bindings::nk_binding`
+  в своём env. Новый способ отрисовки — новый модуль, а не переключение контекста.
 
 - World UI: один `nk_convert` на все окна кадра, номер окна запекается в вершину из command userdata.
   Фон окна Nuklear прозрачен (он выпускается в `nk_begin` до назначения userdata), видимую панель
   рисует потребитель. Вершина общая двум окнам или nk_convert отказал — `utils::error`.
   Запись окна и формула размещения — `utils/shared.h`; шейдер вершин — у потребителя
   (площадки: `subprojects/playgrounds/common/resources/shaders/world_ui.vert.glsl`).
+- World UI input: указатель (`world_ui_pointer`) пишется в `nk_input` после `nk_input_*` дробным;
+  не возвращать округление до пикселя. Кадр без `convert` сбрасывается в `begin` (`nk_clear`),
+  иначе память команд растёт; проверка — случай указателя в `visage_world_ui_test`.
+- World panels: скрипт возвращает draw (функцию или таблицу с `draw`), глобальное имя `draw` не ищется.
+  Общий код — `add_module` + `require(id)`, модуль только для чтения: состояние между панелями не
+  делится через него. Проверки отказов — `submarine_coop_screens_verify` (verify_failures).
 - World UI fonts: таблица размеров на каждый шрифт пакета (`world_ui_face`), номер шрифта 0 у
   виджетов Nuklear. Атласы шрифтов в descriptor биндит потребитель. Неизвестный номер шрифта,
   шрифт без width/query или `cap_centre` вне [0, 1] — `utils::error`.
