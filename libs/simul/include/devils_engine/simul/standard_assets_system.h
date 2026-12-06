@@ -100,7 +100,7 @@ protected:
     // Consumers usually need only gpu_index, so texture/font concrete loaders are registered under
     // the common gpu_texture_resource loading type.
     resources.register_type<painter::gpu_texture_resource, painter::texture_resource>("textures", "png");
-    resources.register_type<painter::gpu_texture_resource, visage::font_resource>("fonts", "ttf");
+    resources.register_type<painter::gpu_texture_resource, visage::font_resource>("fonts", visage::font_extensions);
     resources.register_type<sound::sound_resource>("sounds", "mp3,flac,wav,ogg,opus");
     resources.register_type<lua_script_resource>("ui", "lua");
     resources.register_type<startup_entry_resource>("startup", "tavl");

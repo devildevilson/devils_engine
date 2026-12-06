@@ -1,0 +1,25 @@
+//--- cabin posts
+// Рабочие поверхности постов в системе отсека: +X нос, +Y верх, +Z правый борт, метры.
+// top_left — левый верхний угол, across — вправо по экрану, down — вниз; лицо смотрит туда,
+// где cross(down, across) положителен. screen — скрипт экрана поста (модуль cabin, без .lua).
+posts = [
+  // Пульт капитана в пропорциях раскладки (layouts/captain.tavl, aspect = 1.65) по центру корпуса
+  // консоли: z от -1.32 до 1.02, y от 1.022 до 1.978 (interior.cpp).
+  { id = "captain", label = "HELM", top_left = [3.218, 1.960, -0.8925], across = [0, 0, 1.485], down = [0, -0.90, 0] },
+  { id = "breaker", label = "BREAKER", top_left = [-1.751, 2.00, 0.95], across = [0, 0, 0.78], down = [0, -0.74, 0] },
+  { id = "status", label = "STATUS", top_left = [-1.610, 1.745, -1.51], across = [0, 0, 0.34], down = [0, -0.21, 0],
+    screen = "screens/status" },
+  { id = "rail", label = "GRAB", top_left = [-1.655, 1.25, 0.70], across = [0, 0, 0.22], down = [0, -0.19, 0] },
+  { id = "radio", label = "RADIO", top_left = [0.30, 1.85, 1.724], across = [-0.72, 0, 0], down = [0, -0.40, 0],
+    screen = "screens/radio" },
+  { id = "locker", label = "LOCKER", top_left = [2.15, 1.78, -1.720], across = [1.04, 0, 0], down = [0, -0.66, 0],
+    screen = "screens/locker" },
+  { id = "optics", label = "OPTICS", top_left = [2.23, 2.18, 1.34], across = [-1.52, 0, 0], down = [0, -1.14, 0] },
+  { id = "engineering", label = "ENGINEERING", top_left = [-3.43, 1.96, -1.72], across = [0.89, 0, 0], down = [0, -0.49, 0],
+    screen = "screens/engineering" },
+  // Над люком шлюза: ширина люка 2 * 0.76 м с центром x = -3.46 (airlock.h).
+  { id = "airlock", label = "AIRLOCK", top_left = [-2.70, 2.47, 1.72], across = [-1.52, 0, 0], down = [0, -0.27, 0] },
+]
+// Скрипт экрана исполняется не дольше instructions_per_call инструкций Lua за вызов draw или input,
+// а за один input выпускает не больше commands_per_input команд.
+screens = { kit = "screens/kit", instructions_per_call = 200000, commands_per_input = 4 }

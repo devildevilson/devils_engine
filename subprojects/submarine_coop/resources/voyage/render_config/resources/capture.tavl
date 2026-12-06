@@ -1,0 +1,5 @@
+// Снимок кадра для --screenshot (painter::frame_readback): HDR-цель сцены блитом переводится в 8 бит
+// (тот же блит, что и в свопчейн), затем копируется в буфер чтения. Оба пасса исполняются только в
+// кадрах, где сдвинут счётчик frame_capture.
+{ name = capture_color, format = c4, role = postprocess_output, size = viewport, swap = frame_capture, type = doublebuffer }
+{ name = frame_readback, format = c4, role = readback, size = viewport, swap = frame_capture, type = doublebuffer }

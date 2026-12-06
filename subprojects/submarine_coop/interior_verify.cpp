@@ -1,3 +1,4 @@
+#include "cabin_resources.h"
 #include "interior_demo.h"
 #include "sonar.h"
 
@@ -13,6 +14,18 @@ namespace submarine_coop::interior {
 namespace {
 
 using devils_engine::utils::error;
+
+// Points on the scripted screens (cabin/screens/*.lua): the second list row, the locker buttons, the power switch.
+constexpr glm::vec2 second_row{.5f, .555f};
+constexpr glm::vec2 take_button{.735f, .825f};
+constexpr glm::vec2 put_button{.265f, .825f};
+constexpr glm::vec2 power_switch{.5f, .79f};
+
+// The cabin module installs the post table and the screen scripts once per process.
+screen_scripts& scripts() {
+  static const auto host = load_cabin(SUBMARINE_CABIN_RESOURCES);
+  return *host;
+}
 
 void walk(local_crew& crew, const glm::vec2 target) {
   for (int i = 0; i < 300; ++i) {
@@ -40,7 +53,7 @@ void click(local_crew& crew, const glm::vec2 uv, const bool repair = false) {
 
 void verify_captain(const jolt_runtime& physics) {
   cabin room(physics);
-  local_crew crew(room);
+  local_crew crew(room, scripts());
   const auto& state = room.state();
   const auto helm_point = station_surface(station_id::captain).point(glm::vec2(.5f));
   const auto start_cargo = state.cargo_centre;
@@ -71,11 +84,11 @@ void verify_captain(const jolt_runtime& physics) {
             left_course, state.motion.heading);
 
   const auto click_helm = [&](const glm::vec2 p) { click(crew, p); };
-  const auto lift_control = [](const float thrust) { return glm::vec2(layout::depth_track.centre().x, layout::manual_lift_y(thrust)); };
+  const auto lift_control = [](const float thrust) { return glm::vec2(layout::console().depth_track.centre().x, layout::manual_lift_y(thrust)); };
   const auto rise = lift_control(.76f);
   click_helm(rise);
   const auto lift = state.ship.helm.vertical;
-  click_helm(layout::range_buttons.back().centre());
+  click_helm(layout::console().range_buttons.back().centre());
   click_helm(rise);
   if (state.ship.sonar.scale != sonar_ranges.size() - 1 || std::abs(state.ship.helm.vertical - lift) > .0001f ||
       std::abs(lift - .76f) > .001f)
@@ -84,11 +97,11 @@ void verify_captain(const jolt_runtime& physics) {
   click_helm(lift_control(-1));
   if (state.ship.helm.vertical > -.999f) error{}("interior verify: the depth track could not command a full dive");
   click_helm(rise);
-  click_helm(layout::thrust.point({.78f, .5f}));
-  click_helm(layout::thrust.centre());
+  click_helm(layout::console().thrust.point({.78f, .5f}));
+  click_helm(layout::console().thrust.centre());
   if (state.ship.helm.thrust != 0 || state.ship.helm.vertical != lift || lift < .70f)
     error{}("interior verify: zeroing thrust changed the lift setting");
-  click_helm(layout::thrust.point({.78f, .5f}));
+  click_helm(layout::console().thrust.point({.78f, .5f}));
   const auto forward = state.ship.helm.thrust;
   click_helm(lift_control(0));
   if (state.ship.helm.vertical != 0 || state.ship.helm.thrust != forward || forward < .40f)
@@ -137,7 +150,7 @@ void verify_hold() {
 
 void verify_repairs(const jolt_runtime& physics) {
   cabin room(physics);
-  local_crew crew(room);
+  local_crew crew(room, scripts());
   const auto& state = room.state();
   walk(crew, {-2.62f, .92f});
   drive_mock drive;
@@ -179,7 +192,7 @@ void verify_repairs(const jolt_runtime& physics) {
   crew.step({.leave = true}, drive.step({}));
   walk(crew, {-2.62f, -.92f});
   open(crew, station_id::status);
-  click(crew, layout::status_rows[1].centre());
+  click(crew, second_row);
   if (state.ship.status.module != 1) error{}("interior verify: status console did not select the module");
   click(crew, {.2f, .1f});
   if (!state.ship.status.faults_only) error{}("interior verify: status console did not change the filter");
@@ -188,7 +201,7 @@ void verify_repairs(const jolt_runtime& physics) {
 
 void verify_grab(const jolt_runtime& physics) {
   cabin room(physics);
-  local_crew crew(room);
+  local_crew crew(room, scripts());
   const auto& state = room.state();
   walk(crew, {-2.5f, .67f});
   open(crew, station_id::rail);
@@ -205,11 +218,11 @@ void verify_grab(const jolt_runtime& physics) {
 
 void verify_auxiliary(const jolt_runtime& physics) {
   cabin room(physics);
-  local_crew crew(room);
+  local_crew crew(room, scripts());
   const auto& state = room.state();
   walk(crew, {-.47f, .68f});
   open(crew, station_id::radio);
-  click(crew, layout::status_rows[1].centre());
+  click(crew, second_row);
   click(crew, {.5f, .92f});
   if (!state.ship.radio.mark || state.ship.radio.mark->position != preview_contacts()[1].position)
     error{}("interior verify: selected radio signal did not become a navigation mark");
@@ -239,22 +252,22 @@ void verify_auxiliary(const jolt_runtime& physics) {
 
   walk(crew, {2.64f, -.86f});
   open(crew, station_id::locker);
-  click(crew, layout::status_rows[1].centre());
-  click(crew, layout::take.centre());
+  click(crew, second_row);
+  click(crew, take_button);
   if (state.ship.locker.stock[1] != 3 || state.crew.pockets[1] != 1)
     error{}("interior verify: taking a part did not update both inventories");
-  click(crew, layout::return_item.centre());
+  click(crew, put_button);
   if (state.ship.locker.stock[1] != 4 || state.crew.pockets[1] != 0)
     error{}("interior verify: returning a part did not update both inventories");
   crew.step({.leave = true});
   open(crew, station_id::captain, {.position = {4, -61, 5}});
   const auto click_panel = [&](const glm::vec2 p) { click(crew, p); };
-  click_panel(layout::range_buttons[0].centre());
+  click_panel(layout::console().range_buttons[0].centre());
   if (state.ship.sonar.scale != 0 || state.ship.helm.mode != helm_mode::manual)
     error{}("interior verify: changing sonar span changed helm mode or was ignored");
-  click_panel(layout::range_buttons[1].centre());
+  click_panel(layout::console().range_buttons[1].centre());
   const float range = state.ship.sonar.range();
-  click_panel(layout::sonar_plan.point({.001f, .5f}));
+  click_panel(layout::console().sonar_plan.point({.001f, .5f}));
   if (state.ship.sonar.mark) error{}("interior verify: the covered sonar rim accepted a mark");
   const cabin_motion north{.heading = std::numbers::pi_v<float> * .5f};
   const auto plan_origin = sonar_point(sonar_view::plan, north.position, north, range);
@@ -276,7 +289,7 @@ void verify_auxiliary(const jolt_runtime& physics) {
   if (!state.ship.sonar.mark || state.ship.sonar.mark->position != preview_contacts()[0].position ||
       state.ship.helm.mode != helm_mode::manual || state.ship.sonar.target_y != state.motion.position.y)
     error{}("interior verify: clicking the first echo must use the current depth");
-  const auto map_click = layout::sonar_plan.point({.24f, .55f});
+  const auto map_click = layout::console().sonar_plan.point({.24f, .55f});
   click_panel(map_click);
   const auto point = state.ship.sonar.mark;
   if (!point || point->name != "POINT" ||
@@ -286,28 +299,28 @@ void verify_auxiliary(const jolt_runtime& physics) {
   auto press = point_at(crew.hands(), course_click);
   press.primary_held = true;
   crew.step(press, state.motion);
-  for (uint32_t i = 1; i < layout::course_hold_ticks; ++i)
+  for (uint32_t i = 1; i < layout::console().course_hold_ticks; ++i)
     crew.step({.primary_held = true}, state.motion);
-  if (!crew.hands().plan_press || crew.hands().plan_press->ticks < layout::course_hold_ticks ||
-      std::abs(crew.hands().plan_press->course - .46f) > .001f)
+  if (!captain_course_ready(crew.hands().captain) ||
+      std::abs(crew.hands().captain.plan_press->course - .46f) > .001f)
     error{}("interior verify: the held course is unavailable for the preview");
   crew.step({}, state.motion);
-  if (crew.hands().plan_press || std::abs(state.ship.helm.course - .46f) > .001f || state.ship.sonar.mark->position != point->position)
+  if (crew.hands().captain.plan_press || std::abs(state.ship.helm.course - .46f) > .001f || state.ship.sonar.mark->position != point->position)
     error{}("interior verify: the long click did not change just the course");
 
-  const auto depth_click = layout::sonar_profile.point({.72f, .61f});
+  const auto depth_click = layout::console().sonar_profile.point({.72f, .61f});
   const auto depth = sonar_position(sonar_view::profile, depth_click, state.motion, range).y;
   click_panel(depth_click);
   const auto destination = state.ship.sonar.destination();
-  click_panel(layout::cruise.centre());
+  click_panel(layout::console().cruise.centre());
   if (state.ship.helm.automatic()) error{}("interior verify: CRUISE bypassed the mode switch");
-  click_panel(layout::auto_switch.centre());
+  click_panel(layout::console().auto_switch.centre());
   if (state.ship.helm.mode != helm_mode::holding || state.ship.helm.target_position != state.motion.position ||
       !destination || state.ship.sonar.destination() != destination)
     error{}("interior verify: AUTO did not capture the boat's position while preserving the selected mark");
 
   const auto motion_at_grab = state.motion;
-  const auto grip = layout::depth_track.point({.5f, .54f});
+  const auto grip = layout::console().depth_track.point({.5f, .54f});
   auto depth_press = point_at(crew.hands(), grip);
   depth_press.primary_held = true;
   crew.step(depth_press, motion_at_grab);
@@ -321,17 +334,17 @@ void verify_auxiliary(const jolt_runtime& physics) {
   crew.step({.primary_held = true}, moved);
   if (state.ship.helm.target_position != target_at_grab)
     error{}("interior verify: a still depth lever moved the world target with the hull");
-  const auto deeper = layout::depth_track.point({.5f, .72f});
+  const auto deeper = layout::console().depth_track.point({.5f, .72f});
   crew.step({.cursor_delta = deeper - grip, .primary_held = true}, moved);
   if (std::abs(state.ship.helm.target_position.y - sonar_position(sonar_view::profile, deeper, motion_at_grab, range).y) > .001 ||
       state.ship.sonar.destination() != destination)
     error{}("interior verify: dragging the depth lever lost its reference or edited the sonar mark");
-  const auto released = layout::depth_track.point({.5f, .74f});
+  const auto released = layout::console().depth_track.point({.5f, .74f});
   crew.step({.cursor_delta = released - deeper}, motion_at_grab);
-  if (crew.hands().dragging != slider::none ||
+  if (crew.hands().captain.dragging != slider::none ||
       std::abs(state.ship.helm.target_position.y - sonar_position(sonar_view::profile, released, motion_at_grab, range).y) > .001)
     error{}("interior verify: releasing the depth lever lost the final cursor movement");
-  click_panel(layout::cruise.centre());
+  click_panel(layout::console().cruise.centre());
   if (state.crew.focused != station_id::captain || state.ship.helm.mode != helm_mode::cruising ||
       glm::distance(state.ship.helm.target_position, glm::dvec3(point->position.x, depth, point->position.z)) > .001)
     error{}("interior verify: CRUISE did not combine the plan and profile marks");
@@ -341,14 +354,14 @@ void verify_auxiliary(const jolt_runtime& physics) {
       state.ship.helm.target_position.z != cruise.z || state.ship.helm.target_position.y == cruise.y ||
       state.ship.sonar.destination() != destination)
     error{}("interior verify: the depth lever interrupted cruise or changed its horizontal route");
-  click_panel(layout::radio_target.centre());
-  click_panel(layout::cruise.centre());
+  click_panel(layout::console().radio_target.centre());
+  click_panel(layout::console().cruise.centre());
   if (state.ship.helm.target_position != preview_contacts()[1].position)
     error{}("interior verify: helm did not accept the radio destination");
-  click_panel(layout::auto_switch.centre());
+  click_panel(layout::console().auto_switch.centre());
   if (state.ship.helm.mode != helm_mode::manual)
     error{}("interior verify: the mode switch did not restore manual control");
-  click_panel(layout::forward_scope.centre());
+  click_panel(layout::console().forward_scope.centre());
   if (!state.crew.remote || !state.ship.optics.periscope || state.crew.focused != station_id::captain)
     error{}("interior verify: captain cannot access the bow periscope in place");
   click_panel(layout::optic_light.centre());
@@ -356,7 +369,7 @@ void verify_auxiliary(const jolt_runtime& physics) {
   crew.step({.optic_back = true}, state.motion);
   if (state.crew.remote || state.crew.focused != station_id::captain)
     error{}("interior verify: the periscope back command left the captain console");
-  click_panel(layout::sonar_switch.centre());
+  click_panel(layout::console().sonar_switch.centre());
   if (state.ship.sonar.active) error{}("interior verify: sonar mode switch did not start listening");
   crew.step({.leave = true});
   walk(crew, {1.10f, -.93f});
@@ -364,10 +377,10 @@ void verify_auxiliary(const jolt_runtime& physics) {
   walk(crew, {-2.75f, 0});
   walk(crew, {-2.75f, -.60f});
   open(crew, station_id::engineering);
-  click(crew, layout::engine_switch.centre());
+  click(crew, power_switch);
   if (state.command().powered)
     error{}("interior verify: engineering did not carry out the engine cut");
-  click(crew, layout::engine_switch.centre());
+  click(crew, power_switch);
   if (!state.command().powered || state.command().thrust != 0)
     error{}("interior verify: engineering restored power with stale thrust");
   std::cout << "Stations: captain sonar, radio mark, locker transfer and both optics passed\n";
@@ -459,7 +472,7 @@ void verify_stations(const jolt_runtime& physics) {
 
 void verify_contacts(const jolt_runtime& physics) {
   cabin room(physics);
-  local_crew crew(room);
+  local_crew crew(room, scripts());
   const auto& state = room.state();
   for (int i = 0; i < 110; ++i) crew.step({.right = -1});
   if (!state.crew.grounded || state.crew.feet.z < -1.07f || state.crew.feet.z > -.95f)
@@ -478,7 +491,7 @@ void verify_contacts(const jolt_runtime& physics) {
 
 void verify_braking(const jolt_runtime& physics) {
   cabin room(physics);
-  local_crew crew(room);
+  local_crew crew(room, scripts());
   const auto& state = room.state();
   for (int i = 0; i < 90; ++i) crew.step({});
   const auto at_rest = state.cargo_centre;
@@ -511,6 +524,7 @@ void verify_braking(const jolt_runtime& physics) {
 
 int main() {
   try {
+    submarine_coop::interior::scripts();
     const submarine_coop::jolt_runtime physics;
     submarine_coop::interior::verify_stations(physics);
     submarine_coop::interior::verify_contacts(physics);

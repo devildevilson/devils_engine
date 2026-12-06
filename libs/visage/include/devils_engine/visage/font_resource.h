@@ -13,14 +13,19 @@ namespace visage {
 
 struct font_t;
 
+// Расширения, под которыми регистрируется тип "fonts". Файл читает FreeType: woff нужен zlib,
+// woff2 — brotli в той сборке FreeType, с которой слинкован msdfgen. При одинаковом id у двух
+// файлов реестр берёт расширение, стоящее в списке раньше.
+inline constexpr char font_extensions[] = "ttf,otf,woff2,woff";
+
 // Шрифт как МНОГОШАГОВЫЙ ресурс (demiurg N-step FSM), первый настоящий 4-state:
-//   0->1 (ttf):  читает ttf-файл через demiurg-модуль в память (CPU);
+//   0->1 (файл): читает файл шрифта (font_extensions) через demiurg-модуль в память (CPU);
 //   1->2 (MSDF): font_atlas_packer генерит атлас (RGBA-байты в base memory) + метрики глифов font_t;
 //   2->3 (GPU):  painter::gpu_texture_resource::load_warm заливает атлас в таблицу текстур.
 // is_external_step: внешний (поток рендера) ТОЛЬКО 2->3; 0->1 и 1->2 локальные (CPU).
 // Наследует painter::gpu_texture_resource (нужен лишь gpu_index + GPU-заливка) — БЕЗ texture_resource
 // (png/stb шрифту не нужны). Регистрация: register_type<painter::gpu_texture_resource, font_resource>
-// ("fonts", "ttf") — loading_type_id = база (рендер льёт как обычную текстуру), type_id = точный тип
+// ("fonts", font_extensions) — loading_type_id = база (рендер льёт как обычную текстуру), type_id = точный тип
 // (lua/хост достают через handle.get<font_resource>()).
 class font_resource : public painter::gpu_texture_resource {
 public:
@@ -37,7 +42,7 @@ public:
 
 private:
   std::vector<charset_range> charsets_;
-  std::vector<uint8_t> ttf_bytes;
+  std::vector<uint8_t> file_bytes;
   std::unique_ptr<font_t> font_ptr;
 };
 

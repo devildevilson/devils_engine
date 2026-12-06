@@ -1,5 +1,6 @@
 #include "voyage.h"
 
+#include "cabin_resources.h"
 #include "interior_demo.h"
 
 #include <chrono>
@@ -15,6 +16,12 @@
 
 namespace submarine_coop {
 namespace {
+
+// The cabin module installs the post table and the screen scripts once per process.
+interior::screen_scripts& scripts() {
+  static const auto host = interior::load_cabin(SUBMARINE_CABIN_RESOURCES);
+  return *host;
+}
 
 using devils_engine::originator::chunk_key;
 using devils_engine::utils::error;
@@ -210,7 +217,7 @@ void verify_helm_and_floor(const jolt_runtime& physics, gn09_next::runtime& worl
 
 void verify_voyage(const jolt_runtime& physics, gn09_next::runtime& world, const launch_site& start) {
   using namespace interior;
-  voyage trip(physics, world, seed, start, {start.position.key, 2, 2});
+  voyage trip(physics, world, scripts(), seed, start, {start.position.key, 2, 2});
   ready_collision collision(trip.boat, start);
   voyage_replay replay;
   const auto& state = trip.room.state();
@@ -232,29 +239,29 @@ void verify_voyage(const jolt_runtime& physics, gn09_next::runtime& world, const
     if (!checked_panel_route && state.crew.focused == station_id::captain) {
       const auto route = state.motion.position + glm::dvec3(forward * 4.0f);
       const auto range = state.ship.sonar.range();
-      step(point_at(hands, layout::range_buttons.back().centre()));
-      step(point_at(hands, layout::sonar_plan.point({.5f, .08f})));
+      step(point_at(hands, layout::console().range_buttons.back().centre()));
+      step(point_at(hands, layout::console().sonar_plan.point({.5f, .08f})));
       const auto distant_mark = state.ship.sonar.destination();
-      step(point_at(hands, layout::auto_switch.centre()));
-      step(point_at(hands, layout::cruise.centre()));
+      step(point_at(hands, layout::console().auto_switch.centre()));
+      step(point_at(hands, layout::console().cruise.centre()));
       if (!distant_mark || glm::distance(*distant_mark, state.motion.position) < 60.0 ||
           state.ship.helm.mode != helm_mode::cruising || state.ship.helm.target_position != *distant_mark ||
           state.command().thrust <= 0)
         error{}("voyage seed {}: CRUISE did not begin driving toward a mark beyond the published window", seed);
-      step(point_at(hands, layout::range_buttons[1].centre()));
+      step(point_at(hands, layout::console().range_buttons[1].centre()));
       step(point_at(hands, sonar_point(sonar_view::plan, route, state.motion, range)));
       step(point_at(hands, sonar_point(sonar_view::profile, route, state.motion, range)));
       const auto near_mark = state.ship.sonar.destination();
       if (state.ship.helm.target_position != *distant_mark)
         error{}("voyage seed {}: editing a mark changed the current cruise target", seed);
-      step(point_at(hands, layout::cruise.centre()));
+      step(point_at(hands, layout::console().cruise.centre()));
       if (!near_mark || glm::distance(*near_mark, route) > .03 || state.ship.helm.mode != helm_mode::cruising ||
           state.ship.helm.target_position != *near_mark)
         error{}("voyage seed {}: the panel did not pass the two sonar marks to the live controller", seed);
       for (int i = 0; i < 750 && state.ship.helm.mode == helm_mode::cruising; ++i) step();
       if (state.ship.helm.mode != helm_mode::holding || glm::distance(state.motion.position, *near_mark) >= .19)
         error{}("voyage seed {}: the hull did not reach the sonar mark and resume holding", seed);
-      step(point_at(hands, layout::auto_switch.centre()));
+      step(point_at(hands, layout::console().auto_switch.centre()));
       checked_panel_route = true;
     }
     const auto aim = replay.next(trip);
@@ -280,7 +287,7 @@ void verify_voyage(const jolt_runtime& physics, gn09_next::runtime& world, const
   if (state.crew.focused != station_id::captain)
     step(look_at(state, station_surface(station_id::captain).point(glm::vec2(.5f)), true));
   if (state.crew.focused != station_id::captain) error{}("voyage seed {}: cannot return to the console after coasting", seed);
-  step(point_at(hands, layout::thrust.point({.997f, .5f})));
+  step(point_at(hands, layout::console().thrust.point({.997f, .5f})));
 
   float largest_impulse = 0.0f;
   float cargo_response = 0.0f;
@@ -315,7 +322,7 @@ void verify_docking(const jolt_runtime& physics, gn09_next::runtime& world) {
   const auto dock = local_outpost(world, seed);
   if (!dock) error{}("docking seed {}: no side dock", seed);
   const auto start = dock_approach(*dock);
-  voyage trip(physics, world, seed, start, {start.position.key, 2, 2}, dock);
+  voyage trip(physics, world, scripts(), seed, start, {start.position.key, 2, 2}, dock);
   ready_collision collision(trip.boat, start);
   const auto& room = trip.room.state();
   const auto start_position = chunks::absolute_position(start.position, chunk_span);
@@ -387,6 +394,7 @@ void verify_turning_frame() {
 int main(const int argc, char** argv) {
   try {
     using namespace submarine_coop;
+    scripts();
     gn09_next::runtime world;
     const jolt_runtime physics;
     if (argc == 2 && std::string_view(argv[1]) == "--docking") {

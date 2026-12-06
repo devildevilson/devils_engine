@@ -90,9 +90,11 @@ public:
   void line(glm::vec2 a, glm::vec2 b, nk_color paint, float weight = 2.0f) const;
   void disc(glm::vec2 centre, float radius_px, nk_color paint) const;
   // Текст вписывается в ячейку: размер шрифта не больше preferred_px и уменьшается, пока строка
-  // не войдёт по ширине и высоте. Пиксельные размеры берутся из таблицы шрифтов пакета.
+  // не войдёт по ширине и высоте. Пиксельные размеры берутся из таблицы шрифта face пакета.
   void text(ui_rect area, std::string_view value, int preferred_px, nk_color paint,
-            text_align where = text_align::left, float padding_px = 4.0f) const;
+            text_align where = text_align::left, float padding_px = 4.0f, uint32_t face = 0) const;
+  // Ширина строки в пикселях окна при размере px шрифта face, без вписывания в ячейку.
+  float text_width(std::string_view value, int px, uint32_t face = 0) const;
   // texture_id упакован tex_id::pack.
   void image(ui_rect area, uint32_t texture_id, nk_color tint = nk_rgb(255, 255, 255)) const;
 
@@ -106,13 +108,24 @@ private:
   glm::vec2 size_;
 };
 
+// Один шрифт пакета. cap_centre — где по высоте ячейки центрировать заглавные буквы, в долях
+// высоты шрифта от верха текстового прямоугольника Nuklear; зависит от атласа.
+struct world_ui_face {
+  const nk_user_font* font = nullptr;
+  float cap_centre = .69f;
+};
+
+// cap_centre шрифта по глифу letter: Nuklear ставит глиф на y + offset.y текстового прямоугольника,
+// так что середина заглавной — (offset.y + height / 2) / высота шрифта. Шрифт без query или без
+// глифа letter — критическая ошибка.
+float measure_cap_centre(const nk_user_font& font, nk_rune letter = 'H');
+
 struct world_ui_options {
-  // Таблица шрифтов: по nk_user_font на каждый целый размер 1..max_font_px.
+  // Таблица каждого шрифта: по nk_user_font на каждый целый размер 1..max_font_px.
   int max_font_px = 48;
-  // Размер шрифта виджетов Nuklear по умолчанию.
+  // Размер шрифта виджетов Nuklear по умолчанию; виджеты пишут шрифтом 0.
   int default_font_px = 18;
-  // Где по высоте ячейки центрировать заглавные буквы, в долях высоты шрифта от верха текстового
-  // прямоугольника Nuklear. Зависит от атласа.
+  // cap_centre единственного шрифта в конструкторе с одним nk_user_font.
   float cap_centre = .69f;
   bool anti_aliasing = true;
 };
@@ -121,6 +134,9 @@ class world_ui_batch {
 public:
   // Шрифт копируется в таблицу размеров; его userdata и атлас должны жить дольше пакета.
   explicit world_ui_batch(const nk_user_font& font, world_ui_options options = {});
+  // Несколько шрифтов: номер шрифта — его место в faces. Пустой список, шрифт без функции ширины
+  // или cap_centre вне [0, 1] — критическая ошибка.
+  world_ui_batch(std::span<const world_ui_face> faces, world_ui_options options);
   ~world_ui_batch() noexcept;
   world_ui_batch(world_ui_batch&&) noexcept;
   world_ui_batch& operator=(world_ui_batch&&) noexcept;
@@ -139,9 +155,10 @@ public:
   void convert(uint32_t viewport_width, uint32_t viewport_height);
 
   nk_context& context() noexcept;
-  const nk_user_font& font(int px) const;
+  const nk_user_font& font(int px, uint32_t face = 0) const;
   int max_font_px() const noexcept;
-  float cap_centre() const noexcept;
+  float cap_centre(uint32_t face = 0) const;
+  uint32_t face_count() const noexcept;
   size_t window_count() const noexcept;
 
   std::span<const world_ui_vertex> vertices() const noexcept;

@@ -18,6 +18,18 @@
       steps = [ draw_sky, draw_terrain, draw_props, draw_scene_triangles, draw_lines_xray, draw_lines, draw_deck_ui, draw_overlay ]
     },
     {
+      name = capture_blit
+      counter = frame_capture
+      subpasses = [ { scene_color = (transfer_src, store), capture_color = (transfer_dst, store) } ]
+      steps = [ blit_frame_to_capture ]
+    },
+    {
+      name = capture
+      counter = frame_capture
+      subpasses = [ { capture_color = (transfer_src, store), frame_readback = (transfer_dst, store) } ]
+      steps = [ copy_frame_to_readback ]
+    },
+    {
       name = voyage_present
       wait_for = [ swapchain_image ]
       subpasses = [

@@ -85,11 +85,6 @@ void local_crew::step(const actor_input& input, const cabin_motion& motion) {
   desk_.observe(room_->state());
 }
 
-void local_crew::reset(cabin& room) {
-  room_ = &room;
-  desk_ = {};
-}
-
 actor_input walk_to(const cabin_state& state, const glm::vec2 destination_xz) {
   const auto& crew = state.crew;
   const auto delta = destination_xz - glm::vec2(crew.feet.x, crew.feet.z);
@@ -127,12 +122,12 @@ actor_input panel_replay::next(const cabin_state& state, const operator_state& h
   if (panel_ticks_ == 0 && state.crew.focused == station_id::none) {
     return look_at(state, station_surface(station_id::captain).point(glm::vec2(.5f)), true);
   }
-  const auto& thrust = layout::thrust;
+  const auto& thrust = layout::console().thrust;
   ++panel_ticks_;
-  if ((panel_ticks_ > 110 && panel_ticks_ < 110 + layout::course_hold_ticks) ||
-      (panel_ticks_ > 185 && panel_ticks_ < 185 + layout::course_hold_ticks)) return {.primary_held = true};
+  if ((panel_ticks_ > 110 && panel_ticks_ < 110 + layout::console().course_hold_ticks) ||
+      (panel_ticks_ > 185 && panel_ticks_ < 185 + layout::console().course_hold_ticks)) return {.primary_held = true};
   switch (panel_ticks_) {
-    case 16: return point_at(hands, layout::sonar_plan.point({.64f, .45f}));
+    case 16: return point_at(hands, layout::console().sonar_plan.point({.64f, .45f}));
     case 25: return point_at(hands, thrust.point({.875f, .5f}));
     case 110:
     case 185: {
@@ -140,28 +135,10 @@ actor_input panel_replay::next(const cabin_state& state, const operator_state& h
       action.primary_held = true;
       return action;
     }
-    case 214: return point_at(hands, layout::sonar_profile.point({.3f, .53f}));
-    case 245: return point_at(hands, {layout::depth_track.centre().x, layout::manual_lift_y(.54f)});
-    case 308: return point_at(hands, {layout::depth_track.centre().x, layout::manual_lift_y(0)});
-    case 420: return point_at(hands, layout::reset_thrust.centre());
-    default: return {};
-  }
-}
-
-actor_input repair_replay::next(const cabin_state& state, const operator_state& hands) {
-  const glm::vec2 destination{-2.62f, .92f};
-  if (!arrived_) {
-    arrived_ = glm::distance(glm::vec2(state.crew.feet.x, state.crew.feet.z), destination) < .085f;
-    return walk_to(state, destination);
-  }
-  if (ticks_ == 0 && state.crew.focused == station_id::none) {
-    return look_at(state, station_surface(station_id::breaker).point(glm::vec2(.5f)), true);
-  }
-  switch (++ticks_) {
-    case 65: return point_at(hands, layout::modules[0].centre(), true);
-    case 159: return point_at(hands, layout::modules[1].centre(), true);
-    case 253: return point_at(hands, layout::modules[2].centre());
-    case 307: return point_at(hands, layout::modules[2].centre(), true);
+    case 214: return point_at(hands, layout::console().sonar_profile.point({.3f, .53f}));
+    case 245: return point_at(hands, {layout::console().depth_track.centre().x, layout::manual_lift_y(.54f)});
+    case 308: return point_at(hands, {layout::console().depth_track.centre().x, layout::manual_lift_y(0)});
+    case 420: return point_at(hands, layout::console().reset_thrust.centre());
     default: return {};
   }
 }

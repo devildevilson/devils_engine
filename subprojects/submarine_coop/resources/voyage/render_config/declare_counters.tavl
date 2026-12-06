@@ -3,3 +3,4 @@ per_update
 swapchain
 static_surface
 sonar_refresh
+frame_capture

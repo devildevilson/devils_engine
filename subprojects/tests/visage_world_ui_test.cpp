@@ -7,7 +7,9 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <span>
 #include <string_view>
 
 #include <glm/ext/matrix_clip_space.hpp>
@@ -42,6 +44,54 @@ nk_user_font fake_font() {
   font.query = &fake_query;
   font.texture.id = int(visage::tex_id::pack(visage::gui_draw_mode::msdf, font_texture));
   return font;
+}
+
+// Второй шрифт вдвое уже первого и лежит в другой текстуре.
+constexpr uint32_t narrow_texture = 5;
+
+float narrow_width(nk_handle, const float height, const char*, const int length) {
+  return float(length) * height * .3f;
+}
+
+void narrow_query(nk_handle, const float height, nk_user_font_glyph* glyph, nk_rune, nk_rune) {
+  glyph->uv[0] = nk_vec2(0, 0);
+  glyph->uv[1] = nk_vec2(1, 1);
+  glyph->offset = nk_vec2(0, 0);
+  glyph->width = height * .3f;
+  glyph->height = height;
+  glyph->xadvance = height * .3f;
+}
+
+nk_user_font narrow_font() {
+  nk_user_font font = fake_font();
+  font.width = &narrow_width;
+  font.query = &narrow_query;
+  font.texture.id = int(visage::tex_id::pack(visage::gui_draw_mode::msdf, narrow_texture));
+  return font;
+}
+
+struct text_box {
+  float left = 1e9f, right = -1e9f, top = 1e9f, bottom = -1e9f;
+};
+
+// Рамка вершин текста, нарисованного из текстуры texture.
+text_box text_extent(const visage::world_ui_batch& batch, const uint32_t texture) {
+  text_box box;
+  size_t first = 0;
+  for (const auto& command : batch.commands()) {
+    if (visage::tex_id::type_of(command.texture_id) == visage::gui_draw_mode::msdf &&
+        visage::tex_id::index_of(command.texture_id) == texture) {
+      for (size_t i = first; i < first + command.elem_count; ++i) {
+        const auto& vertex = batch.vertices()[batch.indices()[i]];
+        box.left = std::min(box.left, vertex.pos[0]);
+        box.right = std::max(box.right, vertex.pos[0]);
+        box.top = std::min(box.top, vertex.pos[1]);
+        box.bottom = std::max(box.bottom, vertex.pos[1]);
+      }
+    }
+    first += command.elem_count;
+  }
+  return box;
 }
 
 bool near(const glm::vec4 a, const glm::vec4 b, const float tolerance = 1e-5f) {
@@ -192,4 +242,61 @@ TEST_CASE("one convert serves several windows with local pixels and window ids")
   CHECK(text_right <= (cell.x + cell.w) * first.x - 4 + .5f);
   CHECK(text_top >= cell.y * first.y - 1);
   CHECK(text_bottom <= (cell.y + cell.h) * first.y + 1);
+}
+
+TEST_CASE("each font of the batch keeps its own size table, texture and cap centre") {
+  const auto wide = fake_font();
+  const auto narrow = narrow_font();
+  const std::array faces{visage::world_ui_face{&wide, .69f}, visage::world_ui_face{&narrow, .25f}};
+  visage::world_ui_batch batch(faces, {.max_font_px = 48, .default_font_px = 16});
+  REQUIRE(batch.face_count() == 2);
+  CHECK(batch.font(20, 1).height == 20);
+  CHECK(batch.font(20, 1).width == &narrow_width);
+  CHECK(batch.font(20, 0).width == &fake_width);
+  CHECK(batch.cap_centre(1) == .25f);
+
+  const glm::vec2 size{400, 200};
+  const visage::ui_rect cell{0, .25f, 1, .5f}; // 400x100 px: строка входит обоими шрифтами в 40 px.
+  batch.begin();
+  if (const auto canvas = batch.begin_window("widths", size, visage::place_on_screen({1, 1}, size))) {
+    CHECK(canvas->text_width("ABCDEFGHIJ", 40, 0) == doctest::Approx(240));
+    CHECK(canvas->text_width("ABCDEFGHIJ", 40, 1) == doctest::Approx(120));
+    CHECK(canvas->text_width("", 40, 1) == 0);
+  }
+  batch.end_window();
+  batch.convert(800, 600);
+  batch.begin();
+  if (const auto canvas = batch.begin_window("faces", size, visage::place_on_screen({1, 1}, size))) {
+    canvas->text(cell, "ABCDEFGHIJ", 40, nk_rgb(255, 255, 255), visage::text_align::left, 0, 0);
+    canvas->text(cell, "ABCDEFGHIJ", 40, nk_rgb(255, 255, 255), visage::text_align::left, 0, 1);
+  }
+  batch.end_window();
+  batch.convert(800, 600);
+
+  const auto a = text_extent(batch, font_texture);
+  const auto b = text_extent(batch, narrow_texture);
+  REQUIRE(a.right > a.left);
+  REQUIRE(b.right > b.left);
+  // Десять глифов по .6 и по .3 высоты: 240 и 120 px.
+  CHECK(std::abs((a.right - a.left) - 240) < 2);
+  CHECK(std::abs((b.right - b.left) - 120) < 2);
+  // Верх строки — центр ячейки минус cap_centre высоты шрифта.
+  CHECK(std::abs(a.top - (100 - 40 * .69f)) < 1.5f);
+  CHECK(std::abs(b.top - (100 - 40 * .25f)) < 1.5f);
+
+  CHECK_THROWS(batch.font(20, 2));
+  CHECK_THROWS(batch.cap_centre(2));
+  const std::array missing{visage::world_ui_face{nullptr, .5f}};
+  CHECK_THROWS(visage::world_ui_batch(missing, {}));
+  const std::array outside{visage::world_ui_face{&wide, 1.5f}};
+  CHECK_THROWS(visage::world_ui_batch(outside, {}));
+  CHECK_THROWS(visage::world_ui_batch(std::span<const visage::world_ui_face>{}, {}));
+}
+
+TEST_CASE("cap centre is measured from the glyph box") {
+  // Поддельный глиф начинается у верха строки и занимает всю высоту.
+  CHECK(visage::measure_cap_centre(fake_font()) == doctest::Approx(.5f));
+  nk_user_font blank = fake_font();
+  blank.query = nullptr;
+  CHECK_THROWS(visage::measure_cap_centre(blank));
 }

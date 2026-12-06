@@ -179,6 +179,24 @@ struct command {
   glm::dvec3 value{0};
 };
 
+// Names of the closed vocabularies as scripts and configuration spell them.
+std::string_view station_name(station_id);
+std::optional<station_id> station_by_name(std::string_view);
+
+// What a verb carries. index: a list position below count; number: a finite value, |value| <= limit when limit > 0;
+// point: finite coordinates (count of them).
+enum class verb_argument : uint8_t { none, index, number, point };
+struct verb_schema {
+  std::string_view name;
+  verb_argument argument = verb_argument::none;
+  uint32_t count = 0;
+  float limit = 0;
+};
+const verb_schema& schema_of(verb);
+std::optional<verb> verb_by_name(std::string_view);
+// Whether a post offers the verb.
+bool allowed(station_id, verb);
+
 // outside: valid, but carried out by the owner of the hull, for example the docking clamp.
 enum class command_result : uint8_t { applied, refused, outside };
 

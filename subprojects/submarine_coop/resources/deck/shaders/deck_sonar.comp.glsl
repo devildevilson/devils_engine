@@ -6,8 +6,8 @@ layout(set = 0, binding = 2, rgba16f) uniform writeonly image2D profile_image;
 
 struct Plot {
   vec4 points; // Own position xy, selected mark zw.
-  vec4 navigation; // Ordered angle, preview angle, selected depth, pulse radius.
-  vec4 indicators; // Course ready, engines powered, depth confirmed, autopilot active.
+  vec4 navigation; // Ordered angle, selected depth, pulse radius, unused.
+  vec4 indicators; // Engines powered, depth confirmed, autopilot active, unused.
   vec4 autopilot; // Actual goal xy, marker anchor zw (clipped to the pane for distant goals).
 };
 
@@ -71,31 +71,18 @@ void main() {
   vec3 color = vec3(0.003, 0.017, 0.012);
   color += vec3(0.010, 0.033, 0.020) * stroke(min(grid.x, grid.y), 0.55 * pixel, pixel);
   color += vec3(0.020, 0.070, 0.043) * stroke(min(abs(local.x), abs(local.y)), 0.75 * pixel, pixel);
-  if (plot.navigation.w >= 0.0) {
-    const float distance_to_wave = abs(radius - plot.navigation.w) / pixel;
-    color += phosphor * 0.23 * exp(-distance_to_wave * 0.24) * max(0.14, 1.0 - plot.navigation.w * 0.72);
+  if (plot.navigation.z >= 0.0) {
+    const float distance_to_wave = abs(radius - plot.navigation.z) / pixel;
+    color += phosphor * 0.23 * exp(-distance_to_wave * 0.24) * max(0.14, 1.0 - plot.navigation.z * 0.72);
   }
   color += returns(uv, view, pixel);
 
   if (view == 0u) {
     const vec2 course = origin + 0.19 * bearing(plot.navigation.x);
-    color = mix(color, plot.indicators.y > 0.0 ? amber : phosphor * 0.53,
+    color = mix(color, plot.indicators.x > 0.0 ? amber : phosphor * 0.53,
                 stroke(segment(uv, origin, course), 1.25 * pixel, pixel));
-    const float preview = plot.navigation.y;
-    if (abs(preview) < 4.0 && abs(preview) > 0.01) {
-      const vec3 draft = plot.indicators.x > 0.0 ? amber : phosphor;
-      const vec2 axis = bearing(preview);
-      const float along = dot(local, axis);
-      const float angle = atan(local.x, -local.y);
-      float line_distance = 1.0;
-      if (along >= 0.0 && along <= 0.23 && fract(along / 0.034) < 0.57)
-        line_distance = abs(dot(local, vec2(axis.y, -axis.x)));
-      if (angle * preview >= 0.0 && abs(angle) <= abs(preview) && fract(abs(angle) / 0.21) < 0.60)
-        line_distance = min(line_distance, abs(radius - 0.145));
-      color = mix(color, draft, stroke(line_distance, 1.05 * pixel, pixel));
-    }
-  } else if (plot.navigation.z >= 0.0 && plot.navigation.z <= 1.0) {
-    color = mix(color, amber * 0.64, stroke(abs(uv.y - plot.navigation.z), 0.9 * pixel, pixel));
+  } else if (plot.navigation.y >= 0.0 && plot.navigation.y <= 1.0) {
+    color = mix(color, amber * 0.64, stroke(abs(uv.y - plot.navigation.y), 0.9 * pixel, pixel));
   }
 
   const vec2 bow = origin + (view == 0u ? vec2(0.0, -0.038) : vec2(0.038, 0.0));
@@ -106,10 +93,10 @@ void main() {
   if (all(greaterThanEqual(mark, vec2(0.0))) && all(lessThanEqual(mark, vec2(1.0)))) {
     const float cross = min(segment(uv, mark - vec2(0.011, 0), mark + vec2(0.011, 0)),
                             segment(uv, mark - vec2(0, 0.011), mark + vec2(0, 0.011)));
-    color = mix(color, amber * (plot.indicators.z > 0.0 ? 1.0 : 0.55), stroke(cross, 1.1 * pixel, pixel));
+    color = mix(color, amber * (plot.indicators.y > 0.0 ? 1.0 : 0.55), stroke(cross, 1.1 * pixel, pixel));
   }
 
-  if (plot.indicators.w > 0.0) {
+  if (plot.indicators.z > 0.0) {
     const vec2 goal = plot.autopilot.xy;
     const vec2 anchor = plot.autopilot.zw;
     const vec2 difference = abs(uv - anchor);

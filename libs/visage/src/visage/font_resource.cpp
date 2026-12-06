@@ -1,4 +1,5 @@
 #include "devils_engine/utils/log.h"
+#include <format>
 #include <utility>
 
 #include <devils_engine/catalogue/logging.h>
@@ -24,7 +25,7 @@ font_t* font_resource::font() const noexcept {
 }
 
 int32_t font_resource::top_state() const {
-  return static_cast<int32_t>(demiurg::state::hot) + 1; // 4 состояния: unloaded/ttf/msdf/gpu → top=3
+  return static_cast<int32_t>(demiurg::state::hot) + 1; // 4 состояния: unloaded/файл/msdf/gpu → top=3
 }
 
 bool font_resource::is_external_step(const int32_t from) const {
@@ -33,19 +34,23 @@ bool font_resource::is_external_step(const int32_t from) const {
 
 void font_resource::load_step(const int32_t from, const utils::safe_handle_t& handle) {
   switch (from) {
-    case 0: { // ttf → память (через модуль реестра, как любой demiurg-ресурс)
+    case 0: { // файл шрифта → память (через модуль реестра, как любой demiurg-ресурс)
       if (module == nullptr) {
         utils::error{}("font_resource '{}': no demiurg module (resource must come from a registry)", id);
       }
-      ttf_bytes = module->load_binary(path);
-      if (ttf_bytes.empty()) {
-        utils::error{}("font_resource '{}': could not read ttf '{}'", id, path);
+      file_bytes = module->load_binary(path);
+      if (file_bytes.empty()) {
+        utils::error{}("font_resource '{}': could not read font file '{}'", id, path);
       }
     } break;
 
     case 1: { // MSDF: атлас (RGBA) + метрики глифов
       font_atlas_packer packer;
-      packer.setup_font(ttf_bytes, "ttf");
+      // FreeType читает woff только с zlib и woff2 только с brotli; без них loadFontData отказывает.
+      const char* requirement = ext == "woff2" ? " (woff2 needs FreeType built with brotli)"
+                              : ext == "woff"  ? " (woff needs FreeType built with zlib)"
+                                               : "";
+      packer.setup_font(std::move(file_bytes), std::format("font_resource '{}' {} '{}'{}", id, ext, path, requirement));
 
       font_atlas_packer::config fcfg{};
       fcfg.charsets = charsets_;
@@ -69,8 +74,6 @@ void font_resource::load_step(const int32_t from, const utils::safe_handle_t& ha
       width = img.width;
       height = img.height;
       memory = std::move(img.bytes); // gpu_texture_resource::memory — зальётся на GPU в шаге 2→3
-      ttf_bytes.clear();
-      ttf_bytes.shrink_to_fit();
 
       DE_LOG(catalogue::log_domain::ui, flow, "font_resource: MSDF atlas {}x{}x{}ch, {} glyphs", width, height, img.channels, font_ptr->glyphs.size());
     } break;
@@ -91,9 +94,9 @@ void font_resource::unload_step(const int32_t from, const utils::safe_handle_t& 
       memory.shrink_to_fit();
       break; // атлас-байты
     case 1:
-      ttf_bytes.clear();
-      ttf_bytes.shrink_to_fit();
-      break; // ttf
+      file_bytes.clear();
+      file_bytes.shrink_to_fit();
+      break; // файл шрифта
     default: break;
   }
 }

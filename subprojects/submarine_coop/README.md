@@ -8,8 +8,24 @@
 ## Плавание с рабочим отсеком
 
 ```sh
-cmake --build build-release --target submarine_coop_voyage -j 8
-./build-release/subprojects/submarine_coop/bin/submarine_coop_voyage
+cmake --build build-release --target submarine_coop -j 8
+./build-release/subprojects/submarine_coop/bin/submarine_coop
+```
+
+`submarine_coop` — единственный бинарник подпроекта. `--seed` выбирает мир, `--workers` задаёт
+число фоновых воркеров чанков, `--frames` ограничивает число кадров. Без `--frames` окно само не
+закрывается.
+
+Снимок кадра движком: `--screenshot=файл.png` (также `.ppm`, `.avif`) пишет кадр, нарисованный
+после `--frames` (без `--frames` — первый), и закрывает окно. Копию делает граф `submarine_voyage`
+проходами `capture_blit` и `capture` на счётчике `frame_capture` (`painter::frame_readback`), так
+что на снимке ровно то, что ушло в свопчейн, вместе с экранами отсека. Пока копия едет, мир стоит.
+`--fixed-step` двигает время на 1/60 с за кадр вместо измеренного: прогон с тем же числом кадров
+приходит в то же состояние на любой машине. Чанки по-прежнему подгружаются в фоне, поэтому
+побитовое совпадение снимков не гарантировано.
+
+```sh
+./build-release/subprojects/submarine_coop/bin/submarine_coop --replay=panel --frames=900 --fixed-step --screenshot=panel.png
 ```
 
 Игрок начинает внутри отсека. Пройдите к пульту в носу и нажмите **E**, чтобы открыть полноэкранную консоль. Два квадратных сонара расположены рядом и показывают отражения от загруженной геометрии с одинаковым масштабом по обеим осям. Оси внутри сонаров относятся к лодке: нос +X, верх +Y, правый борт +Z. Слева вид сверху `PLAN VIEW`, нос сверху, правый борт справа. Справа продольный профиль `PROFILE VIEW`, нос вправо, подъём вверх. Скорость, глубина и курс приходят с настоящего корпуса в GN09. Верхние координаты X и Z относятся к миру GN09. На числовом индикаторе курса 000 направлен вдоль мирового +X, 090 вдоль +Z, курс растёт при повороте на правый борт.
@@ -32,13 +48,13 @@ cmake --build build-release --target submarine_coop_voyage -j 8
 | V | Обзор отсека с актором и грузом. |
 | Esc или S в фокусе | Вернуться из перископа к пульту или покинуть пост. Esc вне фокуса закрывает игру. |
 
-Кнопка `PERISCOPE` на пульте открывает носовой перископ, пока персонаж остаётся у пульта. `BACK`, `Esc` или `S` возвращают к сонарам. Кнопка света включает фонарь камеры. Каждый сонар рисуется в собственную Vulkan-текстуру 512 × 512. По умолчанию картинка обновляется 10 раз в секунду. В `submarine_coop_voyage` и `submarine_coop_interior` частоту задаёт `--sonar-hz`, например `--sonar-hz=8`. Допустимые значения от 1 до 30 Гц. Кнопки, курсор и подписи идут с кадрами игры. Отсек работает в локальной системе координат
+Кнопка `PERISCOPE` на пульте открывает носовой перископ, пока персонаж остаётся у пульта. `BACK`, `Esc` или `S` возвращают к сонарам. Кнопка света включает фонарь камеры. Каждый сонар рисуется в собственную Vulkan-текстуру 512 × 512. По умолчанию картинка обновляется 10 раз в секунду. Частоту задаёт `--sonar-hz`, например `--sonar-hz=8`. Допустимые значения от 1 до 30 Гц. Кнопки, курсор, подписи и превью курса идут с кадрами игры. Отсек работает в локальной системе координат
 лодки. Торможение, поворот и удары корпуса о породу действуют на груз и
 персонажа. [Выход через шлюз доступен у причала.](#стыковка-с-аванпостом-gn09)
 
 ```sh
-timeout 40s ./build-release/subprojects/submarine_coop/bin/submarine_coop_voyage --frames=1700 --replay=panel --validation
-timeout 30s ./build-release/subprojects/submarine_coop/bin/submarine_coop_voyage --frames=500 --replay=optics --validation
+timeout 40s ./build-release/subprojects/submarine_coop/bin/submarine_coop --frames=1700 --replay=panel --validation
+timeout 30s ./build-release/subprojects/submarine_coop/bin/submarine_coop --frames=500 --replay=optics --validation
 ```
 
 Первый сценарий доходит до пульта, разгоняет лодку, показывает её снаружи, сбрасывает тягу, переключает режимы сонара и заходит в перископ с капитанского экрана. После возвращения он запускает `CRUISE` и выбирает новую отметку, чтобы на двух сонарах были видны обе установки. Второй подходит к отдельному посту оптики и включает свет.
@@ -46,7 +62,7 @@ timeout 30s ./build-release/subprojects/submarine_coop/bin/submarine_coop_voyage
 ## Стыковка с аванпостом GN09
 
 ```sh
-./build-release/subprojects/submarine_coop/bin/submarine_coop_voyage --dock-approach
+./build-release/subprojects/submarine_coop/bin/submarine_coop --dock-approach
 ```
 
 Для короткой пробы лодка начинает в зоне захвата первого бокового дока с небольшим смещением и разворотом. На seed 7 это аванпост `(1, 0)`. При обычном старте `PORT` ставит отметку подхода к тому же причалу на обоих сонарах.
@@ -57,27 +73,6 @@ timeout 30s ./build-release/subprojects/submarine_coop/bin/submarine_coop_voyage
 4. Нажмите `UNDOCK` на капитанском пульте. Люк закроется, затем механизм освободит корпус.
 
 `--replay=dock` воспроизводит захват, открытие люка, прогулку и возвращение на лодку. Для оконной проверки можно добавить `--validation` и ограничение `--frames=2400`.
-
-## Сборка и управление
-
-```sh
-cmake --build build-release --target submarine_coop -j 8
-./build-release/subprojects/submarine_coop/bin/submarine_coop
-```
-
-| Ввод | Действие |
-| --- | --- |
-| W / S | Продольная тяга вперёд / назад. |
-| A / D | Поворот влево / вправо. |
-| Q / E | Погружение / подъём. |
-| Shift | Тормоз. |
-| Мышь | Облёт подлодки камерой. |
-| G / U | Сетка чанков / диагностическая панель. |
-| Esc | Выход. |
-
-В начале дождитесь, пока загрузится коллизия вокруг стартовой точки. `--seed` выбирает
-мир, `--workers` задаёт число фоновых воркеров чанков. `--cruise` держит переднюю тягу
-для прогона по начальному курсу, `--frames` ограничивает число кадров.
 
 ## Коллизия и движение
 
@@ -105,7 +100,6 @@ cmake --build build-release --target submarine_coop_verify -j 8
 ctest --test-dir build-release -R '^submarine_coop_world_verify$' --output-on-failure
 cmake --build build-debug --target submarine_coop_verify -j 8
 ctest --test-dir build-debug -R '^submarine_coop_world_verify$' --output-on-failure
-timeout 30s ./build-release/subprojects/submarine_coop/bin/submarine_coop --frames=1200 --cruise --validation
 ```
 
 Автопроверка на seed 7 начинает с готового участка. Затем она задерживает публикацию слоя
@@ -115,16 +109,9 @@ timeout 30s ./build-release/subprojects/submarine_coop/bin/submarine_coop --fram
 контакт с дном при погружении. В оконном прогоне поток чанков работает с обычными задержками
 генерации, без принудительной задержки слоя.
 
-## Отдельная площадка с отсеком
+## Экраны и посты отсека
 
-```sh
-cmake --build build-release --target submarine_coop_interior -j 8
-./build-release/subprojects/submarine_coop/bin/submarine_coop_interior
-```
-
-У пульта в носу нажмите **E**. Управление и масштаб сонаров описаны в
-[совмещённом запуске](#плавание-с-рабочим-отсеком). Стенд также позволяет
-подставить учебную отметку с радио кнопкой `RADIO MARK`.
+Управление и масштаб сонаров описаны в [плавании с рабочим отсеком](#плавание-с-рабочим-отсеком).
 
 Экраны капитана, сводки, радио и склада — окна Nuklear в мире через движковый
 `visage::world_ui_batch`: все экраны кадра проходят один `nk_convert`, номер окна лежит в
@@ -134,6 +121,84 @@ cmake --build build-release --target submarine_coop_interior -j 8
 `deck_ui.frag.glsl` остаётся своим из-за сонаров. Камера подбирает расстояние по габаритам
 рабочего места.
 
+### Экраны на Lua
+
+Модуль `resources/cabin` читается через реестр ресурсов площадок (`cabin_resources.h`):
+
+- `posts/cabin.tavl` — поверхности постов в системе отсека, надписи и скрипт экрана поста, а
+  также пределы скриптов. Таблица ставится на процесс один раз (`load_posts`); пропущенный,
+  повторённый или незнакомый пост и вырожденная поверхность — критическая ошибка с именем поста.
+- `screens/kit.lua` — общие цвета, строки списка и кнопки; исполняется в окружении каждого экрана.
+- `screens/status.lua`, `radio.lua`, `locker.lua`, `engineering.lua` — экраны четырёх постов.
+  Пульт капитана, щиток, оптика и надпись шлюза пока в C++.
+- `layouts/captain.tavl` — раскладка пульта капитана в долях холста: пропорции, сонары и их
+  начала координат, рычаг глубины, тумблеры, тяга, клавиши и время удержания для курса.
+  Ставится на процесс один раз (`load_captain_layout`, читается через `layout::console()`);
+  прямоугольник вне холста, лишнее или пропущенное поле — критическая ошибка.
+
+`screen_scripts.h` держит одно песочное состояние Lua на процесс. Скрипт поста задаёт
+`draw(ui, view, operator)` и `input(event, view, operator, cmd)`:
+
+- `ui` — `fill`, `line`, `disc`, `text`, `width`, `height` в долях окна, цвета 0xRRGGBB;
+  годится только внутри `draw`. Рамку окна и курсор оператора рисует C++.
+- `view` — свежая копия состояния лодки на каждый вызов: менять C++ через неё нельзя. Номера
+  в списках и выбранные строки считаются с 1, 0 — ничего не выбрано.
+- `operator` — таблица игрока у этого поста: создаётся при входе в фокус и пропадает при
+  выходе; у прохожего `nil`.
+- `event` — один тик рук: `x`, `y` курсора в долях окна, `primary`, `primary_held`,
+  `secondary` (кнопка ремонта), `dt`.
+- `cmd:send(имя, ...)` проверяет закрытый словарь `verb` (`schema_of` в `ship.h`), право поста,
+  число и диапазон аргументов и бюджет `commands_per_input` за один `input`. Ответ — `true`
+  либо `false` и причина. Повтор установки (`set_thrust` и прочие с числом) за один `input`
+  заменяет прежнее значение и бюджет не тратит.
+
+Ошибка Lua и превышение `instructions_per_call` инструкций за вызов останавливают программу
+критической ошибкой с постом, файлом и функцией: у экранов отсека нет штатной ветки
+продолжения после дефекта скрипта.
+
+### Пульт капитана
+
+Пульт пока в C++, но уже в форме экрана-скрипта. `captain_input(event, state, operator, out)`
+(`captain_screen.h`) получает тот же `screen_event`, что и `input` скрипта, и
+`captain_operator` — жест в процессе: нажатие на плане, ползунок, начало перетаскивания
+глубины. Курсор ведёт хост (`console`). Геометрия сонара одна (`sonar_point`,
+`sonar_position`, `sonar_course` в `interior_station.h`); `captain_preview` и
+`captain_course_ready` решают, что экран показывает о жесте, и для ввода, и для рисования.
+
+Полноэкранный пульт рисуется в разрешении окна: высота холста равна его высоте во вьюпорте, а
+размеры в пикселях (шрифты, толщины, радиусы, отступы) заданы для опорной высоты 240 px и
+умножаются на `canvas::scale`. Экраны постов в отсеке остаются холстами высотой 240 px.
+
+Тот же пульт виден на посту капитана в отсеке: поверхность поста в `cabin.tavl` имеет пропорции
+раскладки (1,485 × 0,90 м, `aspect = 1.65`). `draw_helm(ui, state, operator)` у прохожего получает
+`nullptr`, как `operator == nil` у скрипта: нет курсора, превью курса и подписи жеста, а вместо
+`EXIT  ESC / S` при наведении горит `OPEN  E`. Холст поста — 720 px (`3 * canvas_height`), чтобы
+размеры шрифтов округлялись как у полноэкранного пульта. Текстуры сонара обновляются, пока пост
+повёрнут к камере, и это те же картинки, что у оператора.
+
+Шрифты пульта лежат в модуле `resources/deck/fonts` в woff2, только используемые начертания, а их
+лицензии OFL — в `resources/licenses`, вне модулей: гравировка — B612, индикаторы — DSEG14 Classic, подписи на стекле
+сонара — Share Tech Mono; экраны постов пишут Crimson из `playgrounds/common`. На индикаторе под
+значением всегда горят тусклые призрачные сегменты: `~` в DSEG14 зажигает все четырнадцать, `!` —
+пустая позиция шириной цифры (пробел у DSEG14 уже цифры, поэтому в значении он заменяется на `!`).
+Высоту заглавных каждого нового шрифта меряет `visage::measure_cap_centre`. Id шрифта — путь без
+расширения, поэтому замена ttf на woff2 конфиг не трогает.
+
+Картинка сонара в текстуре принадлежит лодке: отражения, волна, заданный курс, отметки и
+автопилот. Превью курса — пунктир пеленга и дуга от носа — рисуется векторным слоем поверх
+картинки в каждом кадре и только у оператора. Поэтому превью идёт за курсором с частотой
+кадров, а не `--sonar-hz`, и пропадает сразу, когда курсор уходит с плана.
+
+```sh
+cmake --build build-release --target submarine_coop_screens_verify -j 8
+ctest --test-dir build-release -R '^submarine_coop_screens_verify$' --output-on-failure
+```
+
+`submarine_coop_screens_verify` работает без Vulkan. Он сверяет ввод четырёх экранов с
+прежней C++-консолью на сетке курсора, рисует экраны в восьми состояниях на записывающем
+холсте и проверяет гарантии хоста: словарь, права, аргументы, бюджет, свёртку установок,
+жизнь таблицы оператора, предел инструкций, ошибку скрипта и `ui` вне `draw`.
+
 | Ввод | Действие |
 | --- | --- |
 | WASD / мышь | Ходьба и взгляд от первого лица. |
@@ -141,8 +206,6 @@ cmake --build build-release --target submarine_coop_interior -j 8
 | ЛКМ / удержание ЛКМ | Нажать экранную кнопку или вести ползунок тяги. ЛКМ на горящем модуле запускает тушение, на окуляре или рукоятках открывает вид оптики. |
 | ПКМ | Начать ремонт выбранного модуля. При удержании в удалённой оптике мышь поворачивает камеру. |
 | Esc / S в фокусе | Вернуться к кукле и прервать текущую работу. Esc вне фокуса закрывает окно. |
-| B | Запустить пробу разгона, равномерного хода и резкого торможения. |
-| Tab / R | Обзор отсека сверху / сброс стенда. |
 
 Справа от прохода находится открытый электрощит с автоматом, реле и клеммами.
 Слева — сводка неисправностей, а у правой кромки прохода — поручень. По правому
@@ -152,10 +215,9 @@ cmake --build build-release --target submarine_coop_interior -j 8
 до него не быстрее 0,008 рад за тик. Склад переводит инструменты и детали
 между полкой и карманами.
 
-Стенд шагает при 60 Гц. Пульт выдаёт `helm`, а навигация, скорость и ускорение
-берутся из имитатора свободной воды. Контакты сонара и радио заданы сценой.
-Камеры оптики смотрят внутрь стенда. Орудийный экран показывает пробную
-индикацию.
+Отсек шагает при 60 Гц. В `submarine_coop_interior_verify` вместо корпуса GN09 навигацию,
+скорость и ускорение даёт имитатор свободной воды `drive_mock`, а контакты сонара задаёт сцена.
+Орудийный экран показывает пробную индикацию.
 
 ### Состояние и команды
 
@@ -164,9 +226,9 @@ cmake --build build-release --target submarine_coop_interior -j 8
   только командами из закрытого словаря `verb` через `apply` и собственным ходом `advance`.
   `crew_state` — поза, фокус, удалённый вид, работа у щитка и карманы одного члена экипажа.
 - `console.h` — руки одного игрока на экране в фокусе: курсор, жест удержания на плане,
-  перетаскивание рычага. Консоль читает последнее опубликованное состояние и раскладку
-  `layout::` и превращает ввод в команды. Рычаг отправляет установку только при изменении.
-  Позже эту роль берёт Lua-скрипт экрана.
+  перетаскивание рычага. На посту со скриптом консоль передаёт тик рук в `input` скрипта, на
+  остальных сама читает раскладку `layout::` и превращает ввод в команды. Рычаг отправляет
+  установку только при изменении.
 - `cabin::step(input, commands, motion)` двигает тело по вводу, затем применяет команды поста
   в фокусе, если пост в досягаемости. Команды стыковки возвращаются через `cabin::outside()`,
   их выполняет `voyage`. Replay и проверки подают ввод через ту же консоль (`local_crew`).
@@ -174,28 +236,16 @@ cmake --build build-release --target submarine_coop_interior -j 8
   `heading_rotation`.
 
 ```sh
-cmake --build build-release --target submarine_coop_interior_verify -j 8
-ctest --test-dir build-release -R '^submarine_coop_interior_verify$' --output-on-failure
-cmake --build build-debug --target submarine_coop_interior_verify -j 8
-ctest --test-dir build-debug -R '^submarine_coop_interior_verify$' --output-on-failure
-timeout 30s ./build-release/subprojects/submarine_coop/bin/submarine_coop_interior --frames=720 --replay=panel --validation
-timeout 30s ./build-release/subprojects/submarine_coop/bin/submarine_coop_interior --frames=480 --replay=repair --validation
-timeout 30s ./build-release/subprojects/submarine_coop/bin/submarine_coop_interior --frames=510 --replay=optics --validation
-timeout 30s ./build-release/subprojects/submarine_coop/bin/submarine_coop_interior --frames=500 --replay=brake --validation
+cmake --build build-release --target submarine_coop_interior_verify submarine_coop_screens_verify -j 8
+ctest --test-dir build-release -R '^submarine_coop_(interior|screens)_verify$' --output-on-failure
+cmake --build build-debug --target submarine_coop_interior_verify submarine_coop_screens_verify -j 8
+ctest --test-dir build-debug -R '^submarine_coop_(interior|screens)_verify$' --output-on-failure
+timeout 60s ./build-release/subprojects/submarine_coop/bin/submarine_coop --frames=2400 --replay=panel --validation
+timeout 60s ./build-release/subprojects/submarine_coop/bin/submarine_coop --frames=2400 --replay=dock --validation
+timeout 60s ./build-release/subprojects/submarine_coop/bin/submarine_coop --frames=2400 --replay=optics --validation
 ```
 
-Снимок кадра делает инструмент движка `painter::frame_readback`: `--screenshot=<файл.png>`
-дописывает после последнего кадра ещё один, копирует его из графа в буфер чтения и пишет файл.
-`--fixed-step` шагает кадр ровно на тик, чтобы replay давал один и тот же снимок независимо от
-скорости машины. Проходы `capture_blit` и `capture` в `render_graphs/deck.tavl` работают только
-в кадрах, где продвигается счётчик `frame_capture`.
-
-```sh
-./build-release/subprojects/submarine_coop/bin/submarine_coop_interior --replay=panel --fixed-step --frames=520 --validation --screenshot=panel.png
-```
-
-`panel` проходит к пульту через отсек с грузом, выбирает отметку на сонаре,
-проверяет ход, поворот, глубину и движение по инерции. `repair` восстанавливает три модуля
-щитка. `optics` показывает стойку, затем открывает вид перископа и включает свет.
-`brake` показывает разгон,
-равномерный ход и резкое торможение с обзором отсека сверху.
+До 2026-12-06 рядом жили ещё два бинарника: `submarine_coop` только с внешним миром и стенд
+отсека `submarine_coop_interior` с имитатором воды. Вместе со стендом ушли `--look` и
+демонстрации `repair` и `brake`; стенд есть в коммите `d2bbd9c`, `--look` не был закоммичен.
+Снимок кадра и `--fixed-step` в тот же день перенесены в общий бинарник (см. начало файла).

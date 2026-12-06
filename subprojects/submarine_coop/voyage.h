@@ -25,11 +25,12 @@ launch_site dock_approach(const outpost_dock&);
 
 class voyage {
 public:
-  voyage(const jolt_runtime&, gn09_next::runtime&, uint64_t seed, const launch_site&, chunks::chunk_window,
-         std::optional<outpost_dock> dock = std::nullopt);
+  voyage(const jolt_runtime&, gn09_next::runtime&, interior::screen_scripts&, uint64_t seed, const launch_site&,
+         chunks::chunk_window, std::optional<outpost_dock> dock = std::nullopt);
   void tick(const interior::actor_input&);
   glm::dvec3 to_world(glm::vec3 cabin_point) const;
   glm::vec3 to_cabin(glm::dvec3 world_point) const;
+  interior::screen_scripts& screens() const { return *screens_; }
   const std::optional<outpost_dock>& dock() const { return dock_; }
 
   simulation boat;
@@ -41,6 +42,7 @@ public:
 private:
   void step_cabin(const interior::actor_input&, const interior::cabin_motion&);
 
+  interior::screen_scripts* screens_;
   glm::dvec3 beacon_;
   std::vector<interior::command> commands_;
   std::optional<outpost_dock> dock_;

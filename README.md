@@ -326,7 +326,7 @@ cold -> warm -> hot
 ```
 
 Для CPU-only ресурсов `warm` и `hot` могут совпадать. Для сложных ресурсов
-может быть больше шагов: например font resource идет через чтение TTF,
+может быть больше шагов: например font resource идет через чтение файла шрифта (ttf, otf, woff2, woff),
 генерацию MSDF atlas и GPU upload.
 
 Очень важная идея: GPU/render-owned шаги не делает assets loader напрямую. Он
@@ -532,7 +532,7 @@ UI-контекстов потребуют переделки.
 
 Шрифты:
 
-- `font_resource` грузит TTF;
+- `font_resource` грузит ttf, otf, woff2 или woff (woff2 — если FreeType собран с brotli);
 - генерирует MSDF/MTSDF atlas;
 - через `painter::gpu_texture_resource` заливает atlas в GPU;
 - `visage::system` может держать несколько именованных шрифтов.

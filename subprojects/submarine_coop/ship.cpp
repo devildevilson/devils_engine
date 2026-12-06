@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <numbers>
+#include <utility>
 
 #include <glm/geometric.hpp>
 
@@ -27,22 +28,6 @@ bool finite(const glm::dvec3 value) {
 
 bool lever(const double value) { return std::isfinite(value) && std::abs(value) <= 1; }
 
-bool allowed(const station_id at, const verb what) {
-  switch (what) {
-    case verb::heave_to: case verb::toggle_auto: case verb::set_thrust: case verb::set_vertical: case verb::set_depth:
-    case verb::set_course: case verb::cruise: case verb::toggle_sonar: case verb::sonar_scale: case verb::mark_plan:
-    case verb::mark_depth: case verb::take_radio_mark: case verb::dock_port: case verb::dock_toggle:
-      return at == station_id::captain;
-    case verb::toggle_power: return at == station_id::engineering;
-    case verb::repair: case verb::extinguish: return at == station_id::breaker;
-    case verb::status_filter: case verb::status_select: return at == station_id::status;
-    case verb::radio_select: case verb::radio_send: return at == station_id::radio;
-    case verb::locker_select: case verb::locker_take: case verb::locker_put: return at == station_id::locker;
-    case verb::optics_open: case verb::optics_light: case verb::optics_aim: case verb::optics_close:
-      return at == station_id::optics || at == station_id::captain;
-  }
-  return false;
-}
 
 // While a crew member looks through an optic, the screen of the post only operates that optic.
 bool remote_verb(const verb what) {
@@ -77,6 +62,70 @@ float approach(const float value, const float target, const float step) {
 }
 
 }
+
+namespace {
+constexpr std::array<std::pair<station_id, std::string_view>, 9> station_names{{
+  {station_id::captain, "captain"}, {station_id::breaker, "breaker"}, {station_id::status, "status"},
+  {station_id::rail, "rail"}, {station_id::radio, "radio"}, {station_id::locker, "locker"},
+  {station_id::optics, "optics"}, {station_id::engineering, "engineering"}, {station_id::airlock, "airlock"}}};
+
+using enum verb_argument;
+// Indexed by verb. Index ranges follow the equipment of ship_state; apply checks them again.
+const std::array<verb_schema, size_t(verb::dock_toggle) + 1> verbs{{
+  {"heave_to"}, {"toggle_auto"}, {"set_thrust", number, 0, 1}, {"set_vertical", number, 0, 1},
+  {"set_depth", number}, {"set_course", number}, {"cruise"},
+  {"toggle_sonar"}, {"sonar_scale", index, uint32_t(sonar_ranges.size())}, {"mark_plan", point, 3},
+  {"mark_depth", number}, {"take_radio_mark"},
+  {"toggle_power"},
+  {"repair", index, 3}, {"extinguish", index, 3},
+  {"status_filter"}, {"status_select", index, 3},
+  {"radio_select", index, uint32_t(contacts.size())}, {"radio_send"},
+  {"locker_select", index, 2}, {"locker_take"}, {"locker_put"},
+  {"optics_open", index, 2}, {"optics_light"}, {"optics_aim", point, 2}, {"optics_close"},
+  {"dock_port"}, {"dock_toggle"},
+}};
+}
+
+std::string_view station_name(const station_id id) {
+  for (const auto& [station, name] : station_names) {
+    if (station == id) return name;
+  }
+  return "none";
+}
+
+std::optional<station_id> station_by_name(const std::string_view name) {
+  for (const auto& [station, key] : station_names) {
+    if (key == name) return station;
+  }
+  return std::nullopt;
+}
+
+const verb_schema& schema_of(const verb what) { return verbs.at(size_t(what)); }
+
+std::optional<verb> verb_by_name(const std::string_view name) {
+  for (size_t i = 0; i < verbs.size(); ++i) {
+    if (verbs[i].name == name) return verb(i);
+  }
+  return std::nullopt;
+}
+
+bool allowed(const station_id at, const verb what) {
+  switch (what) {
+    case verb::heave_to: case verb::toggle_auto: case verb::set_thrust: case verb::set_vertical: case verb::set_depth:
+    case verb::set_course: case verb::cruise: case verb::toggle_sonar: case verb::sonar_scale: case verb::mark_plan:
+    case verb::mark_depth: case verb::take_radio_mark: case verb::dock_port: case verb::dock_toggle:
+      return at == station_id::captain;
+    case verb::toggle_power: return at == station_id::engineering;
+    case verb::repair: case verb::extinguish: return at == station_id::breaker;
+    case verb::status_filter: case verb::status_select: return at == station_id::status;
+    case verb::radio_select: case verb::radio_send: return at == station_id::radio;
+    case verb::locker_select: case verb::locker_take: case verb::locker_put: return at == station_id::locker;
+    case verb::optics_open: case verb::optics_light: case verb::optics_aim: case verb::optics_close:
+      return at == station_id::optics || at == station_id::captain;
+  }
+  return false;
+}
+
 
 std::span<const preview_contact> preview_contacts() { return contacts; }
 

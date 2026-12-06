@@ -92,6 +92,15 @@ struct viewer_options {
   uint32_t width = 1280;
   uint32_t height = 720;
   uint32_t frames = 0;
+  // СНИМОК КАДРА движком (painter::frame_readback): кадр, нарисованный после --frames, пишется в
+  // этот файл (.png, .ppm, .avif), и окно закрывается. Пока копия едет, мир и камера стоят. Граф
+  // сцены обязан объявлять пасс съёма (счётчик frame_capture, 8-битный блит scene_color в
+  // capture_color и его копию в буфер frame_readback), иначе utils::error. Пусто — без снимка.
+  std::string screenshot;
+  // Шаг времени 1/60 с на кадр вместо измеренного: прогон с тем же числом кадров приходит в то же
+  // состояние независимо от скорости машины (сверка снимков до и после правки). Потоковая подгрузка
+  // чанков по-прежнему идёт в фоне, поэтому побитовое совпадение не гарантировано.
+  bool fixed_step = false;
   bool validation = false;
   bool uncapped = false;
   // Keep the CPU frame pacer while avoiding a second FIFO/VSync throttle where supported.

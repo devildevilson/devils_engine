@@ -32,7 +32,7 @@ render_resources::render_resources(const std::span<const std::filesystem::path> 
   registry.register_type<painter::render_config_source>("render_config", "tavl");
   registry.register_type<painter::glsl_source_file>("shaders", "glsl");
   registry.register_type<painter::shader_source_file>("spv", "spv");
-  registry.register_type<painter::gpu_texture_resource, visage::font_resource>("fonts", "ttf", std::move(overlay_charsets));
+  registry.register_type<painter::gpu_texture_resource, visage::font_resource>("fonts", visage::font_extensions, std::move(overlay_charsets));
   session_.register_text("ui", "lua");
   for (const auto directory : text_directories) session_.register_text(std::string(directory));
   session_.parse(modules);

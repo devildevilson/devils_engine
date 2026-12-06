@@ -26,8 +26,10 @@
 #include "devils_engine/input/events.h"
 #include "devils_engine/painter/assets_base.h"
 #include "devils_engine/painter/auxiliary.h"
+#include "devils_engine/painter/frame_readback.h"
 #include "devils_engine/painter/gpu_timing.h"
 #include "devils_engine/painter/graphics_base.h"
+#include "devils_engine/painter/image_file.h"
 #include "devils_engine/painter/makers.h"
 #include "devils_engine/painter/system_info.h"
 #include "devils_engine/painter/vulkan_header.h"
@@ -502,6 +504,17 @@ int run_viewer(const viewer_options& options, const factory_builder& builder) {
     }
     base.change_render_graph(graph);
 
+    // Снимок кадра шагом графа: граф обязан объявлять пасс съёма, иначе ключ не выполним. Цель сцены
+    // scene_color — HDR, поэтому источник копии — её 8-битный блит capture_color, как в PHY03.
+    painter::frame_readback capture;
+    if (!options.screenshot.empty() && !capture.bind(base, {.source = "capture_color"})) {
+      utils::error{}("GN03 viewer: render graph '{}' declares no frame capture pass (counter frame_capture, "
+                     "source capture_color, readback buffer frame_readback), so --screenshot '{}' cannot be taken",
+                     graph_name, options.screenshot);
+    }
+    bool capture_requested = false;
+    bool captured = false;
+
     painter::assets_base assets(device, physical.handle);
     assets.create_fence();
     assets.create_allocator(instance);
@@ -739,7 +752,9 @@ int run_viewer(const viewer_options& options, const factory_builder& builder) {
       const auto frame_start = std::chrono::steady_clock::now();
       input::poll_events();
       const auto now = std::chrono::steady_clock::now();
-      const float dt = std::clamp(std::chrono::duration<float>(now - previous_time).count(), 0.0f, 0.1f);
+      const float measured = std::clamp(std::chrono::duration<float>(now - previous_time).count(), 0.0f, 0.1f);
+      // Пока ждём снимок, мир и камера стоят: в файл попадает ровно кадр после --frames.
+      const float dt = capture_requested ? 0.0f : options.fixed_step ? 1.0f / 60.0f : measured;
       previous_time = now;
       input::events::update(size_t(dt * 1.0e6f));
 
@@ -1000,7 +1015,23 @@ int run_viewer(const viewer_options& options, const factory_builder& builder) {
         continue;
       }
 
+      capture.before_frame(base);
       base.prepare_frame();
+      if (capture.busy()) {
+        painter::captured_frame frame;
+        const auto status = capture.collect(base, frame);
+        if (status == painter::frame_readback::status::lost) {
+          utils::error{}("GN03 viewer: screenshot '{}' was lost: the window was resized before the copy arrived",
+                         options.screenshot);
+        }
+        if (status == painter::frame_readback::status::ready) {
+          const auto saved =
+            painter::write_image_file(options.screenshot, {frame.width, frame.height, frame.bgra, frame.pixels});
+          if (!saved) utils::error{}("GN03 viewer: screenshot '{}': {}", options.screenshot, saved.error());
+          utils::info("GN03 viewer: wrote {}x{} screenshot to '{}'", frame.width, frame.height, options.screenshot);
+          captured = true;
+        }
+      }
 
       // Изменившиеся отрезки арены — и только они. Заливать всю арену каждый кадр значило бы везти
       // десятки мегабайт ради нескольких новых чанков.
@@ -1287,6 +1318,7 @@ int run_viewer(const viewer_options& options, const factory_builder& builder) {
         context.prepare();
         context.draw();
         base.submit_frame();
+        capture.after_submit(base);
       }
       arena.advance_frame();
       if (gpu_profiler.has_results()) {
@@ -1343,7 +1375,11 @@ int run_viewer(const viewer_options& options, const factory_builder& builder) {
 
       ++drawn_frames;
       if (options.frames != 0 && drawn_frames >= options.frames) {
-        break;
+        if (options.screenshot.empty() || captured) break;
+        if (!capture_requested) {
+          if (!capture.request()) utils::error{}("GN03 viewer: the frame capture refused the request for '{}'", options.screenshot);
+          capture_requested = true;
+        }
       }
     }
 

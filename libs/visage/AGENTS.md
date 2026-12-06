@@ -25,6 +25,9 @@ Lua/Nuklear UI host и render output. `system.h`/`src/visage/system.cpp` — sta
   рисует потребитель. Вершина общая двум окнам или nk_convert отказал — `utils::error`.
   Запись окна и формула размещения — `utils/shared.h`; шейдер вершин — у потребителя
   (площадки: `subprojects/playgrounds/common/resources/shaders/world_ui.vert.glsl`).
+- World UI fonts: таблица размеров на каждый шрифт пакета (`world_ui_face`), номер шрифта 0 у
+  виджетов Nuklear. Атласы шрифтов в descriptor биндит потребитель. Неизвестный номер шрифта,
+  шрифт без width/query или `cap_centre` вне [0, 1] — `utils::error`.
 
 ## Проверка
 

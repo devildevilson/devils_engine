@@ -10,6 +10,7 @@
 #include <numbers>
 #include <optional>
 #include <span>
+#include <string>
 #include <vector>
 
 #include <glm/geometric.hpp>
@@ -27,6 +28,7 @@
 #include "devils_engine/visage/world_ui.h"
 
 #include "console.h"
+#include "screen_scripts.h"
 #include "sonar.h"
 
 namespace submarine_coop::interior {
@@ -46,9 +48,9 @@ constexpr uint32_t tile = 0x1f353e;
 constexpr uint32_t selected = 0x355760;
 constexpr float turn = 2 * std::numbers::pi_v<float>;
 constexpr float canvas_height = 240;
-constexpr std::array<std::string_view, 3> modules{"SWITCH", "RELAY", "TERMINAL"};
-constexpr std::array<std::string_view, 4> faults{"ARC", "BURNT", "FIRE", "OK"};
-constexpr std::array<uint32_t, 4> fault_colours{0x9bdfee, 0xccaa84, 0xff9473, mint};
+// The captain's console on its post draws at three times the reference pixels, close to the full-screen console in
+// the 1200x740 window: font sizes round to whole pixels, and at 240 px the small labels would round coarsely.
+constexpr float captain_post_height = 3 * canvas_height;
 
 nk_color colour(const uint32_t rgb) { return nk_rgb((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255); }
 // Compass 000 is world +X and 090 is world +Z, as in frame.h.
@@ -56,29 +58,51 @@ int heading_degrees(const float radians) { return (int(std::lround(radians * 360
 
 enum class align { left, centre, right };
 
+// The fonts of the screens by their place in the batch. Crimson stays on the post screens; the captain's console
+// engraves its labels in B612, shows numbers on 14-segment LCDs and prints sonar readouts in Share Tech Mono.
+enum class typeface : uint32_t { serif, engraved, segments, readout };
+constexpr std::array<std::string_view, 4> typeface_ids{
+  "fonts/crimson.roman", "fonts/B612/B612-Regular", "fonts/dseg14-classic/dseg14-classic-latin-400-normal",
+  "fonts/Share_Tech_Mono/ShareTechMono-Regular"};
+// Tuned for the Crimson atlas before the other fonts came; the others are measured by their capital H.
+constexpr float serif_cap_centre = .69f;
+
 // The screens draw in fractions of the window through the engine canvas. The adapter keeps the cabin's rect type
-// and 0xRRGGBB colours.
+// and 0xRRGGBB colours. Sizes in pixels — radii, weights, fonts, paddings — are given for a window 240 px high
+// (canvas_height); scale turns them into pixels of the actual window, so a full-screen console draws at the
+// resolution of the viewport.
 struct canvas {
   visage::world_ui_canvas surface;
   nk_command_buffer* commands;
   bool sonar_ready;
+  float scale;
 
   canvas(const visage::world_ui_canvas& target, const bool sonar)
-    : surface(target), commands(target.commands()), sonar_ready(sonar) {}
+    : surface(target), commands(target.commands()), sonar_ready(sonar), scale(target.size().y / canvas_height) {}
 
   static visage::ui_rect area(const rect value) { return {value.x, value.y, value.w, value.h}; }
   struct nk_rect pixels(const rect value) const { return surface.pixels(area(value)); }
-  void fill(const rect value, const uint32_t paint, const float radius = 0) const { surface.fill(area(value), colour(paint), radius); }
-  void line(const glm::vec2 a, const glm::vec2 b, const uint32_t paint, const float weight = 2) const {
-    surface.line(a, b, colour(paint), weight);
+  float px(const float reference) const { return reference * scale; }
+  void fill(const rect value, const uint32_t paint, const float radius = 0) const {
+    surface.fill(area(value), colour(paint), px(radius));
   }
-  void disc(const glm::vec2 centre, const float radius, const uint32_t paint) const { surface.disc(centre, radius, colour(paint)); }
+  void line(const glm::vec2 a, const glm::vec2 b, const uint32_t paint, const float weight = 2) const {
+    surface.line(a, b, colour(paint), px(weight));
+  }
+  void disc(const glm::vec2 centre, const float radius, const uint32_t paint) const {
+    surface.disc(centre, px(radius), colour(paint));
+  }
 
-  void text(const rect value, const std::string_view label, const int preferred, const uint32_t paint = ink,
-            const align where = align::left, const float padding = 4) const {
+  void text(const rect value, const std::string_view label, const float preferred, const uint32_t paint = ink,
+            const align where = align::left, const float padding = 4, const typeface font = typeface::serif) const {
     const auto placement = where == align::centre ? visage::text_align::centre
                          : where == align::right ? visage::text_align::right : visage::text_align::left;
-    surface.text(area(value), label, preferred, colour(paint), placement, padding);
+    surface.text(area(value), label, int(std::lround(px(preferred))), colour(paint), placement, px(padding),
+                 uint32_t(font));
+  }
+  // Width in reference pixels of a line at the preferred size, before fitting.
+  float text_width(const std::string_view label, const float preferred, const typeface font) const {
+    return surface.text_width(label, int(std::lround(px(preferred))), uint32_t(font)) / scale;
   }
 
   void button(const rect value, const std::string_view label, const uint32_t paint = selected, const int size = 27) const {
@@ -93,16 +117,40 @@ struct canvas {
 
   void cursor(const glm::vec2 p) const {
     const auto size = surface.size();
-    const float x = 9 / size.x;
-    const float y = 9 / size.y;
+    const float x = px(9) / size.x;
+    const float y = px(9) / size.y;
     fill({p.x - x, p.y - .005f, x * 2, .010f}, amber);
-    fill({p.x - 1.2f / size.x, p.y - y, 2.4f / size.x, y * 2}, amber);
+    fill({p.x - px(1.2f) / size.x, p.y - y, px(2.4f) / size.x, y * 2}, amber);
   }
+};
+
+using display = void (*)(const canvas&, const cabin_state&, const operator_state&);
+
+// The screen scripts draw through the same canvas as the C++ screens.
+class canvas_painter final : public screen_painter {
+public:
+  explicit canvas_painter(const canvas& target) : ui_(target) {}
+  glm::vec2 size() const override { return ui_.surface.size(); }
+  void fill(const float x, const float y, const float w, const float h, const uint32_t rgb, const float radius) override {
+    ui_.fill({x, y, w, h}, rgb, radius);
+  }
+  void line(const float x1, const float y1, const float x2, const float y2, const uint32_t rgb, const float weight) override {
+    ui_.line({x1, y1}, {x2, y2}, rgb, weight);
+  }
+  void disc(const float x, const float y, const float radius_px, const uint32_t rgb) override { ui_.disc({x, y}, radius_px, rgb); }
+  void text(const float x, const float y, const float w, const float h, const std::string_view value, const int size_px,
+            const uint32_t rgb, const align where, const float padding_px) override {
+    const auto placement = where == align::centre ? interior::align::centre
+                         : where == align::right ? interior::align::right : interior::align::left;
+    ui_.text({x, y, w, h}, value, size_px, rgb, placement, padding_px);
+  }
+
+private:
+  const canvas& ui_;
 };
 
 constexpr uint32_t console_black = 0x020805;
 constexpr uint32_t phosphor = 0x9cd4a6;
-constexpr uint32_t phosphor_dim = 0x60967a;
 constexpr uint32_t autopilot_ink = 0x8ed9ff;
 constexpr uint32_t engraved_ink = 0xe2d9b8;
 constexpr int key_font_size = 6;
@@ -113,8 +161,8 @@ void captain_key(const canvas& ui, const rect key, const std::string_view label,
   ui.fill({key.x + .002f, key.y + .004f, key.w - .004f, key.h - .009f},
           selected ? 0x303e32 : 0x242821, 2);
   ui.line({key.x + .004f, key.y + .004f}, {key.x + key.w - .004f, key.y + .004f}, 0x686a57, 1);
-  ui.text({key.x, key.y + .004f, key.w, key.h}, label, key_font_size, 0x0d100a, align::centre, 2);
-  ui.text(key, label, key_font_size, engraved_ink, align::centre, 2);
+  ui.text({key.x, key.y + .004f, key.w, key.h}, label, key_font_size, 0x0d100a, align::centre, 2, typeface::engraved);
+  ui.text(key, label, key_font_size, engraved_ink, align::centre, 2, typeface::engraved);
 }
 
 void captain_switch(const canvas& ui, const rect sw, const std::string_view left_label, const std::string_view right_label,
@@ -123,8 +171,8 @@ void captain_switch(const canvas& ui, const rect sw, const std::string_view left
   const glm::vec2 left_lamp{sw.x + .017f, sw.y + .047f};
   const glm::vec2 right_lamp{sw.x + sw.w - .017f, left_lamp.y};
   ui.fill({sw.x, sw.y + .025f, sw.w, sw.h - .015f}, 0x070a08, 4);
-  ui.text({sw.x - .004f, sw.y, .047f, .036f}, left_label, 5, engraved_ink, align::centre, 1);
-  ui.text({sw.x + sw.w - .043f, sw.y, .047f, .036f}, right_label, 5, engraved_ink, align::centre, 1);
+  ui.text({sw.x - .004f, sw.y, .047f, .036f}, left_label, 5, engraved_ink, align::centre, 1, typeface::engraved);
+  ui.text({sw.x + sw.w - .043f, sw.y, .047f, .036f}, right_label, 5, engraved_ink, align::centre, 1, typeface::engraved);
   ui.disc(left_lamp, 3.4f, 0x3d4e3e);
   ui.disc(right_lamp, 3.4f, 0x665642);
   ui.disc(left_lamp, 2.1f, right ? 0x132016 : 0x82e190);
@@ -137,99 +185,41 @@ void captain_switch(const canvas& ui, const rect sw, const std::string_view left
   ui.disc(handle, 2.5f, 0x6c6a57);
 }
 
-using panel_glyph = std::array<uint8_t, 5>;
-constexpr std::array<panel_glyph, 10> panel_digits{{
-  {0b111, 0b101, 0b101, 0b101, 0b111}, {0b010, 0b110, 0b010, 0b010, 0b111},
-  {0b111, 0b001, 0b111, 0b100, 0b111}, {0b111, 0b001, 0b111, 0b001, 0b111},
-  {0b101, 0b101, 0b111, 0b001, 0b001}, {0b111, 0b100, 0b111, 0b001, 0b111},
-  {0b111, 0b100, 0b111, 0b101, 0b111}, {0b111, 0b001, 0b010, 0b010, 0b010},
-  {0b111, 0b101, 0b111, 0b101, 0b111}, {0b111, 0b101, 0b111, 0b001, 0b111}
-}};
-
-panel_glyph panel_character(const char ch) {
-  if (ch >= '0' && ch <= '9') return panel_digits[size_t(ch - '0')];
-  switch (ch) {
-    case 'A': return {0b010, 0b101, 0b111, 0b101, 0b101};
-    case 'C': return {0b111, 0b100, 0b100, 0b100, 0b111};
-    case 'D': return {0b110, 0b101, 0b101, 0b101, 0b110};
-    case 'E': return {0b111, 0b100, 0b110, 0b100, 0b111};
-    case 'F': return {0b111, 0b100, 0b110, 0b100, 0b100};
-    case 'H': return {0b101, 0b101, 0b111, 0b101, 0b101};
-    case 'I': return {0b111, 0b010, 0b010, 0b010, 0b111};
-    case 'K': return {0b101, 0b101, 0b110, 0b101, 0b101};
-    case 'L': return {0b100, 0b100, 0b100, 0b100, 0b111};
-    case 'M': return {0b101, 0b111, 0b111, 0b101, 0b101};
-    case 'm': return {0, 0, 0b111, 0b111, 0b101};
-    case 'N': return {0b101, 0b111, 0b111, 0b111, 0b101};
-    case 'O': return {0b111, 0b101, 0b101, 0b101, 0b111};
-    case 'P': return {0b111, 0b101, 0b111, 0b100, 0b100};
-    case 'R': return {0b111, 0b101, 0b110, 0b101, 0b101};
-    case 'S': return {0b111, 0b100, 0b111, 0b001, 0b111};
-    case 'T': return {0b111, 0b010, 0b010, 0b010, 0b010};
-    case 'U': return {0b101, 0b101, 0b101, 0b101, 0b111};
-    case 'V': return {0b101, 0b101, 0b101, 0b101, 0b010};
-    case 'W': return {0b101, 0b101, 0b111, 0b111, 0b101};
-    case 'X': return {0b101, 0b101, 0b010, 0b101, 0b101};
-    case 'Z': return {0b111, 0b001, 0b010, 0b100, 0b111};
-    case '+': return {0, 0b010, 0b111, 0b010, 0};
-    case '-': return {0, 0, 0b111, 0, 0};
-    case '.': return {0, 0, 0, 0, 0b100};
-    case '%': return {0b101, 0b001, 0b010, 0b100, 0b101};
-    case '/': return {0b001, 0b001, 0b010, 0b100, 0b100};
-    default: return {};
-  }
-}
-
-float panel_text_width(const std::string_view value) {
-  return float(value.size()) * 4 - 1 - 2 * float(std::ranges::count(value, '.'));
-}
-
-void draw_panel_text(const canvas& ui, const std::string_view value, float left, float top, const uint32_t ink) {
-  left = std::round(left);
-  top = std::round(top);
-  for (const char ch : value) {
-    const auto shape = panel_character(ch);
-    for (size_t row = 0; row < shape.size(); ++row) {
-      for (int col = 0; col < 3; ++col) {
-        if ((shape[row] & (0b100 >> col)) != 0)
-          nk_fill_rect(ui.commands, nk_rect(left + float(col), top + float(row), 1, 1), 0, colour(ink));
-      }
-    }
-    left += ch == '.' ? 2 : 4;
-  }
-}
-
+// A 14-segment LCD: every position shows its unlit segments, as on a real display. In DSEG14 '~' lights all
+// fourteen segments and '!' is a blank as wide as a digit (the space is narrower); the narrow '.' and ':' keep
+// their own width, so the ghost lies exactly under the value.
 void lcd_value(const canvas& ui, const rect screen, const std::string_view value) {
   constexpr uint32_t lcd_ink = 0x020602;
+  constexpr uint32_t lcd_ghost = 0x3d5035;
+  constexpr float lcd_font_size = 6.5f;
   ui.fill(screen, 0x090c07, 2);
   ui.fill({screen.x + .003f, screen.y + .005f, screen.w - .006f, screen.h - .010f}, 0x4a6140, 1);
   ui.line({screen.x + .006f, screen.y + .010f}, {screen.x + screen.w - .006f, screen.y + .010f}, 0x637452, 1);
-  const auto pane = ui.pixels(screen);
-  const float text_width = panel_text_width(value);
-  if (text_width > pane.w - 2) {
-    ui.text(screen, value, key_font_size, lcd_ink, align::centre, 2);
-    return;
+  std::string lit(value);
+  std::string ghost(value);
+  for (size_t i = 0; i < lit.size(); ++i) {
+    if (lit[i] == ' ') lit[i] = '!';
+    if (ghost[i] != '.' && ghost[i] != ':') ghost[i] = '~';
   }
-  draw_panel_text(ui, value, pane.x + (pane.w - text_width) * .5f, pane.y + (pane.h - 5) * .5f, lcd_ink);
+  ui.text(screen, ghost, lcd_font_size, lcd_ghost, align::centre, 2, typeface::segments);
+  ui.text(screen, lit, lcd_font_size, lcd_ink, align::centre, 2, typeface::segments);
 }
 
-void sonar_readout(const canvas& ui, const rect area, const std::string_view value, const uint32_t phosphor,
+// A readout on the sonar glass: a dark plate as wide as the line, so the plot stays visible around it.
+void sonar_readout(const canvas& ui, const rect area, const std::string_view value, const uint32_t paint,
                    const align where) {
-  auto pane = ui.pixels(area);
-  const float width = panel_text_width(value);
+  constexpr float readout_font_size = 7;
   constexpr float padding = 3;
-  if (width + 2 * padding > pane.w) {
-    ui.text(area, value, 6, phosphor, where, padding);
-    return;
-  }
-  if (where == align::right) pane.x += pane.w - width - 2 * padding;
-  pane.w = width + 2 * padding;
-  nk_fill_rect(ui.commands, pane, 1, nk_rgba(0x06, 0x18, 0x12, 224));
-  draw_panel_text(ui, value, pane.x + padding, pane.y + (pane.h - 5) * .5f, phosphor);
+  const float width = ui.px(ui.text_width(value, readout_font_size, typeface::readout) + 2 * padding) / ui.surface.size().x;
+  rect plate = area;
+  plate.w = std::min(area.w, width);
+  if (where == align::right) plate.x = area.x + area.w - plate.w;
+  nk_fill_rect(ui.commands, ui.pixels(plate), ui.px(1), nk_rgba(0x06, 0x18, 0x12, 224));
+  ui.text(plate, value, readout_font_size, paint, align::centre, padding, typeface::readout);
 }
 
 void draw_thrust_lever(const canvas& ui, const float value, const bool engaged) {
-  const auto track = layout::thrust;
+  const auto track = layout::console().thrust;
   ui.fill(track, 0x242820, 3);
   const float y = track.centre().y;
   const glm::vec2 start{track.x, y};
@@ -251,7 +241,7 @@ void draw_depth_control(const canvas& ui, const cabin_state& state, const rect o
   const auto& helm = state.ship.helm;
   const bool powered = state.ship.power.engines;
   const auto& motion = state.motion;
-  const auto track = layout::depth_track;
+  const auto track = layout::console().depth_track;
   const float range = state.ship.sonar.range();
   const float neutral = layout::manual_lift_y(0);
   const float y = helm.automatic() ? sonar_point(sonar_view::profile, helm.target_position, motion, range).y
@@ -266,7 +256,7 @@ void draw_depth_control(const canvas& ui, const cabin_state& state, const rect o
     }
   }
 
-  ui.fill(layout::depth_control, 0x2a2e24, 3);
+  ui.fill(layout::console().depth_control, 0x2a2e24, 3);
   const float x = track.centre().x;
   ui.line({x, track.y}, {x, track.y + track.h}, 0x090c07, 4);
   for (const float tick : {track.y, std::lerp(track.y, neutral, .5f), neutral,
@@ -280,14 +270,54 @@ void draw_depth_control(const canvas& ui, const cabin_state& state, const rect o
   ui.line({track.x + .010f, grip}, {track.x + track.w - .010f, grip}, 0x334137, 1);
 }
 
-void draw_sonar_plot(const canvas& ui, const cabin_state& state, const operator_state& hands, const sonar_view view) {
+// The colours of the sonar shader, in the same space as the screen's vertex colours.
+constexpr uint32_t sonar_phosphor = 0x6ee687;
+constexpr uint32_t sonar_amber = 0xf0852e;
+
+// The course preview follows the operator's cursor every frame in front of the sonar picture, which refreshes at
+// sonar_hz: a dashed bearing from the hull and a dashed arc from the bow to it, amber once release sets the course.
+// Lengths are in fractions of the plan and the stroke matches the 512 texel sonar picture.
+void draw_course_preview(const canvas& ui, const cabin_state& state, const operator_state& hands, const rect area) {
+  const auto course = captain_preview(hands.cursor, state, hands.captain);
+  if (!course) return;
+  const auto& motion = state.motion;
+  const float angle = std::remainder(*course - motion.heading, turn);
+  const auto origin = area.local(sonar_point(sonar_view::plan, motion.position, motion, state.ship.sonar.range()));
+  const auto at = [&](const float bearing, const float distance) {
+    return area.point(origin + distance * glm::vec2(std::sin(bearing), -std::cos(bearing)));
+  };
+  const uint32_t paint = captain_course_ready(hands.captain) ? sonar_amber : sonar_phosphor;
+  const float weight = 2.1f * ui.pixels(area).h / 512 / ui.scale;
+  constexpr float bearing_length = .23f;
+  constexpr float bearing_dash = .034f;
+  for (float start = 0; start < bearing_length; start += bearing_dash) {
+    ui.line(at(angle, start), at(angle, std::min(start + .57f * bearing_dash, bearing_length)), paint, weight);
+  }
+  constexpr float arc_radius = .145f;
+  constexpr float arc_dash = .21f;
+  constexpr float arc_step = .035f;
+  const float span = std::abs(angle);
+  const float side = angle < 0 ? -1.0f : 1.0f;
+  for (float start = 0; start < span; start += arc_dash) {
+    const float end = std::min(start + .60f * arc_dash, span);
+    const int pieces = std::max(1, int(std::ceil((end - start) / arc_step)));
+    for (int i = 0; i < pieces; ++i) {
+      const float a = std::lerp(start, end, float(i) / pieces);
+      const float b = std::lerp(start, end, float(i + 1) / pieces);
+      ui.line(at(side * a, arc_radius), at(side * b, arc_radius), paint, weight);
+    }
+  }
+}
+
+// hands == nullptr draws the console for a passer-by: no course preview, which belongs to the operator's gesture.
+void draw_sonar_plot(const canvas& ui, const cabin_state& state, const operator_state* hands, const sonar_view view) {
   const auto area = sonar_area(view);
   const auto opening = sonar_opening(view);
   const auto& nav = state.ship.sonar;
   const auto& motion = state.motion;
   const auto& helm = state.ship.helm;
   const bool plan = view == sonar_view::plan;
-  constexpr float frame = layout::sonar_frame_overhang;
+  const float frame = layout::console().sonar_frame_overhang;
   ui.fill({area.x - frame, area.y - .022f, area.w + 2 * frame, area.h + .044f}, 0x2b2e25, 8);
   ui.fill({area.x - .014f, area.y - .017f, area.w + .028f, area.h + .034f}, 0x10140e, 6);
   ui.fill({area.x - .007f, area.y - .009f, area.w + .014f, area.h + .018f}, 0x040a07, 4);
@@ -303,9 +333,10 @@ void draw_sonar_plot(const canvas& ui, const cabin_state& state, const operator_
   } else {
     ui.fill(area, 0x03100a);
   }
+  if (plan && hands) draw_course_preview(ui, state, *hands, area);
   // The inner frame lies in front of the image and cuts into the outermost texels.
-  const float lip = layout::sonar_rim;
-  const float face = lip * layout::captain_aspect;
+  const float lip = layout::console().sonar_rim;
+  const float face = lip * layout::console().aspect;
   ui.fill({area.x - lip, area.y - face, area.w + 2 * lip, 2 * face}, 0x1e231a);
   ui.fill({area.x - lip, area.y + area.h - face, area.w + 2 * lip, 2 * face}, 0x292c22);
   ui.fill({area.x - lip, opening.y, 2 * lip, opening.h}, 0x101810);
@@ -328,12 +359,11 @@ void draw_sonar_plot(const canvas& ui, const cabin_state& state, const operator_
       sonar_readout(ui, {left, bottom - row, right - left, row},
                     offsets("SET", sonar_plan_offset(helm.target_position, motion)), autopilot_ink, align::left);
     }
-    if (opening.contains(hands.cursor)) {
-      const float course = hands.plan_press ? hands.plan_press->course : sonar_course(hands.cursor, motion, nav.range());
-      const bool ready = hands.plan_press && hands.plan_press->ticks >= layout::course_hold_ticks;
-      const auto message = ready ? "RELEASE TO SET" : hands.plan_press ? "HOLD TO SET" : "PREVIEW";
+    if (const auto course = hands ? captain_preview(hands->cursor, state, hands->captain) : std::nullopt) {
+      const bool ready = captain_course_ready(hands->captain);
+      const auto message = ready ? "RELEASE TO SET" : hands->captain.plan_press ? "HOLD TO SET" : "PREVIEW";
       sonar_readout(ui, {left, top, right - left, row},
-                    std::format("{}  {:03d}", message, heading_degrees(course)), ready ? amber : phosphor, align::right);
+                    std::format("{}  {:03d}", message, heading_degrees(*course)), ready ? amber : phosphor, align::right);
     }
   } else {
     draw_depth_control(ui, state, opening);
@@ -348,7 +378,8 @@ void draw_sonar_plot(const canvas& ui, const cabin_state& state, const operator_
   }
 }
 
-void draw_helm(const canvas& ui, const cabin_state& state, const operator_state& hands) {
+// The same console for the operator and on the post's surface; hands == nullptr for passers-by.
+void draw_helm(const canvas& ui, const cabin_state& state, const operator_state* hands) {
   const auto& helm = state.ship.helm;
   const bool powered = state.ship.power.engines;
   const auto& motion = state.motion;
@@ -356,63 +387,67 @@ void draw_helm(const canvas& ui, const cabin_state& state, const operator_state&
   const auto command = state.command();
   ui.fill({0, 0, 1, 1}, 0x10110c);
 
-  captain_switch(ui, layout::sonar_switch, "PASS", "ACT", nav.active);
+  captain_switch(ui, layout::console().sonar_switch, "PASS", "ACT", nav.active);
   const rect course{.141f, .013f, .165f, .051f};
   lcd_value(ui, course, std::format("{:03d} / {:03d}", heading_degrees(motion.heading), heading_degrees(ordered_course(helm, motion))));
-  ui.text({.142f, .065f, .067f, .036f}, "ACTUAL", 6, engraved_ink, align::centre, 1);
-  ui.text({course.centre().x - .01f, .065f, .020f, .036f}, "/", 6, engraved_ink, align::centre, 1);
-  ui.text({.238f, .065f, .067f, .036f}, "SET", 6, engraved_ink, align::centre, 1);
+  ui.text({.142f, .065f, .067f, .036f}, "ACTUAL", 6, engraved_ink, align::centre, 1, typeface::engraved);
+  ui.text({course.centre().x - .01f, .065f, .020f, .036f}, "/", 6, engraved_ink, align::centre, 1, typeface::engraved);
+  ui.text({.238f, .065f, .067f, .036f}, "SET", 6, engraved_ink, align::centre, 1, typeface::engraved);
   const auto metric = [&](const float x, const float width, const char* label, const std::string& value) {
     lcd_value(ui, {x, .013f, width, .051f}, value);
-    ui.text({x, .065f, width, .036f}, label, 6, engraved_ink, align::centre, 1);
+    ui.text({x, .065f, width, .036f}, label, 6, engraved_ink, align::centre, 1, typeface::engraved);
   };
   metric(.317f, .079f, "FORWARD", std::format("{:+.1f}", motion.forward_speed));
   metric(.403f, .079f, "VERTICAL", std::format("{:+.1f}", motion.vertical_speed));
   metric(.489f, .056f, "X", std::format("{:.1f}", motion.position.x));
   metric(.552f, .056f, "Z", std::format("{:.1f}", motion.position.z));
   metric(.615f, .050f, "DEPTH", std::format("{:.1f}", -motion.position.y));
-  ui.text({.670f, .009f, .309f, .031f}, "SONAR SCALE", 7, engraved_ink, align::centre);
+  ui.text({.670f, .009f, .309f, .031f}, "SONAR SCALE", 7, engraved_ink, align::centre, 4, typeface::engraved);
   for (size_t i = 0; i < sonar_ranges.size(); ++i) {
-    captain_key(ui, layout::range_buttons[i], std::format("{:.0f} m", sonar_ranges[i]), nav.scale == i);
+    captain_key(ui, layout::console().range_buttons[i], std::format("{:.0f} m", sonar_ranges[i]), nav.scale == i);
   }
 
   for (const auto view : sonar_views) draw_sonar_plot(ui, state, hands, view);
   const auto caption = [&](const rect face, const std::string_view label) {
-    ui.text({face.x, .836f, face.w, .036f}, label, 6, engraved_ink, align::centre, 1);
+    ui.text({face.x, .836f, face.w, .036f}, label, 6, engraved_ink, align::centre, 1, typeface::engraved);
   };
-  caption(layout::sonar_plan, "PLAN VIEW");
-  caption(layout::sonar_profile, "PROFILE VIEW");
-  ui.text({.935f, .836f, .065f, .036f}, helm.automatic() ? "DEPTH" : "LIFT", 6, engraved_ink, align::centre, 1);
+  caption(layout::console().sonar_plan, "PLAN VIEW");
+  caption(layout::console().sonar_profile, "PROFILE VIEW");
+  ui.text({.935f, .836f, .065f, .036f}, helm.automatic() ? "DEPTH" : "LIFT", 6, engraved_ink, align::centre, 1, typeface::engraved);
 
-  captain_switch(ui, layout::auto_switch, "MAN", "AUTO", helm.automatic());
-  captain_key(ui, layout::reset_thrust, "HEAVETO");
+  captain_switch(ui, layout::console().auto_switch, "MAN", "AUTO", helm.automatic());
+  captain_key(ui, layout::console().reset_thrust, "HEAVETO");
   const auto mode = !powered ? "ERROR" : helm.mode == helm_mode::holding ? "STILL"
                   : helm.mode == helm_mode::cruising ? "CRUISE" : command.coast ? "DRIFT" : "MANUAL";
-  lcd_value(ui, {layout::cruise.x, .883f, layout::cruise.w, .036f}, mode);
+  lcd_value(ui, {layout::console().cruise.x, .883f, layout::console().cruise.w, .036f}, mode);
   const bool ready = nav.destination().has_value() && helm.automatic() && powered;
-  captain_key(ui, layout::cruise, "CRUISE", ready);
-  ui.text({.358f, .889f, .097f, .040f}, "EXIT  ESC / S", key_font_size, engraved_ink, align::centre, 1);
-  captain_key(ui, layout::forward_scope, "PERISCOPE");
-  if (state.ship.radio.mark) captain_key(ui, layout::radio_target, "RADIO");
+  captain_key(ui, layout::console().cruise, "CRUISE", ready);
+  constexpr rect hint{.358f, .889f, .097f, .040f};
+  if (hands)
+    ui.text(hint, "EXIT  ESC / S", key_font_size, engraved_ink, align::centre, 1, typeface::engraved);
+  else if (state.crew.aimed_at == station_id::captain)
+    ui.text(hint, "OPEN  E", key_font_size, phosphor, align::centre, 1, typeface::engraved);
+  captain_key(ui, layout::console().forward_scope, "PERISCOPE");
+  if (state.ship.radio.mark) captain_key(ui, layout::console().radio_target, "RADIO");
 
   if (state.ship.airlock.docking) {
     const auto dock = *state.ship.airlock.docking;
     const bool latched = dock.status == dock_status::berthed;
     const bool ready = dock.status == dock_status::ready;
-    captain_key(ui, layout::port_mark, "PORT");
-    captain_key(ui, layout::dock, latched ? "UNDOCK" : "DOCK", latched || ready);
+    captain_key(ui, layout::console().port_mark, "PORT");
+    captain_key(ui, layout::console().dock, latched ? "UNDOCK" : "DOCK", latched || ready);
     const auto label = latched ? "LATCHED" : ready ? "READY" : dock.status == dock_status::capturing ? "CAPTURE" :
                        dock.status == dock_status::align ? "ALIGN" : dock.status == dock_status::slow_down ? "SLOW" :
                        std::format("{:.1f} m", dock.distance);
-    ui.text({layout::dock.x, .883f, layout::dock.w, .036f}, label, key_font_size, engraved_ink, align::centre, 1);
+    ui.text({layout::console().dock.x, .883f, layout::console().dock.w, .036f}, label, key_font_size, engraved_ink, align::centre, 1, typeface::engraved);
   }
 
   const bool manual_thrust = !helm.automatic() && powered;
   draw_thrust_lever(ui, command.thrust, manual_thrust);
-  ui.text({.477f, .889f, .072f, .037f}, "ASTERN", 6, engraved_ink, align::left, 1);
-  ui.text({layout::thrust.centre().x - .045f, .889f, .090f, .037f}, std::format("{:+.0f}%", command.thrust * 100),
-          6, engraved_ink, align::centre, 1);
-  ui.text({layout::thrust.x + layout::thrust.w - .072f, .889f, .072f, .037f}, "AHEAD", 6, engraved_ink, align::right, 1);
+  ui.text({.477f, .889f, .072f, .037f}, "ASTERN", 6, engraved_ink, align::left, 1, typeface::engraved);
+  ui.text({layout::console().thrust.centre().x - .045f, .889f, .090f, .037f}, std::format("{:+.0f}%", command.thrust * 100),
+          6, engraved_ink, align::centre, 1, typeface::engraved);
+  ui.text({layout::console().thrust.x + layout::console().thrust.w - .072f, .889f, .072f, .037f}, "AHEAD", 6, engraved_ink, align::right, 1, typeface::engraved);
 }
 
 void draw_airlock(const canvas& ui, const cabin_state& state, const operator_state&) {
@@ -421,75 +456,16 @@ void draw_airlock(const canvas& ui, const cabin_state& state, const operator_sta
   ui.disc({.85f, .5f}, 27, ready ? mint : amber);
 }
 
-void draw_engineering(const canvas& ui, const cabin_state& state, const operator_state&) {
-  ui.title("PROPULSION");
-  const bool powered = state.ship.power.engines;
-  ui.text({.10f, .27f, .80f, .14f}, powered ? "ENGINES ONLINE" : "ENGINES OFFLINE", 33, powered ? mint : amber);
-  ui.button(layout::engine_switch, powered ? "CUT POWER" : "RESTORE POWER", powered ? 0x713d2b : selected, 35);
+void draw_captain_console(const canvas& ui, const cabin_state& state, const operator_state& hands) {
+  draw_helm(ui, state, &hands);
 }
 
-void draw_helm_plate(const canvas& ui, const cabin_state& state, const operator_state&) {
-  ui.text({.07f, .18f, .86f, .37f}, "CAPTAIN", 48, phosphor);
-  if (state.crew.aimed_at == station_id::captain)
-    ui.text({.07f, .61f, .86f, .18f}, "E  OPEN CONSOLE", 26, phosphor_dim);
+void draw_captain_post(const canvas& ui, const cabin_state& state, const operator_state&) {
+  draw_helm(ui, state, nullptr);
 }
 
 void draw_console_backdrop(const canvas& ui, const cabin_state&, const operator_state&) {
   ui.fill({0, 0, 1, 1}, console_black);
-}
-
-void draw_status(const canvas& ui, const cabin_state& state, const operator_state&) {
-  ui.text({.065f, .038f, .36f, .18f}, "STATUS", 47);
-  ui.button({.50f, .055f, .43f, .14f}, state.ship.status.faults_only ? "FAULTS ONLY" : "ALL SYSTEMS", tile, 27);
-  ui.fill({.075f, .22f, .85f, .006f}, selected);
-  ui.fill({.12f, .275f, .105f, .56f}, tile, 11);
-  for (size_t i = 0; i < modules.size(); ++i) {
-    const auto condition = state.ship.breaker.condition[i];
-    if (state.ship.status.faults_only && condition == fault::fixed) continue;
-    const auto row = layout::status_rows[i];
-    const auto tint = fault_colours[size_t(condition)];
-    ui.fill({.155f, row.centre().y - .021f, .035f, .042f}, condition == fault::fixed ? mint : 0xff9473, 5);
-    ui.fill({.27f, row.y, .66f, row.h}, state.ship.status.module == int(i) ? selected : tile, 4);
-    ui.text({.299f, row.y, .39f, row.h}, modules[i], 30);
-    ui.text({.695f, row.y, .21f, row.h}, faults[size_t(condition)], 29, tint, align::right);
-  }
-  if (state.ship.status.faults_only && std::ranges::all_of(state.ship.breaker.condition, [](const fault f) { return f == fault::fixed; }))
-    ui.text({.30f, .32f, .61f, .18f}, "NO FAULTS", 41, mint);
-}
-
-void draw_radio(const canvas& ui, const cabin_state& state, const operator_state&) {
-  ui.title("RADIO");
-  if (!state.motion.preview_contacts) {
-    ui.text({.075f, .35f, .85f, .18f}, "NO SIGNAL", 34, dim);
-    return;
-  }
-  const auto contacts = preview_contacts();
-  for (size_t i = 0; i < contacts.size(); ++i) {
-    const auto row = layout::status_rows[i];
-    const auto& contact = contacts[i];
-    const float range = glm::distance(contact.position, state.motion.position);
-    ui.fill(row, state.ship.radio.selected == i ? selected : tile, 4);
-    ui.text({.104f, row.y, .46f, row.h}, contact.name, 30);
-    ui.text({.61f, row.y, .275f, row.h}, std::format("{:.0f} m", range), 29, dim, align::right);
-  }
-  const auto& radio = state.ship.radio;
-  ui.button({.07f, .86f, .86f, .109f},
-            radio.mark && radio.mark->position == contacts[radio.selected].position ? "MARK SENT" : "MARK SIGNAL");
-}
-
-void draw_locker(const canvas& ui, const cabin_state& state, const operator_state&) {
-  ui.title("LOCKER");
-  ui.text({.51f, .098f, .416f, .108f}, "STORE / POCKET", 20, dim, align::right);
-  constexpr std::array<std::string_view, 2> names{"TOOLS", "PARTS"};
-  for (size_t i = 0; i < names.size(); ++i) {
-    const auto row = layout::status_rows[i];
-    ui.fill(row, state.ship.locker.slot == i ? selected : tile, 4);
-    ui.text({.105f, row.y, .40f, row.h}, names[i], 33);
-    ui.text({.53f, row.y, .35f, row.h}, std::format("{} / {}", state.ship.locker.stock[i], state.crew.pockets[i]),
-            32, mint, align::right);
-  }
-  ui.button(layout::return_item, "PUT");
-  ui.button(layout::take, "TAKE");
 }
 
 void draw_optic(const canvas& ui, const cabin_state& state, const operator_state& hands) {
@@ -516,11 +492,12 @@ void upload_bytes(painter::graphics_base& graphics, const std::string_view name,
   if (!packet.empty()) std::ranges::copy(packet, buffer(graphics, name, packet.size()).begin());
 }
 
+// Mirrors Plot of deck_sonar.comp.glsl.
 struct sonar_plot_packet {
-  glm::vec4 points;
-  glm::vec4 navigation;
-  glm::vec4 indicators;
-  glm::vec4 autopilot;
+  glm::vec4 points; // Own position xy, selected mark zw.
+  glm::vec4 navigation; // Ordered angle, selected depth, pulse radius, unused.
+  glm::vec4 indicators; // Engines powered, depth confirmed, autopilot active, unused.
+  glm::vec4 autopilot; // Actual goal xy, marker anchor zw.
 };
 
 constexpr int sonar_cells = 128;
@@ -536,8 +513,9 @@ void hide_sonars(painter::graphics_base& graphics) {
   upload_bytes(graphics, "deck_sonar_data", std::as_bytes(std::span(&display, 1)));
 }
 
-void prepare_sonars(sonar_packet& packet, std::vector<sonar_return>& returns,
-                   const cabin_state& state, const operator_state& hands, const sonar_history& history) {
+// The sonar picture is the boat's: nothing of the operator's gesture goes into it.
+void prepare_sonars(sonar_packet& packet, std::vector<sonar_return>& returns, const cabin_state& state,
+                    const sonar_history& history) {
   const auto& nav = state.ship.sonar;
   const auto& motion = state.motion;
   const auto& helm = state.ship.helm;
@@ -550,13 +528,7 @@ void prepare_sonars(sonar_packet& packet, std::vector<sonar_return>& returns,
     const auto own = point(motion.position);
     const auto mark = nav.mark ? point(nav.destination().value_or(nav.mark->position)) : glm::vec2(-2);
     const auto ordered = std::remainder(ordered_course(helm, motion) - motion.heading, turn);
-    float preview = 9.0f;
-    if (view == sonar_view::plan && sonar_opening(view).contains(hands.cursor)) {
-      const auto course = hands.plan_press ? hands.plan_press->course : sonar_course(hands.cursor, motion, range);
-      preview = std::remainder(course - motion.heading, turn);
-    }
     const float depth = nav.target_y ? point({motion.position.x, *nav.target_y, motion.position.z}).y : -1.0f;
-    const bool ready = hands.plan_press && hands.plan_press->ticks >= layout::course_hold_ticks;
     glm::vec4 autopilot(0);
     if (helm.automatic()) {
       const auto target = point(helm.target_position);
@@ -567,8 +539,8 @@ void prepare_sonars(sonar_packet& packet, std::vector<sonar_return>& returns,
       const auto glyph = factor > 1 ? own + delta / factor : target;
       autopilot = {target, glyph.x, glyph.y};
     }
-    packet.plots[size_t(view)] = {{own, mark.x, mark.y}, {ordered, preview, depth, history.wave_radius(state)},
-                                 {float(ready), float(powered), float(nav.target_y.has_value()), float(helm.automatic())},
+    packet.plots[size_t(view)] = {{own, mark.x, mark.y}, {ordered, depth, history.wave_radius(state), 0},
+                                 {float(powered), float(nav.target_y.has_value()), float(helm.automatic()), 0},
                                  autopilot};
 
     history.visible(state, view, returns);
@@ -587,17 +559,19 @@ void prepare_sonars(sonar_packet& packet, std::vector<sonar_return>& returns,
   }
 }
 
-void bind_font_atlas(painter::graphics_base& graphics, const painter::assets_base& assets, const uint32_t font_index) {
+void bind_font_atlases(painter::graphics_base& graphics, const painter::assets_base& assets,
+                       const std::span<const uint32_t> font_indices) {
   const auto slot = graphics.find_descriptor("deck_ui_textures");
   if (slot == painter::invalid_resource_slot) error{}("Interior screen texture descriptor is missing");
   const auto& descriptor = graphics.descriptors[slot];
-  if (font_index >= descriptor.texture_count || font_index >= assets.texture_slots.size() ||
-      assets.texture_slots[font_index].view == VK_NULL_HANDLE)
-    error{}("Interior screen font slot {} is invalid for {} textures", font_index, descriptor.texture_count);
-
   std::vector<vk::DescriptorImageInfo> images(descriptor.texture_count,
     {vk::Sampler{}, vk::ImageView(assets.default_texture_view()), vk::ImageLayout::eShaderReadOnlyOptimal});
-  images[font_index].imageView = assets.texture_slots[font_index].view;
+  for (const auto font_index : font_indices) {
+    if (font_index >= descriptor.texture_count || font_index >= assets.texture_slots.size() ||
+        assets.texture_slots[font_index].view == VK_NULL_HANDLE)
+      error{}("Interior screen font slot {} is invalid for {} textures", font_index, descriptor.texture_count);
+    images[font_index].imageView = assets.texture_slots[font_index].view;
+  }
   for (const auto set : descriptor.sets) {
     if (set == VK_NULL_HANDLE) continue;
     const vk::WriteDescriptorSet write(set, uint32_t(descriptor.layout.size()), 0, descriptor.texture_count,
@@ -617,21 +591,19 @@ struct cabin_screens::data {
   const uint32_t sonar_counter;
   std::optional<uint64_t> sonar_sample;
 
-  data(const visage::font_t& source, const painter::graphics_base& graphics, const uint32_t hz)
-    : batch(*source.nkfont, {.max_font_px = 48, .default_font_px = 24}), sonar_hz(hz),
+  data(const std::span<const visage::world_ui_face> faces, const painter::graphics_base& graphics, const uint32_t hz)
+    : batch(faces, {.max_font_px = 128, .default_font_px = 24}), sonar_hz(hz),
       sonar_pass(graphics.find_execution_pass("deck_sonar_textures")), sonar_counter(graphics.find_counter("sonar_refresh")) {
     if (sonar_pass == painter::invalid_resource_slot || sonar_counter == painter::invalid_resource_slot)
       error{}("Interior screens: sonar refresh pass or counter is missing");
     batch.context().style.window.padding = nk_vec2(0, 0);
   }
 
-  using display_contents = void (*)(const canvas&, const cabin_state&, const operator_state&);
 
-  void refresh_sonars(painter::graphics_base& graphics, const cabin_state& state, const operator_state& hands,
-                      const sonar_history& sonar) {
+  void refresh_sonars(painter::graphics_base& graphics, const cabin_state& state, const sonar_history& sonar) {
     const uint64_t sample = state.tick * sonar_hz / tick_hz;
     if (graphics.pass_executes_this_frame(sonar_pass)) {
-      prepare_sonars(sonar_pixels, returns, state, hands, sonar);
+      prepare_sonars(sonar_pixels, returns, state, sonar);
       upload_bytes(graphics, "deck_sonar_data", std::as_bytes(std::span(&sonar_pixels, 1)));
       sonar_sample = sample;
     } else if (sonar_sample != sample) {
@@ -649,48 +621,61 @@ struct cabin_screens::data {
   }
 
   // Opaque panels draw their own frame; glass and full-screen windows only draw their contents.
+  // draw(const canvas&) fills the window. Opaque panels draw their own frame; glass and full-screen windows only
+  // draw their contents. The focused window shows the operator's cursor on top.
+  template <class contents>
   void add(const std::string_view title, const glm::vec2 size, const visage::world_ui_transform& placement,
-           const cabin_state& state, const operator_state& hands, const display_contents draw, const bool focused,
-           const bool framed) {
+           const operator_state& hands, const contents& draw, const bool focused, const bool framed) {
     if (const auto target = batch.begin_window(title, size, placement)) {
       const canvas ui(*target, sonar_sample.has_value());
       if (framed) {
         ui.fill({0, 0, 1, 1}, focused ? 0x558982 : selected);
         ui.fill({.009f, .012f, .982f, .976f}, panel);
       }
-      draw(ui, state, hands);
+      draw(ui);
       if (focused) ui.cursor(hands.cursor);
     }
     batch.end_window();
   }
 
-  void add_surface(const surface& face, const char* title, const cabin_state& state, const operator_state& hands,
-                   const display_contents draw, const bool focused, const bool glass = false) {
-    const glm::vec2 size{std::round(canvas_height * glm::length(face.across) / glm::length(face.down)), canvas_height};
-    add(title, size, visage::place_on_surface(face, size), state, hands, draw, focused, !glass);
+  // height is the canvas height in pixels; above canvas_height the canvas scales its pixel sizes up.
+  template <class contents>
+  void add_surface(const surface& face, const std::string_view title, const operator_state& hands, const contents& draw,
+                   const bool focused, const bool glass = false, const float height = canvas_height) {
+    const glm::vec2 size{std::round(height * glm::length(face.across) / glm::length(face.down)), height};
+    add(title, size, visage::place_on_surface(face, size), hands, draw, focused, !glass);
   }
 
-  void add_screen(const float aspect, const glm::vec2 clip_scale, const char* title, const cabin_state& state,
-                  const operator_state& hands, const display_contents draw, const bool focused) {
-    const glm::vec2 size{std::round(canvas_height * aspect), canvas_height};
-    add(title, size, visage::place_on_screen(clip_scale, size), state, hands, draw, focused, false);
+  // A full-screen window has as many pixels as it covers in the viewport.
+  template <class contents>
+  void add_screen(const float aspect, const glm::vec2 clip_scale, const uint32_t viewport_height,
+                  const std::string_view title, const operator_state& hands, const contents& draw, const bool focused) {
+    const float height = std::max(1.0f, std::round(clip_scale.y * float(viewport_height)));
+    const glm::vec2 size{std::round(height * aspect), height};
+    add(title, size, visage::place_on_screen(clip_scale, size), hands, draw, focused, false);
   }
 };
 
 cabin_screens::cabin_screens(pg::render_resources& resources, painter::graphics_base& graphics, painter::assets_base& assets,
                              const uint32_t sonar_hz) {
-  const auto handle = resources.load_overlay_font(assets);
-  auto* resource = handle.get<visage::font_resource>();
-  auto* font = resource->font();
-  font->set_texture_id(resource->gpu_index);
-  bind_font_atlas(graphics, assets, resource->gpu_index);
-  impl_ = std::make_unique<data>(*font, graphics, sonar_hz);
+  std::array<visage::world_ui_face, typeface_ids.size()> faces;
+  std::array<uint32_t, typeface_ids.size()> slots;
+  for (size_t i = 0; i < typeface_ids.size(); ++i) {
+    const auto handle = resources.load_overlay_font(assets, typeface_ids[i]);
+    auto* resource = handle.get<visage::font_resource>();
+    auto* font = resource->font();
+    font->set_texture_id(resource->gpu_index);
+    slots[i] = resource->gpu_index;
+    faces[i] = {font->nkfont.get(), i == size_t(typeface::serif) ? serif_cap_centre : visage::measure_cap_centre(*font->nkfont)};
+  }
+  bind_font_atlases(graphics, assets, slots);
+  impl_ = std::make_unique<data>(faces, graphics, sonar_hz);
 }
 
 cabin_screens::~cabin_screens() = default;
 
-void cabin_screens::upload(painter::graphics_base& graphics, const cabin_state& state, const operator_state& hands,
-                           const glm::vec3 eye,
+void cabin_screens::upload(painter::graphics_base& graphics, screen_scripts& scripts, const cabin_state& state,
+                           const operator_state& hands, const glm::vec3 eye,
                            const bool overview, const surface& optic_glass, const uint32_t width, const uint32_t height,
                            const sonar_history& sonar, const glm::mat4& cabin_to_view_frame, const bool include_cabin) {
   auto& screens = *impl_;
@@ -705,31 +690,43 @@ void cabin_screens::upload(painter::graphics_base& graphics, const cabin_state& 
   };
   const auto& crew = state.crew;
   const bool fullscreen = include_cabin && !overview && !crew.remote && crew.focused == station_id::captain;
+  const auto native = [&](const display draw) {
+    return [&state, &hands, draw](const canvas& ui) { draw(ui, state, hands); };
+  };
   if (fullscreen) {
-    screens.refresh_sonars(graphics, state, hands, sonar);
+    screens.refresh_sonars(graphics, state, sonar);
     const float aspect = float(std::max(width, 1u)) / float(std::max(height, 1u));
-    screens.add_screen(aspect, glm::vec2(1), "console_background", state, hands, draw_console_backdrop, false);
-    screens.add_screen(layout::captain_aspect, layout::captain_view_scale(aspect), "captain_console", state, hands,
-                       draw_helm, true);
+    screens.add_screen(aspect, glm::vec2(1), height, "console_background", hands, native(draw_console_backdrop), false);
+    screens.add_screen(layout::console().aspect, layout::captain_view_scale(aspect), height, "captain_console", hands,
+                       native(draw_captain_console), true);
   } else {
-    screens.hide(graphics);
+    const auto facing = [&](const surface& face) {
+      return include_cabin && glm::dot(eye - face.top_left, face.normal()) > 0;
+    };
+    // Passers-by see the captain's console on the post, with the same sonar pictures as the operator.
+    if (facing(station_surface(station_id::captain))) screens.refresh_sonars(graphics, state, sonar);
+    else screens.hide(graphics);
     for (const auto& face : stations()) {
-      if (!include_cabin || glm::dot(eye - face.top_left, face.normal()) <= 0) continue;
+      if (!facing(face)) continue;
       const bool focused = !overview && !crew.remote && crew.focused == face.id;
+      if (scripts.has(face.id)) {
+        const auto scripted = [&](const canvas& ui) {
+          canvas_painter painter(ui);
+          scripts.draw(face.id, painter, state);
+        };
+        screens.add_surface(placed(face), station_name(face.id), hands, scripted, focused);
+        continue;
+      }
       switch (face.id) {
-        case station_id::captain: screens.add_surface(placed(face), "helm_plate", state, hands, draw_helm_plate, false); break;
-        case station_id::status: screens.add_surface(placed(face), "status", state, hands, draw_status, focused); break;
-        case station_id::radio: screens.add_surface(placed(face), "radio", state, hands, draw_radio, focused); break;
-        case station_id::engineering:
-          screens.add_surface(placed(face), "engineering", state, hands, draw_engineering, focused);
+        case station_id::captain:
+          screens.add_surface(placed(face), "captain_post", hands, native(draw_captain_post), false, true, captain_post_height);
           break;
-        case station_id::airlock: screens.add_surface(placed(face), "airlock", state, hands, draw_airlock, false, true); break;
-        case station_id::locker: screens.add_surface(placed(face), "locker", state, hands, draw_locker, focused); break;
+        case station_id::airlock: screens.add_surface(placed(face), "airlock", hands, native(draw_airlock), false, true); break;
         default: break;
       }
     }
     if (!overview && crew.remote)
-      screens.add_surface(placed(optic_glass), "optic_glass", state, hands, draw_optic, true, true);
+      screens.add_surface(placed(optic_glass), "optic_glass", hands, native(draw_optic), true, true);
   }
   batch.convert(width, height);
   upload_bytes(graphics, "deck_ui_vertices", std::as_bytes(batch.vertices()));

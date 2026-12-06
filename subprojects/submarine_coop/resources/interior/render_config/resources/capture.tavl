@@ -1,4 +1,0 @@
-// Frame capture for --screenshot (painter::frame_readback): the HDR scene target is blitted to an 8-bit image,
-// then copied to the readback buffer. Both passes run only in frames that advance frame_capture.
-{ name = capture_color, format = c4, role = postprocess_output, size = viewport, swap = frame_capture, type = doublebuffer }
-{ name = frame_readback, format = c4, role = readback, size = viewport, swap = frame_capture, type = doublebuffer }

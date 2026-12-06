@@ -1,33 +1,25 @@
 #pragma once
 
-#include <optional>
 #include <vector>
 
 #include "interior.h"
+#include "captain_screen.h"
+#include "screen_scripts.h"
 
 namespace submarine_coop::interior {
-
-struct sonar_gesture {
-  glm::dvec3 target;
-  float course;
-  uint32_t ticks = 0;
-};
-
-enum class slider : uint8_t { none, thrust, vertical };
 
 // One player's hands on the focused screen. This state never leaves the player's client.
 struct operator_state {
   glm::vec2 cursor{.5f};
-  std::optional<sonar_gesture> plan_press;
-  slider dragging = slider::none;
-  double depth_drag_origin_y = 0;
+  captain_operator captain;
 };
 
-// Turns one player's pointer into commands for the post in focus. The console knows the screen layout and
-// reads the last published state; the simulation receives only commands. A Lua screen script takes over
-// this role later.
+// Turns one player's pointer into commands for the post in focus. A post with a screen script gets the pointer
+// as a screen event and its script sends the commands; the console still knows the layout of the other posts.
+// It reads the last published state; the simulation receives only commands.
 class console {
 public:
+  explicit console(screen_scripts& screens) : screens_(&screens) {}
   // Call before the cabin step with the state that step starts from.
   void handle(const actor_input&, const cabin_state&, std::vector<command>& out);
   // Call after the cabin step. A new focus or optic view starts with a centred cursor and no gesture.
@@ -35,9 +27,7 @@ public:
   const operator_state& hands() const noexcept { return hands_; }
 
 private:
-  void captain(const actor_input&, const cabin_state&, std::vector<command>& out);
-  void drag(const cabin_state&, std::vector<command>& out) const;
-
+  screen_scripts* screens_;
   operator_state hands_;
   station_id focused_ = station_id::none;
   bool remote_ = false;

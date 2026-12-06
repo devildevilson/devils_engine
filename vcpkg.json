@@ -10,7 +10,7 @@
     { "name": "shaderc", "platform": "windows" },
     { "name": "libavif", "features": ["aom"], "platform": "windows" },
     { "name": "libpng", "platform": "windows" },
-    { "name": "freetype", "platform": "windows" },
+    { "name": "freetype", "features": ["brotli"], "platform": "windows" },
     { "name": "opusfile", "platform": "windows" }
   ],
   "overrides": [

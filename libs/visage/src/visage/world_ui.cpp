@@ -60,6 +60,16 @@ std::optional<screen_rect> project_window(const world_ui_transform& window, cons
   return result;
 }
 
+float measure_cap_centre(const nk_user_font& font, const nk_rune letter) {
+  if (font.query == nullptr) utils::error{}("visage world UI: the font has no glyph query to measure its capitals");
+  constexpr float height = 100.0f;
+  nk_user_font_glyph glyph{};
+  font.query(font.userdata, height, &glyph, letter, 0);
+  if (!(glyph.height > 0.0f))
+    utils::error{}("visage world UI: the font has no glyph U+{:04X} to measure its capitals", uint32_t(letter));
+  return (glyph.offset.y + glyph.height * .5f) / height;
+}
+
 struct world_ui_batch::impl {
   struct window_origin {
     float x;
@@ -67,7 +77,10 @@ struct world_ui_batch::impl {
   };
 
   world_ui_options options;
+  // Шрифт face размера px лежит в fonts[face * stride + px]; нулевой размер не используется.
   std::vector<nk_user_font> fonts;
+  std::vector<float> cap_centres;
+  size_t stride = 0;
   nk_allocator allocator{};
   nk_context context{};
   nk_buffer draw_commands{};
@@ -82,14 +95,25 @@ struct world_ui_batch::impl {
   float next_x = 0.0f;
   bool open = false;
 
-  impl(const nk_user_font& font, const world_ui_options requested) : options(requested) {
+  impl(const std::span<const world_ui_face> faces, const world_ui_options requested) : options(requested) {
     if (options.max_font_px < 1 || options.default_font_px < 1 || options.default_font_px > options.max_font_px)
       utils::error{}("visage world UI: font sizes 1..{} must contain the default size {}", options.max_font_px,
                      options.default_font_px);
-    if (font.width == nullptr)
-      utils::error{}("visage world UI: the base font has no width callback");
-    fonts.assign(size_t(options.max_font_px) + 1, font);
-    for (size_t px = 1; px < fonts.size(); ++px) fonts[px].height = float(px);
+    if (faces.empty()) utils::error{}("visage world UI: no fonts");
+    stride = size_t(options.max_font_px) + 1;
+    fonts.reserve(faces.size() * stride);
+    for (size_t face = 0; face < faces.size(); ++face) {
+      const auto& source = faces[face];
+      if (source.font == nullptr || source.font->width == nullptr)
+        utils::error{}("visage world UI: font {} of {} has no width callback", face, faces.size());
+      if (!(source.cap_centre >= 0.0f && source.cap_centre <= 1.0f))
+        utils::error{}("visage world UI: font {} cap centre {} is outside [0, 1]", face, source.cap_centre);
+      for (size_t px = 0; px < stride; ++px) {
+        fonts.push_back(*source.font);
+        fonts.back().height = float(px);
+      }
+      cap_centres.push_back(source.cap_centre);
+    }
     allocator.alloc = &nk_allocate;
     allocator.free = &nk_release;
     if (!nk_init(&context, &allocator, &fonts[size_t(options.default_font_px)]))
@@ -145,25 +169,32 @@ void world_ui_canvas::disc(const glm::vec2 centre, const float radius_px, const 
 }
 
 void world_ui_canvas::text(const ui_rect area, const std::string_view value, const int preferred_px,
-                           const nk_color paint, const text_align where, const float padding_px) const {
+                           const nk_color paint, const text_align where, const float padding_px,
+                           const uint32_t face) const {
   if (value.empty()) return;
   auto cell = pixels(area);
   cell.x += padding_px;
   cell.w -= 2 * padding_px;
   if (cell.w <= 2 || cell.h <= 4) return;
-  const auto& base = batch_->font(std::clamp(preferred_px, 1, batch_->max_font_px()));
+  const auto& base = batch_->font(std::clamp(preferred_px, 1, batch_->max_font_px()), face);
   const int count = int(value.size());
   const float width_at_base = base.width(base.userdata, base.height, value.data(), count);
   // Запас под выносы глифов и целочисленные координаты команд Nuklear.
   const float scale = std::min({1.0f, (cell.h - 3) / base.height, (cell.w - 2) / std::max(1.0f, width_at_base)});
-  const auto& font = batch_->font(std::max(1, int(base.height * scale)));
+  const auto& font = batch_->font(std::max(1, int(base.height * scale)), face);
   const float text_width = font.width(font.userdata, font.height, value.data(), count);
   if (where == text_align::centre) cell.x += std::max(0.0f, (cell.w - text_width) * .5f);
   if (where == text_align::right) cell.x += std::max(0.0f, cell.w - text_width - 2);
   cell.w = std::ceil(text_width) + 1;
-  cell.y += cell.h * .5f - font.height * batch_->cap_centre();
+  cell.y += cell.h * .5f - font.height * batch_->cap_centre(face);
   cell.h = font.height;
   nk_draw_text(commands_, cell, value.data(), count, &font, nk_rgba(0, 0, 0, 0), paint);
+}
+
+float world_ui_canvas::text_width(const std::string_view value, const int px, const uint32_t face) const {
+  if (value.empty()) return 0.0f;
+  const auto& font = batch_->font(std::clamp(px, 1, batch_->max_font_px()), face);
+  return font.width(font.userdata, font.height, value.data(), int(value.size()));
 }
 
 void world_ui_canvas::image(const ui_rect area, const uint32_t texture_id, const nk_color tint) const {
@@ -172,7 +203,10 @@ void world_ui_canvas::image(const ui_rect area, const uint32_t texture_id, const
 }
 
 world_ui_batch::world_ui_batch(const nk_user_font& font, const world_ui_options options)
-  : state_(std::make_unique<impl>(font, options)) {}
+  : state_(std::make_unique<impl>(std::span<const world_ui_face>({world_ui_face{&font, options.cap_centre}}), options)) {}
+
+world_ui_batch::world_ui_batch(const std::span<const world_ui_face> faces, const world_ui_options options)
+  : state_(std::make_unique<impl>(faces, options)) {}
 
 world_ui_batch::~world_ui_batch() noexcept = default;
 world_ui_batch::world_ui_batch(world_ui_batch&&) noexcept = default;
@@ -287,14 +321,23 @@ void world_ui_batch::convert(const uint32_t viewport_width, const uint32_t viewp
 
 nk_context& world_ui_batch::context() noexcept { return state_->context; }
 
-const nk_user_font& world_ui_batch::font(const int px) const {
+const nk_user_font& world_ui_batch::font(const int px, const uint32_t face) const {
   if (px < 1 || px > state_->options.max_font_px)
     utils::error{}("visage world UI: font size {} px is outside 1..{}", px, state_->options.max_font_px);
-  return state_->fonts[size_t(px)];
+  if (face >= state_->cap_centres.size())
+    utils::error{}("visage world UI: font {} is outside {} fonts", face, state_->cap_centres.size());
+  return state_->fonts[face * state_->stride + size_t(px)];
 }
 
 int world_ui_batch::max_font_px() const noexcept { return state_->options.max_font_px; }
-float world_ui_batch::cap_centre() const noexcept { return state_->options.cap_centre; }
+
+float world_ui_batch::cap_centre(const uint32_t face) const {
+  if (face >= state_->cap_centres.size())
+    utils::error{}("visage world UI: font {} is outside {} fonts", face, state_->cap_centres.size());
+  return state_->cap_centres[face];
+}
+
+uint32_t world_ui_batch::face_count() const noexcept { return uint32_t(state_->cap_centres.size()); }
 size_t world_ui_batch::window_count() const noexcept { return state_->origins.size(); }
 
 std::span<const world_ui_vertex> world_ui_batch::vertices() const noexcept { return state_->vertices; }

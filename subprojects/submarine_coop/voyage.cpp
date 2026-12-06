@@ -65,9 +65,10 @@ interior::cabin_motion cabin_sample(const hull_state& before, const hull_state& 
   };
 }
 
-voyage::voyage(const jolt_runtime& physics, gn09_next::runtime& world, const uint64_t seed, const launch_site& start,
-               const chunks::chunk_window window, std::optional<outpost_dock> dock)
+voyage::voyage(const jolt_runtime& physics, gn09_next::runtime& world, interior::screen_scripts& screens, const uint64_t seed,
+               const launch_site& start, const chunks::chunk_window window, std::optional<outpost_dock> dock)
     : boat(physics, world, seed, start, window), room(physics, cabin_sample(boat.hull(), boat.hull()), cargo_friction),
+      desk(screens), screens_(&screens),
       beacon_(dock ? dock->beacon : chunks::absolute_position(start.position, chunk_span) + glm::dvec3(6, 3, 8)),
       dock_(std::move(dock)) {}
 
@@ -156,7 +157,7 @@ interior::actor_input voyage_replay::next(const voyage& trip) {
   const auto& state = trip.room.state();
   const auto& hands = trip.desk.hands();
   const auto tick = trip.boat.hull().tick;
-  const auto preview_course = layout::sonar_plan.point({.77f, .38f});
+  const auto preview_course = layout::console().sonar_plan.point({.77f, .38f});
   static const std::array<glm::vec2, 3> path{{{1.10f, 0}, {1.10f, -.91f}, {2.20f, -.93f}}};
   if (waypoint_ < path.size()) {
     const auto destination = path[waypoint_];
@@ -164,16 +165,16 @@ interior::actor_input voyage_replay::next(const voyage& trip) {
     return walk_to(state, destination);
   }
   if (cut_tick_ != 0) {
-    if (tick == cut_tick_ + 45) return point_at(hands, layout::sonar_plan.point({.61f, .43f}));
-    if (tick == cut_tick_ + 48) return point_at(hands, layout::sonar_profile.point({.53f, .56f}));
-    if (tick == cut_tick_ + 90 || tick == cut_tick_ + 235) return point_at(hands, layout::sonar_switch.centre());
-    if (tick == cut_tick_ + 330) return point_at(hands, layout::forward_scope.centre());
+    if (tick == cut_tick_ + 45) return point_at(hands, layout::console().sonar_plan.point({.61f, .43f}));
+    if (tick == cut_tick_ + 48) return point_at(hands, layout::console().sonar_profile.point({.53f, .56f}));
+    if (tick == cut_tick_ + 90 || tick == cut_tick_ + 235) return point_at(hands, layout::console().sonar_switch.centre());
+    if (tick == cut_tick_ + 330) return point_at(hands, layout::console().forward_scope.centre());
     if (tick == cut_tick_ + 360) return point_at(hands, layout::optic_light.centre());
     if (tick == cut_tick_ + 525) return {.optic_back = true};
-    if (tick == cut_tick_ + 545) return point_at(hands, layout::auto_switch.centre());
-    if (tick == cut_tick_ + 548) return point_at(hands, layout::cruise.centre());
-    if (tick == cut_tick_ + 550) return point_at(hands, layout::sonar_plan.point({.29f, .42f}));
-    if (tick == cut_tick_ + 552) return point_at(hands, layout::sonar_profile.point({.45f, .38f}));
+    if (tick == cut_tick_ + 545) return point_at(hands, layout::console().auto_switch.centre());
+    if (tick == cut_tick_ + 548) return point_at(hands, layout::console().cruise.centre());
+    if (tick == cut_tick_ + 550) return point_at(hands, layout::console().sonar_plan.point({.29f, .42f}));
+    if (tick == cut_tick_ + 552) return point_at(hands, layout::console().sonar_profile.point({.45f, .38f}));
     if (tick == cut_tick_ + 52 || tick == cut_tick_ + 98 || tick == cut_tick_ + 243 || tick == cut_tick_ + 555)
       return {.cursor_delta = preview_course - hands.cursor};
     return {};
@@ -185,13 +186,13 @@ interior::actor_input voyage_replay::next(const voyage& trip) {
   if (start_tick_ == 0) {
     start_tick_ = tick;
     start_position_ = state.motion.position;
-    const auto throttle = glm::vec2(layout::thrust.x + layout::thrust.w * .997f, layout::thrust.centre().y);
+    const auto throttle = glm::vec2(layout::console().thrust.x + layout::console().thrust.w * .997f, layout::console().thrust.centre().y);
     return point_at(hands, throttle);
   }
   if (tick == start_tick_ + 1) return {.cursor_delta = preview_course - hands.cursor};
   if (glm::distance(state.motion.position, start_position_) < 26.0 && tick - start_tick_ < 480) return {};
   cut_tick_ = tick;
-  return point_at(hands, layout::reset_thrust.centre());
+  return point_at(hands, layout::console().reset_thrust.centre());
 }
 
 interior::actor_input docking_replay::next(const voyage& trip) {
@@ -243,12 +244,12 @@ interior::actor_input docking_replay::next(const voyage& trip) {
   }
   if (state.crew.focused == station_id::none)
     return look_at(state, station_surface(station_id::captain).point(glm::vec2(.5f)), true);
-  if (state.ship.airlock.docking->status == dock_status::ready) return point_at(hands, layout::dock.centre());
+  if (state.ship.airlock.docking->status == dock_status::ready) return point_at(hands, layout::console().dock.centre());
   if (trip.boat.capturing()) return {};
-  if (!state.ship.sonar.destination()) return point_at(hands, layout::port_mark.centre());
-  if (!state.ship.helm.automatic()) return point_at(hands, layout::auto_switch.centre());
+  if (!state.ship.sonar.destination()) return point_at(hands, layout::console().port_mark.centre());
+  if (!state.ship.helm.automatic()) return point_at(hands, layout::console().auto_switch.centre());
   if (state.ship.helm.target_position != *state.ship.sonar.destination() && state.ship.helm.mode != helm_mode::cruising)
-    return point_at(hands, layout::cruise.centre());
+    return point_at(hands, layout::console().cruise.centre());
   return {};
 }
 
