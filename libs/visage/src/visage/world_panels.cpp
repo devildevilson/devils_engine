@@ -1,6 +1,8 @@
 #include "world_panels.h"
 
 #include <algorithm>
+#include <cmath>
+#include <iterator>
 
 #include "devils_engine/bindings/critical_error.h"
 #include "devils_engine/bindings/nuklear_bindings.h"
@@ -15,7 +17,11 @@ namespace {
 
 nk_color panel_colour(const sol::object& value) {
   if (value.get_type() == sol::type::number) {
-    const auto rgb = uint32_t(value.as<double>());
+    const double number = value.as<double>();
+    // Отрицательное, дробное или большее 0xffffff число в uint32_t не переводится (или переводится с потерей).
+    if (!(number >= 0 && number <= 0xffffff && number == std::floor(number)))
+      utils::error{}("visage world panels: colour {} is not an integer 0xRRGGBB", number);
+    const auto rgb = uint32_t(number);
     return nk_rgb((rgb >> 16) & 0xff, (rgb >> 8) & 0xff, rgb & 0xff);
   }
   if (value.get_type() == sol::type::table) {
@@ -28,8 +34,93 @@ nk_color panel_colour(const sol::object& value) {
   utils::error{}("visage world panels: a colour must be 0xRRGGBB or {{r, g, b, a}}");
 }
 
-int module_write_refused(lua_State* L) {
-  return luaL_error(L, "visage world panels: a required module is read-only (tried to set '%s')", luaL_tolstring(L, 2, nullptr));
+// ТАБЛИЦА ТОЛЬКО ДЛЯ ЧТЕНИЯ — userdata с исходной таблицей в user value: rawset и setmetatable к ней неприменимы, а
+// метатаблица закрыта (__metatable). Вложенная таблица при чтении отдаётся такой же обёрткой; обёртки кэшируются по
+// исходной таблице (слабые ключи), поэтому одна таблица — одна обёртка и сравнение == работает.
+constexpr const char* read_only_meta = "devils_engine.visage.read_only";
+constexpr const char* read_only_cache = "devils_engine.visage.read_only_cache";
+
+void push_read_only(lua_State* L, int index);
+
+int read_only_refused(lua_State* L) {
+  return luaL_error(L, "visage world panels: a shared table is read-only (tried to set '%s')", luaL_tolstring(L, 2, nullptr));
+}
+
+int read_only_index(lua_State* L) {
+  lua_getiuservalue(L, 1, 1);
+  lua_pushvalue(L, 2);
+  lua_gettable(L, -2);
+  push_read_only(L, -1);
+  return 1;
+}
+
+int read_only_len(lua_State* L) {
+  lua_getiuservalue(L, 1, 1);
+  lua_len(L, -1);
+  return 1;
+}
+
+int read_only_next(lua_State* L) {
+  lua_settop(L, 2);
+  lua_getiuservalue(L, 1, 1);
+  lua_pushvalue(L, 2);
+  if (lua_next(L, -2) == 0) return 0;
+  push_read_only(L, -1);
+  lua_remove(L, -2);
+  return 2;
+}
+
+// Вызываемая таблица (например, nk.button с __call) вызывается как исходная; результаты не оборачиваются, как и у
+// любой функции.
+int read_only_call(lua_State* L) {
+  const int count = lua_gettop(L);
+  lua_getiuservalue(L, 1, 1);
+  lua_replace(L, 1);
+  lua_call(L, count - 1, LUA_MULTRET);
+  return lua_gettop(L);
+}
+
+int read_only_pairs(lua_State* L) {
+  lua_pushcfunction(L, &read_only_next);
+  lua_pushvalue(L, 1);
+  lua_pushnil(L);
+  return 3;
+}
+
+void push_read_only(lua_State* L, int index) {
+  index = lua_absindex(L, index);
+  if (lua_type(L, index) != LUA_TTABLE) {
+    lua_pushvalue(L, index);
+    return;
+  }
+  if (luaL_getsubtable(L, LUA_REGISTRYINDEX, read_only_cache) == 0) {
+    lua_createtable(L, 0, 1);
+    lua_pushliteral(L, "k");
+    lua_setfield(L, -2, "__mode");
+    lua_setmetatable(L, -2);
+  }
+  lua_pushvalue(L, index);
+  if (lua_rawget(L, -2) == LUA_TUSERDATA) {
+    lua_remove(L, -2);
+    return;
+  }
+  lua_pop(L, 1);
+  lua_newuserdatauv(L, 0, 1);
+  lua_pushvalue(L, index);
+  lua_setiuservalue(L, -2, 1);
+  if (luaL_newmetatable(L, read_only_meta) != 0) {
+    const luaL_Reg methods[] = {{"__index", &read_only_index}, {"__newindex", &read_only_refused},
+                                {"__len", &read_only_len}, {"__pairs", &read_only_pairs}, {"__call", &read_only_call},
+                                {nullptr, nullptr}};
+    luaL_setfuncs(L, methods, 0);
+    lua_pushboolean(L, 0);
+    lua_setfield(L, -2, "__metatable");
+  }
+  lua_setmetatable(L, -2);
+  lua_pushvalue(L, index);
+  lua_pushvalue(L, -2);
+  lua_rawset(L, -4);
+  lua_remove(L, -2);
 }
 
 sol::object run_chunk(sol::state& lua, sol::environment& env, const std::string_view chunk_name, const std::string_view text,
@@ -57,11 +148,14 @@ world_panels::world_panels(system& shared, const std::span<const world_ui_face> 
   nk.set_function("text_width", &world_panels::lua_text_width, this);
   nk.set_function("font_count", &world_panels::lua_font_count, this);
   env_.set_function("require", &world_panels::lua_require, this);
+  // Скрипты видят общее окружение только через обёртку для чтения (см. script_env).
+  shared_env_ = read_only(env_);
 }
 
 world_panels::~world_panels() noexcept {
   scripts_.clear();
   modules_.clear();
+  shared_env_ = sol::object();
   nk_.reset();
   env_ = sol::environment();
 }
@@ -93,19 +187,30 @@ sol::object world_panels::lua_require(const std::string_view id) {
   if (returned.get_type() != sol::type::table)
     utils::error{}("visage world panels: module '{}' ({}) must return a table, got '{}'", id, chunk_name,
                    sol::type_name(lua.lua_state(), returned.get_type()));
-  sol::table locked = lua.create_table();
-  locked[sol::meta_function::new_index] = &module_write_refused;
-  locked[sol::meta_function::index] = returned;
-  sol::table front = lua.create_table();
-  front[sol::metatable_key] = locked;
-  modules_[index].value = front;
-  return front;
+  modules_[index].value = read_only(returned);
+  return modules_[index].value;
+}
+
+sol::object world_panels::read_only(const sol::object& value) {
+  lua_State* L = shared_.script_state().lua_state();
+  sol::stack::push(L, value);
+  push_read_only(L, -1);
+  sol::object result(L, -1);
+  lua_pop(L, 2);
+  return result;
 }
 
 world_panels::script_id world_panels::load(const std::string_view chunk_name, const std::string_view text) {
   auto& lua = shared_.script_state();
-  sol::environment env(lua, sol::create, env_);
-  const sol::object returned = run_chunk(lua, env, chunk_name, text, "script");
+  sol::environment env(lua, sol::create);
+  sol::table fallback = lua.create_table();
+  fallback[sol::meta_function::index] = shared_env_;
+  env[sol::metatable_key] = fallback;
+  // Верхний уровень скрипта (и модулей, которые он берёт require) — под тем же бюджетом, что и draw.
+  const sol::object returned = [&] {
+    const system::call_scope scope(shared_, settings_.budget, chunk_name);
+    return run_chunk(lua, env, chunk_name, text, "script");
+  }();
   sol::object draw = returned;
   if (returned.get_type() == sol::type::table) draw = returned.as<sol::table>().raw_get<sol::object>("draw");
   if (draw.get_type() != sol::type::function)
@@ -175,6 +280,9 @@ bool world_panels::close(const script_id id, sol::protected_function_result& res
 
 void world_panels::lua_push_font(const uint32_t face, const int px) {
   if (!window_open_) utils::error{}("visage world panels: nk.push_font outside a panel window");
+  const auto& fonts = batch_.context().stacks.fonts;
+  if (fonts.head >= int(std::size(fonts.elements)))
+    utils::error{}("visage world panel '{}': nk.push_font past the Nuklear font stack of {}", window_, std::size(fonts.elements));
   nk_style_push_font(&batch_.context(), &batch_.font(std::clamp(px, 1, batch_.max_font_px()), face));
   ++pushed_fonts_;
 }

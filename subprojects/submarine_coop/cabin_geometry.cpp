@@ -71,7 +71,10 @@ std::optional<installed<equipment_shape>> equipment;
 
 bool finite(const std::array<float, 3>& v) { return std::isfinite(v[0]) && std::isfinite(v[1]) && std::isfinite(v[2]); }
 
-fixture fixture_of(const fixture_document& doc, const std::string_view source, const std::string& what) {
+// ceiling (hidden in the overview) only belongs to the fixtures; elsewhere the field would be read by nobody.
+fixture fixture_of(const fixture_document& doc, const std::string_view source, const std::string& what,
+                   const bool ceiling_allowed = false) {
+  if (doc.ceiling && !ceiling_allowed) error{}("{}: {} sets ceiling, which only fixtures have", source, what);
   if (!finite(doc.centre) || !finite(doc.half) || !(doc.half[0] > 0 && doc.half[1] > 0 && doc.half[2] > 0))
     error{}("{}: {} needs a finite centre and positive half sizes, got half ({}, {}, {})", source, what, doc.half[0],
             doc.half[1], doc.half[2]);
@@ -80,9 +83,11 @@ fixture fixture_of(const fixture_document& doc, const std::string_view source, c
           doc.ceiling.value_or(false)};
 }
 
-std::vector<fixture> list_of(const std::vector<fixture_document>& docs, const std::string_view source, const std::string_view name) {
+std::vector<fixture> list_of(const std::vector<fixture_document>& docs, const std::string_view source, const std::string_view name,
+                             const bool ceiling_allowed = false) {
   std::vector<fixture> result;
-  for (size_t i = 0; i < docs.size(); ++i) result.push_back(fixture_of(docs[i], source, std::format("{} {}", name, i + 1)));
+  for (size_t i = 0; i < docs.size(); ++i)
+    result.push_back(fixture_of(docs[i], source, std::format("{} {}", name, i + 1), ceiling_allowed));
   return result;
 }
 
@@ -99,7 +104,7 @@ room_shape parse_room(const std::string_view text, const std::string_view source
   sol::state lua;
   const auto doc = devils_engine::bindings::from_lua<room_document>(devils_engine::bindings::tavl_to_lua(lua, text));
   room_shape result;
-  result.fixtures = list_of(doc.fixtures, source, "fixture");
+  result.fixtures = list_of(doc.fixtures, source, "fixture", true);
   result.lamps = list_of(doc.lamps, source, "lamp");
   result.trim = list_of(doc.trim, source, "trim");
   result.seams = list_of(doc.seams, source, "seam");
@@ -151,7 +156,10 @@ std::vector<equipment_part> parts_of(const std::vector<part_document>& docs, con
     if (doc.block || doc.pin) {
       if (!doc.thickness || !(*doc.thickness > 0)) error{}("{}: {} needs a positive thickness", source, what);
       part.thickness = *doc.thickness;
+    } else if (doc.thickness) {
+      error{}("{}: {} is a wire, which has no thickness", source, what);
     }
+    if (doc.radius && !doc.pin) error{}("{}: {} sets radius, which only a pin has", source, what);
     if (doc.block) {
       part.kind = part_kind::block;
       part.area = rect_of(*doc.block, source, what);

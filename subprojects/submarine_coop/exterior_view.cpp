@@ -49,7 +49,6 @@ chunks::controlled_view chase_camera::frame(const devils_engine::playground::cam
   chunks::rebase(view.eye, chunk_span);
   view.yaw = std::atan2(direction.z, direction.x);
   view.pitch = std::asin(std::clamp(direction.y, -1.0f, 1.0f));
-  view.stream_centre = state.position.key;
   if (!stats.launched) {
     view.status = std::format("Preparing launch | {} chunks, {} colliders", stats.resident, stats.static_bodies);
   } else {

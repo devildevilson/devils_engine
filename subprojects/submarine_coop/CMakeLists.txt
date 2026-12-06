@@ -2,7 +2,8 @@ add_library(submarine_coop_jolt STATIC jolt_runtime.cpp)
 target_link_libraries(submarine_coop_jolt PRIVATE Jolt::Jolt devils_engine::options devils_engine::utils)
 
 add_library(submarine_coop_simulation STATIC simulation.cpp)
-target_link_libraries(submarine_coop_simulation PUBLIC gn09_world glm::glm submarine_coop_jolt
+# simulation.h exposes the chunk streamer's types (devils_engine/playground/chunk_streaming.h).
+target_link_libraries(submarine_coop_simulation PUBLIC gn09_world devils_engine::playground_streaming glm::glm submarine_coop_jolt
   PRIVATE Jolt::Jolt devils_engine::options devils_engine::utils)
 
 add_library(submarine_coop_exterior_view STATIC exterior_view.cpp)
@@ -20,7 +21,7 @@ add_library(submarine_coop_cabin STATIC cabin_resources.cpp)
 target_link_libraries(submarine_coop_cabin PUBLIC submarine_coop_interior_model PRIVATE devils_engine::playground_resources)
 target_compile_definitions(submarine_coop_cabin PUBLIC SUBMARINE_CABIN_RESOURCES="${CMAKE_CURRENT_SOURCE_DIR}/resources/cabin")
 
-# The Lua panels of the posts (visage::world_panels) and the stand's local crew that draws them offscreen.
+# The Lua panels of the posts (visage::world_panels).
 add_library(submarine_coop_panels STATIC cabin_panels.cpp)
 target_link_libraries(submarine_coop_panels PUBLIC submarine_coop_cabin devils_engine::visage
   PRIVATE devils_engine::bindings_base devils_engine::utils)
@@ -33,7 +34,8 @@ target_link_libraries(submarine_coop_interior_view PUBLIC submarine_coop_panels 
 target_include_directories(submarine_coop_interior_view PRIVATE "${nuklear_SOURCE_DIR}")
 
 add_library(submarine_coop_voyage_model STATIC voyage.cpp)
-target_link_libraries(submarine_coop_voyage_model PUBLIC submarine_coop_simulation submarine_coop_cabin)
+target_link_libraries(submarine_coop_voyage_model PUBLIC submarine_coop_simulation submarine_coop_interior_model
+  submarine_coop_cabin)
 
 # The single game binary: the GN09 world, the boat and its cabin.
 add_executable(submarine_coop main.cpp)

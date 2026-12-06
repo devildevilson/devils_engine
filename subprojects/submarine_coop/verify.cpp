@@ -31,8 +31,8 @@ public:
   }
 
   void follow_hull() {
-    if (window_.centre != boat_.stream_centre()) {
-      window_.centre = boat_.stream_centre();
+    if (const auto centre = boat_.move_window(); window_.centre != centre) {
+      window_.centre = centre;
       streamer_.set_window(window_);
       wait_for_window();
     }
@@ -166,16 +166,11 @@ void verify_turning_frame() {
 }
 
 int main() {
-  try {
-    using namespace submarine_coop;
-    gn09_next::runtime world;
-    const jolt_runtime physics;
-    const auto start = starting_site(world, seed);
-    verify_streaming_and_seam(physics, world, start);
-    verify_turning_frame();
-    return 0;
-  } catch (const std::exception& error) {
-    std::cerr << error.what() << '\n';
-    return 1;
-  }
+  using namespace submarine_coop;
+  gn09_next::runtime world;
+  const jolt_runtime physics;
+  const auto start = starting_site(world, seed);
+  verify_streaming_and_seam(physics, world, start);
+  verify_turning_frame();
+  return 0;
 }

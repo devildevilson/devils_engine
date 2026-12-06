@@ -32,7 +32,7 @@ struct room_shape {
   std::vector<fixture> fixtures; // Collide in the cabin world.
   std::vector<fixture> lamps; // Only seen; hidden in the overview with the ceiling.
   std::vector<fixture> trim; // Only seen.
-  std::vector<fixture> seams; // Floor seams of the stand.
+  std::vector<fixture> seams; // Floor seams, only seen.
   airlock_shape airlock;
 };
 

@@ -1,6 +1,5 @@
 #include "interior_scene.h"
 
-#include <glm/ext/matrix_transform.hpp>
 
 #include "interior_models.h"
 
@@ -55,7 +54,7 @@ static void illuminate_optics(vertices& mesh, const cabin_state& state) {
   }
 }
 
-cabin_mesh::cabin_mesh(const bool floor_seams)
+cabin_mesh::cabin_mesh()
   : cargo_mesh_(pv::make_box(fp(cargo_half_extent()))),
     cargo_band_(pv::make_box({.034f, .362f, .362f})),
     actor_mesh_(pv::make_round({phy::primitive::capsule, {.275f, .57f, .275f}, 0})) {
@@ -73,9 +72,7 @@ cabin_mesh::cabin_mesh(const bool floor_seams)
   for (const auto& item : air.station_frame) paint(station_frame_, item);
   for (const auto& item : room.lamps) paint(overhead_, item);
   for (const auto& item : room.trim) paint(shell_, item);
-  if (floor_seams) {
-    for (const auto& item : room.seams) paint(shell_, item);
-  }
+  for (const auto& item : room.seams) paint(shell_, item);
 
   for (const auto& face : stations()) {
     if (face.id == station_id::rail || face.id == station_id::breaker || face.id == station_id::optics) continue;
@@ -97,11 +94,13 @@ const vertices& cabin_mesh::update(const cabin_state& state, const operator_stat
     painted_box(frame_, hatch.centre + slide, hatch.half, hatch.paint);
     painted_box(frame_, hatch.centre + slide + handle.centre, handle.half, handle.paint);
   }
-  const phy::transform cargo{fp(state.cargo_centre), fp(state.cargo_rotation)};
-  pv::append(frame_, cargo_mesh_, cargo, 0xc9964d);
-  for (const float x : {-.20f, .20f}) {
-    const auto offset = cargo.rotation * JPH::Vec3(x, 0, 0);
-    pv::append(frame_, cargo_band_, {cargo.position + offset, cargo.rotation}, 0x584334);
+  if (state.cargo_aboard) {
+    const phy::transform cargo{fp(state.cargo_centre), fp(state.cargo_rotation)};
+    pv::append(frame_, cargo_mesh_, cargo, 0xc9964d);
+    for (const float x : {-.20f, .20f}) {
+      const auto offset = cargo.rotation * JPH::Vec3(x, 0, 0);
+      pv::append(frame_, cargo_band_, {cargo.position + offset, cargo.rotation}, 0x584334);
+    }
   }
   draw_equipment(frame_, state, hands, overview);
   if (overview && crew.aboard) {
@@ -132,17 +131,14 @@ glm::vec3 station_camera::direction(const bool overview) const {
   return glm::normalize((overview ? glm::vec3(.1f, .45f, 0) : target_) - eye(overview));
 }
 
-glm::mat4 station_camera::view(const cabin_state& state, const bool overview, const float dt, const float aspect) {
-  const glm::vec3 up{0, 1, 0};
-  if (overview) {
-    return glm::lookAtRH(overview_eye, glm::vec3(.1f, .45f, 0), up);
-  }
+void station_camera::update(const cabin_state& state, const bool overview, const float dt, const float aspect) {
+  if (overview) return;
   const auto& crew = state.crew;
   if (crew.remote) {
     const auto optic = remote_view(state.ship.optics);
     eye_ = optic.eye;
     target_ = optic.eye + optic.direction;
-    return glm::lookAtRH(eye_, target_, up);
+    return;
   }
   if (crew.focused == station_id::none || crew.focused == station_id::rail) {
     eye_ = crew.eye;
@@ -160,7 +156,6 @@ glm::mat4 station_camera::view(const cabin_state& state, const bool overview, co
     eye_ = glm::mix(eye_, centre + face.normal() * range, blend);
     target_ = glm::mix(target_, centre, blend);
   }
-  return glm::lookAtRH(eye_, target_, up);
 }
 
 

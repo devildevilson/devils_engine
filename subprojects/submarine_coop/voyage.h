@@ -18,7 +18,6 @@ struct outpost_dock {
   launch_site mate;
   glm::dvec3 approach;
   glm::dvec3 beacon;
-  glm::ivec2 sector;
 };
 
 std::optional<outpost_dock> local_outpost(gn09_next::runtime&, uint64_t seed);

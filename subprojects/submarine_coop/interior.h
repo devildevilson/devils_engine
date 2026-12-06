@@ -47,7 +47,7 @@ struct cabin_state {
   crew_state crew;
   glm::vec3 cargo_centre{0};
   glm::quat cargo_rotation{1, 0, 0, 0};
-  glm::vec3 cargo_velocity{0};
+  bool cargo_aboard = true; // A crate that fell out of the cabin past cargo_lost_radius is gone.
   cabin_motion motion;
 
   helm command() const { return steer(ship, motion); }
@@ -57,11 +57,11 @@ glm::vec3 cargo_half_extent();
 
 class cabin {
 public:
-  explicit cabin(const jolt_runtime&, const cabin_motion& initial = {}, float cargo_friction = .62f);
+  cabin(const jolt_runtime&, const cabin_motion& initial, float cargo_friction);
   ~cabin();
 
   // Commands come from the console of the crew member and are checked here against the reachable post.
-  void step(const actor_input& input, std::span<const command> commands = {}, const cabin_motion& motion = {});
+  void step(const actor_input& input, std::span<const command> commands, const cabin_motion& motion);
   // Valid commands of the last step that the owner of the hull carries out, such as the docking clamp.
   std::span<const command> outside() const noexcept;
   void show_dock(dock_panel);

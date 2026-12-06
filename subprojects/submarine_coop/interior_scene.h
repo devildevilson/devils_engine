@@ -18,7 +18,7 @@ surface optic_glass(const optic_pose&);
 
 class cabin_mesh {
 public:
-  explicit cabin_mesh(bool floor_seams = false);
+  cabin_mesh();
   const vertices& update(const cabin_state&, const operator_state&, bool overview);
   const vertices& flange() const { return flange_; }
   const vertices& station_frame() const { return station_frame_; }
@@ -40,7 +40,8 @@ class station_camera {
 public:
   glm::vec3 eye(bool overview) const;
   glm::vec3 direction(bool overview) const;
-  glm::mat4 view(const cabin_state&, bool overview, float dt, float aspect);
+  // Moves the eye towards the crew member's view or the focused post; the overview eye is fixed.
+  void update(const cabin_state&, bool overview, float dt, float aspect);
 
 private:
   inline static const glm::vec3 overview_eye{-4.2f, 7.6f, 5.6f};

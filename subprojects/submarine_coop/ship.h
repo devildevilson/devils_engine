@@ -28,7 +28,7 @@ struct cabin_motion {
   glm::vec3 angular_velocity{0};
   glm::vec3 angular_delta_velocity{0};
   glm::vec3 hull_centre{0};
-  bool preview_contacts = true;
+  bool preview_contacts = true; // The placeholder radio contacts (preview_contacts()); the game turns them off.
 
   glm::vec3 frame_delta(glm::vec3 point, glm::vec3 relative_velocity) const;
 };
@@ -38,7 +38,8 @@ struct navigation_mark {
   std::string_view name;
 };
 
-// Contacts of the interior stand, where no world is attached.
+// Placeholder radio contacts until the world has signal sources: the screens check draws and selects them, the game
+// runs without (cabin_motion::preview_contacts = false), so its radio shows NO SIGNAL.
 struct preview_contact {
   std::string_view name;
   glm::dvec3 position;

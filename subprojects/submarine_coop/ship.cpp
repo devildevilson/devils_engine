@@ -70,6 +70,12 @@ constexpr std::array<std::pair<station_id, std::string_view>, 9> station_names{{
   {station_id::optics, "optics"}, {station_id::engineering, "engineering"}, {station_id::airlock, "airlock"}}};
 
 using enum verb_argument;
+// Index ranges of the verbs: the sizes of the equipment they address.
+constexpr auto breaker_modules = uint32_t(std::tuple_size_v<decltype(breaker_box::condition)>);
+constexpr auto locker_slots = uint32_t(std::tuple_size_v<decltype(locker_system::stock)>);
+constexpr auto optic_devices = uint32_t(std::tuple_size_v<decltype(optics_system::light)>);
+static_assert(std::tuple_size_v<decltype(crew_state::pockets)> == locker_slots);
+static_assert(std::tuple_size_v<decltype(optics_system::aim)> == optic_devices);
 // Indexed by verb. Index ranges follow the equipment of ship_state; apply checks them again.
 const std::array<verb_schema, size_t(verb::set_berth) + 1> verbs{{
   {"heave_to"}, {"set_auto", flag}, {"set_thrust", number, 0, 1}, {"set_vertical", number, 0, 1},
@@ -77,11 +83,11 @@ const std::array<verb_schema, size_t(verb::set_berth) + 1> verbs{{
   {"set_sonar", flag}, {"sonar_scale", index, uint32_t(sonar_ranges.size())}, {"mark_plan", point, 3},
   {"mark_depth", number}, {"take_radio_mark"},
   {"set_engines", flag},
-  {"repair", index, 3}, {"extinguish", index, 3},
-  {"set_status_filter", flag}, {"status_select", index, 3},
+  {"repair", index, breaker_modules}, {"extinguish", index, breaker_modules},
+  {"set_status_filter", flag}, {"status_select", index, breaker_modules},
   {"radio_select", index, uint32_t(contacts.size())}, {"radio_send"},
-  {"locker_select", index, 2}, {"locker_take"}, {"locker_put"},
-  {"optics_open", index, 2}, {"set_optics_light", flag}, {"optics_aim", point, 2}, {"optics_close"},
+  {"locker_select", index, locker_slots}, {"locker_take"}, {"locker_put"},
+  {"optics_open", index, optic_devices}, {"set_optics_light", flag}, {"optics_aim", point, 2}, {"optics_close"},
   {"dock_port"}, {"set_berth", flag},
 }};
 }
@@ -223,7 +229,8 @@ command_result apply(ship_state& ship, crew_state& crew, const command& order, c
       return applied;
     case verb::set_course:
       if (!std::isfinite(value.x)) return refused;
-      helm.course = float(value.x);
+      // Wrapped in double: a finite course past the float range would turn into inf and NaN in the rudder.
+      helm.course = float(std::remainder(value.x, 2 * std::numbers::pi));
       if (helm.mode == helm_mode::cruising) {
         helm.mode = helm_mode::holding;
         helm.target_position = motion.position;

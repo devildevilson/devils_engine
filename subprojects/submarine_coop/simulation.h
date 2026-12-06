@@ -45,7 +45,6 @@ struct physics_stats {
   float clearance_speed = 0.0f; // Speed the currently ready collision allows.
   size_t resident = 0;
   size_t static_bodies = 0;
-  size_t published = 0;
   size_t unloaded = 0;
   uint64_t contact_ticks = 0;
   uint64_t origin_shifts = 0;
@@ -85,7 +84,13 @@ public:
   void leave_outpost();
   void walk_outpost(float forward, float right, float turn_delta, float pitch_delta);
   const std::optional<outpost_walker>& walker() const;
+  // The chunk the collision window should centre on: the hull's, or the walker's in the outpost.
   devils_engine::originator::chunk_key stream_centre() const;
+  // Moves the collision window to stream_centre(), retires the bodies outside it and returns the centre. Call it once
+  // per frame, after the ticks, and give the streamer the same centre: the streamer keeps a chunk present while it
+  // stays inside its own window and never delivers it again, so a window that moved on a tick between frames (and
+  // came back) would leave a hole in the collision.
+  devils_engine::originator::chunk_key move_window();
   // Fraction of the chase-camera motion from the hull towards a desired offset in world axes.
   float camera_fraction(const glm::vec3& offset) const;
   std::optional<glm::dvec3> echo(const glm::vec3& offset) const;

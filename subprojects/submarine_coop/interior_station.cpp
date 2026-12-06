@@ -156,6 +156,15 @@ captain_layout parse_captain(const std::string_view text, const std::string_view
   result.sonar_profile = box("sonar profile", {sonar.profile_x, sonar.top, sonar.width, sonar.width * doc.aspect});
   result.plan_origin = {sonar.plan_origin[0], sonar.plan_origin[1]};
   result.profile_origin = {sonar.profile_origin[0], sonar.profile_origin[1]};
+  if (!(sonar.rim >= 0) || !(sonar.frame_overhang >= 0))
+    error{}("{}: sonar rim {} and frame_overhang {} must not be negative", source, sonar.rim, sonar.frame_overhang);
+  // The openings are where a click lands on the sonar picture (sonar_opening).
+  for (const auto& [name, area] : {std::pair{"sonar plan opening", result.sonar_plan}, std::pair{"sonar profile opening", result.sonar_profile}})
+    box(name, {area.x + sonar.rim, area.y + sonar.rim * doc.aspect, area.w - 2 * sonar.rim, area.h - 2 * sonar.rim * doc.aspect});
+  for (const auto& [name, origin] : {std::pair{"plan_origin", result.plan_origin}, std::pair{"profile_origin", result.profile_origin}}) {
+    if (!(origin.x >= 0 && origin.x <= 1 && origin.y >= 0 && origin.y <= 1))
+      error{}("{}: sonar {} ({}, {}) lies outside its sonar", source, name, origin.x, origin.y);
+  }
   result.sonar_switch = box("sonar switch", from(doc.switches.sonar));
   result.auto_switch = box("autopilot switch", from(doc.switches.autopilot));
   for (size_t i = 0; i < result.range_buttons.size(); ++i)

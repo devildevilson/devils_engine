@@ -12,7 +12,6 @@ struct helm {
   float thrust = 0.0f;
   float rudder = 0.0f;
   float vertical_thrust = 0.0f;
-  bool brake = false;
   bool powered = true;
   bool coast = false;
 };

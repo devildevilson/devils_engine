@@ -89,6 +89,7 @@ inline constexpr rect optic_light{.04f, .80f, .25f, .15f};
 inline constexpr rect optic_back{.76f, .80f, .20f, .15f};
 inline constexpr std::array modules{
   rect{.34f, .18f, .32f, .24f}, rect{.09f, .49f, .35f, .38f}, rect{.55f, .49f, .36f, .38f}};
+static_assert(modules.size() == std::tuple_size_v<decltype(breaker_box::condition)>, "one breaker area per module");
 }
 
 enum class sonar_view { plan, profile };

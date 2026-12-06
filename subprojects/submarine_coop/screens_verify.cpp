@@ -130,9 +130,9 @@ void verify_press_edges(cabin_panels& panels) {
   std::cout << "Presses: one command per press, none for a hold or a slide, a press between frames is latched, presses in a row each count, lagging frames see presses and releases where the ticks saw them\n";
 }
 
-cabin_sources inline_sources(const uint64_t instructions, std::vector<screen_source> screens) {
+cabin_sources inline_sources(const uint64_t instructions, std::vector<screen_source> screens, std::string kit = "return {}") {
   return {{.kit = "screens/kit", .instructions_per_call = instructions, .commands_per_input = 4},
-          {station_id::none, "inline/kit.lua", "return {}"},
+          {station_id::none, "inline/kit.lua", std::move(kit)},
           std::move(screens)};
 }
 
@@ -235,13 +235,25 @@ void verify_failures() {
   const auto faces = headless_faces();
   cabin_state state;
   const auto host = [&](screen_source script) {
-    return std::make_unique<cabin_panels>(faces, panel_options, inline_sources(5000, {std::move(script)}));
+    return std::make_unique<cabin_panels>(faces, panel_options,
+                                          inline_sources(5000, {std::move(script)}, "return {rows = {{h = 1}, {h = 2}}, "
+                                                          "call = setmetatable({}, {__call = function(_, x) return x + 1 end})}"));
+  };
+  const auto status_draw = [&](const std::string_view body) {
+    return critical_message([&] {
+      passer_frame(*host(inline_script(station_id::status, std::format("local kit = require('screens/kit') return function() {} end",
+                                                                       body))),
+                   station_id::status, state);
+    });
   };
   const auto spin_text = critical_message([&] {
     passer_frame(*host(inline_script(station_id::status, "return function() while true do end end")), station_id::status, state);
   });
   expect_contains(spin_text, "instruction budget exceeded", "an endless draw");
   expect_contains(spin_text, "inline/status.lua", "an endless draw");
+  const auto load_spin = critical_message([&] { host(inline_script(station_id::status, "while true do end")); });
+  expect_contains(load_spin, "instruction budget exceeded", "an endless top level");
+  expect_contains(load_spin, "inline/status.lua", "an endless top level");
   expect_contains(critical_message([&] {
                     passer_frame(*host(inline_script(station_id::radio, "return function(view) return view.nothing.at_all end")),
                                  station_id::radio, state);
@@ -258,16 +270,32 @@ void verify_failures() {
                   "cmd is used outside the operator's draw", "a kept cmd");
   expect_contains(critical_message([&] { host(inline_script(station_id::radio, "function draw() end")); }),
                   "must return its draw function", "a script that does not return draw");
-  expect_contains(critical_message([&] {
-                    passer_frame(*host(inline_script(station_id::status,
-                                                     "local kit = require('screens/kit') return function() kit.ink = 0 end")),
-                                 station_id::status, state);
-                  }),
-                  "required module is read-only", "a write into the kit");
+  // Reading through the read-only wrappers works as with tables; a write at any depth is refused.
+  host(inline_script(station_id::status, R"(
+    local kit = require('screens/kit')
+    local sum = 0
+    for i, row in ipairs(kit.rows) do sum = sum + i * row.h end
+    local keys = 0
+    for key in pairs(kit) do keys = keys + 1 end
+    assert(#kit.rows == 2 and sum == 5 and keys == 2 and kit.rows == kit.rows and require('screens/kit') == kit)
+    assert(getmetatable(kit) == false and kit.call(1) == 2)
+    return function() end
+  )"));
+  for (const auto& [body, what] : {std::pair{"kit.ink = 0", "a write into the kit"},
+                                   std::pair{"kit.rows[1].h = 0", "a write into a table of the kit"},
+                                   std::pair{"nk.button = nil", "a write into nk"},
+                                   std::pair{"cabin.degrees = nil", "a write into cabin"},
+                                   std::pair{"cabin.layout().thrust.x = 0", "a write into the console layout"},
+                                   std::pair{"string.rep = nil", "a write into a library"}})
+    expect_contains(status_draw(body), "shared table is read-only", what);
+  expect_contains(status_draw("rawset(kit.rows, 1, 0)"), "table expected", "rawset on a table of the kit");
+  expect_contains(status_draw("setmetatable(kit, nil)"), "table expected", "setmetatable on the kit");
+  expect_contains(status_draw("for i = 1, 9 do nk.push_font(0, 12) end"), "past the Nuklear font stack", "nine fonts pushed");
   expect_contains(critical_message([&] { host(inline_script(station_id::radio, "local kit = require('screens/none')")); }),
                   "require('screens/none'): no such module", "an unknown module");
-  std::cout << "Failures: instruction budget, script error, cmd kept after the operator's draw, a script without "
-               "returned draw, a write into the required kit and an unknown module stop with the script named\n";
+  std::cout << "Failures: instruction budget in a draw and at the top level, script error, cmd kept after the operator's "
+               "draw, a script without returned draw, writes at any depth of the kit, nk, cabin and libraries, an "
+               "unknown module and a font stack overflow stop with the script named\n";
 }
 
 // The shipped screens draw in every state they can show without a script error and stay inside their window.
@@ -438,18 +466,13 @@ void verify_captain_drawing(cabin_panels& panels) {
 } // namespace submarine_coop::interior
 
 int main() {
-  try {
-    using namespace submarine_coop::interior;
-    const auto faces = headless_faces();
-    cabin_panels panels(faces, panel_options, load_cabin(SUBMARINE_CABIN_RESOURCES));
-    verify_press_edges(panels);
-    verify_drawing(panels);
-    verify_captain_drawing(panels);
-    verify_vocabulary();
-    verify_failures();
-    return 0;
-  } catch (const std::exception& error) {
-    std::cerr << error.what() << '\n';
-    return 1;
-  }
+  using namespace submarine_coop::interior;
+  const auto faces = headless_faces();
+  cabin_panels panels(faces, panel_options, load_cabin(SUBMARINE_CABIN_RESOURCES));
+  verify_press_edges(panels);
+  verify_drawing(panels);
+  verify_captain_drawing(panels);
+  verify_vocabulary();
+  verify_failures();
+  return 0;
 }

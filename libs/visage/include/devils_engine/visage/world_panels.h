@@ -27,7 +27,8 @@ struct panel_settings {
   // скрипт выключается (его окна больше не открываются).
   enum class failure : uint8_t { critical, skip };
   failure on_error = failure::critical;
-  // Пределы одного вызова draw: lua_instruction_limit и lua_wall_time_us. Превышение — всегда utils::error.
+  // Пределы одного вызова draw и одной загрузки скрипта (верхний уровень вместе с модулями, которые он берёт
+  // require): lua_instruction_limit и lua_wall_time_us. Превышение — всегда utils::error.
   budget_config budget{.lua_instruction_limit = 200000, .lua_wall_time_us = 0};
 };
 
@@ -38,6 +39,9 @@ struct panel_settings {
 // Скрипт панели возвращает функцию draw(...) (`return draw` или `return {draw = draw}`) — immediate-режим Nuklear: аргументы задаёт хост
 // (например, вид лодки, таблица оператора и словарь команд). Ввод оператора (world_ui_pointer) видит
 // только панель в фокусе (одна в кадре, место в кадре любое); у остальных nk.button никогда не нажимается.
+//
+// Общее окружение скрипт видит только для чтения на всех уровнях (read_only): свои глобалы он пишет в собственное
+// окружение, а запись в общую таблицу (nk.button = …, kit.rows[1].h = …, cabin.x = …) — ошибка Lua.
 //
 // В окружении панелей: require(id) модулей хоста (add_module), nk из bindings (виджеты, nk.canvas, nk.input,
 // nk.window.get_bounds) плюс
@@ -59,15 +63,22 @@ public:
 
   system& shared() noexcept;
   sol::state& script_state() noexcept;
-  // Общее окружение панелей: хост кладёт сюда свои функции и общие модули до load.
+  // Общее окружение панелей: хост кладёт сюда свои функции и общие таблицы до load. Скрипты видят его через
+  // read_only, модули (add_module) исполняются в нём самом.
   sol::environment& script_env() noexcept;
+  // Обёртка таблицы только для чтения на всех уровнях: вложенная таблица читается такой же обёрткой, # и pairs/ipairs
+  // работают, вызываемая таблица (__call, как nk.button) вызывается, запись — ошибка Lua, rawset и setmetatable неприменимы (это userdata), getmetatable даёт false. Одна
+  // таблица — одна обёртка. Не таблица возвращается как есть. Хост оборачивает так таблицы, которые отдаёт скриптам
+  // своими функциями (общие таблицы окружения обёрнуты уже).
+  sol::object read_only(const sol::object& value);
 
   // Общий код панелей (например, набор элементов kit), доступный скриптам как require(id). Модуль исполняется
-  // в script_env() один раз, при первом require, и возвращает таблицу; require отдаёт её прокси только для
-  // чтения (запись — ошибка Lua, как у модулей originator), повторный require — тот же прокси. Повторный id
-  // здесь, неизвестный id, цикл require, ошибка исполнения или не таблица — utils::error.
+  // в script_env() один раз, при первом require, и возвращает таблицу; require отдаёт её read_only, повторный
+  // require — ту же обёртку. Повторный id здесь, неизвестный id, цикл require, ошибка исполнения или не таблица —
+  // utils::error.
   void add_module(std::string_view id, std::string_view chunk_name, std::string_view text);
-  // Исполняет текст в собственном окружении скрипта, недостающие имена берутся из script_env().
+  // Исполняет текст под бюджетом panel_settings в собственном окружении скрипта, недостающие имена берутся из
+  // read_only(script_env()).
   // Скрипт возвращает функцию draw или таблицу с полем draw; иначе, как и при ошибке исполнения, — utils::error.
   script_id load(std::string_view chunk_name, std::string_view text);
   sol::environment& script(script_id id);
@@ -76,7 +87,7 @@ public:
   // Начало кадра. pointer — ввод оператора панели в фокусе, в пикселях её окна.
   void begin(const std::optional<world_ui_pointer>& pointer);
   // Открывает окно панели, вызывает draw скрипта с args и закрывает окно. focused — окно получает
-  // указатель кадра (первое окно кадра, см. world_ui_batch::begin_window). false — окно не открылось
+  // указатель кадра (одно окно кадра, см. world_ui_batch::begin_window). false — окно не открылось
   // или скрипт выключен; при политике skip — ещё и ошибка в этом кадре.
   template <typename... Args>
   bool draw(const std::string_view window, const glm::vec2 size_px, const world_ui_transform& placement,
@@ -126,6 +137,7 @@ private:
   panel_settings settings_;
   world_ui_batch batch_;
   sol::environment env_;
+  sol::object shared_env_; // read_only(env_): запасное окружение скриптов.
   std::unique_ptr<bindings::nk_binding> nk_;
   std::vector<module_t> modules_;
   std::vector<script_state_t> scripts_;

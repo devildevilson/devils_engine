@@ -1,20 +1,154 @@
 -- Пульт капитана: тот же экран у оператора (на весь вьюпорт) и на посту в отсеке для прохожих. Раскладка — данные
 -- layouts/captain.tavl (cabin.layout()), геометрия сонаров — одна реализация в C++ (cabin.sonar_*), картинки сонаров
 -- рисует лодка (cabin.sonar_image). Жест оператора (нажатие на плане, рычаги) живёт в таблице operator.
+--
+-- Координаты — доли пульта (x — ширины, y — высоты), размеры шрифтов, скругления и толщины — пиксели пульта высотой
+-- 240 (см. kit). Здесь — оформление; где стоят сонары, рычаги, тумблеры и клавиши, задаёт captain.tavl.
 local kit = require("screens/kit")
 local L = cabin.layout()
 local plan_area, plan_opening = L.sonar.plan.area, L.sonar.plan.opening
 local profile_area, profile_opening = L.sonar.profile.area, L.sonar.profile.opening
-
-local phosphor = 0x9cd4a6
-local autopilot_ink = 0x8ed9ff
-local engraved_ink = 0xe2d9b8
--- Цвета шейдера сонара, в том же пространстве, что цвета вершин экрана.
-local sonar_phosphor, sonar_amber = 0x6ee687, 0xf0852e
-local key_font_size = 6
-local face = { serif = 0, engraved = 1, segments = 2, readout = 3 }
-local turn = 2 * math.pi
 local R = kit.rect
+local face = kit.face
+
+-- Строки пульта (позже — ключи локализации). На индикаторах строка не длиннее их гнёзд (см. lcd).
+local text = {
+  sonar_passive = "PASS", sonar_active = "ACT", manual = "MAN", automatic = "AUTO",
+  actual = "ACTUAL", set = "SET", forward = "FWD", vertical = "VTL", x = "X", z = "Z", depth = "DEPTH", lift = "LIFT",
+  sonar_scale = "SONAR SCALE", range = "%.0f m", plan = "PLAN VIEW", profile = "PROFILE VIEW",
+  heave_to = "HEAVETO", cruise = "CRUISE", periscope = "PERISCOPE", radio = "RADIO", port = "PORT",
+  dock = "DOCK", undock = "UNDOCK", astern = "ASTERN", ahead = "AHEAD", thrust = "%+.0f%%",
+  exit = "EXIT  ESC / S", open = "OPEN  E",
+  -- Режим руля на индикаторе над CRUISE (6 гнёзд).
+  mode = { error = "ERROR", holding = "STILL", cruising = "CRUISE", drift = "DRIFT", manual = "MANUAL" },
+  -- Стыковка на индикаторе над DOCK (6 гнёзд); иначе — расстояние.
+  docking = { berthed = "LATCH", ready = "READY", capturing = "CPTR", align = "ALIGN", slow_down = "SLOW" },
+  -- Подписи на стекле сонаров.
+  offsets = "%s  X %+.1f  Z %+.1f m", mark = "MARK", port_mark = "PORT", target = "SET",
+  release = "RELEASE TO SET", hold = "HOLD TO SET", preview = "PREVIEW", course = "%s  %03d",
+  depth_mark = "MARK %.1f m", depth_set = "DEPTH SET %.1f m", lift_state = "%s %.0f%%",
+  rise = "RISE", dive = "DIVE",
+}
+
+-- Цвета.
+local console_face = 0x10110c  -- лицевая панель пульта
+local engraved_ink = 0xe2d9b8  -- гравировка подписей
+local phosphor = 0x9cd4a6      -- подсказки на стекле сонара
+local autopilot_ink = 0x8ed9ff -- всё, что задал автопилот
+-- Цвета шейдера сонара, в том же пространстве, что цвета вершин экрана: превью курса рисуется ими поверх картинки.
+local sonar_phosphor, sonar_amber = 0x6ee687, 0xf0852e
+
+local engraved_size = 6 -- кегль гравировки подписей и клавиш
+local engraved_padding = 1
+
+-- Клавиша: тень под корпусом (сдвинута вниз и выше корпуса), корпус, утопленная середина, блик по верхней кромке,
+-- гравировка с тенью.
+local key_style = {
+  shadow = 0x050706, shadow_drop = .003, shadow_grow = .005,
+  body = 0x41443a, body_selected = 0x56665a, radius = 3,
+  well = 0x242821, well_selected = 0x303e32, well_radius = 2,
+  well_x = .002, well_top = .004, well_narrow = .004, well_short = .009, -- отступы середины от краёв корпуса
+  highlight = 0x686a57, highlight_inset = .004, highlight_weight = 1,
+  engraving_shadow = 0x0d100a, engraving_drop = .004, padding = 2,
+}
+
+-- Тумблер: подложка ниже подписей, подписи положений по краям, лампа каждого положения (ободок и стекло, горит
+-- выбранная), ось с рукояткой, отклонённой в сторону выбранного положения.
+local switch_style = {
+  plate = 0x070a08, plate_top = .025, plate_short = .015, plate_radius = 4,
+  label_size = 5, label_w = .047, label_h = .036, left_label_x = -.004, right_label_x = .043, -- x правой — от правого края
+  lamp_x = .017, lamp_y = .047, -- от левого / правого края и верха тумблера
+  rim_radius = 3.4, left_rim = 0x3d4e3e, right_rim = 0x665642,
+  glass_radius = 2.1, left_on = 0x82e190, left_off = 0x132016, right_on = 0xffa847, right_off = 0x2b1c0f,
+  pivot_drop = .006, pivot_radius = 4.4, pivot = 0x424637, socket_radius = 3.1, socket = 0x0e120c,
+  throw = .014, lift = .015, -- конец рукоятки от оси: вбок и вверх
+  handle = 0xa19d86, handle_weight = 3, knob_radius = 2.5, knob = 0x6c6a57,
+}
+
+-- 14-сегментный индикатор: оправа, стекло со вставкой от краёв, блик под верхней кромкой, тусклые и горящие
+-- сегменты. Кегль один на все индикаторы (гнездо ~0,0137 ширины пульта, точка места не занимает).
+local lcd_style = {
+  bezel = 0x090c07, bezel_radius = 2,
+  glass = 0x4a6140, glass_radius = 1, glass_x = .003, glass_y = .005, glass_narrow = .006, glass_short = .010,
+  glare = 0x637452, glare_x = .006, glare_y = .010, glare_weight = 1,
+  size = 6.5, padding = 2, unlit = 0x3d5035, lit = 0x020602,
+}
+
+-- Подпись на стекле сонара: тёмная полупрозрачная плашка шириной в строку.
+local readout_style = { size = 7, padding = 3, radius = 1, plate = { 0x06 / 255, 0x18 / 255, 0x12 / 255, 224 / 255 } }
+-- Строки подписей внутри проёма сонара: отступ от верха/низа и от боков, высота строки.
+local readout_rows = { inset_y = .014, inset_x = .011, row = .035 }
+
+-- Рычаг тяги: дорожка, прорезь, риски шкалы (средняя светлее), ручка с тенью.
+local thrust_style = {
+  track = 0x242820, track_radius = 3, slot = 0x090c07, slot_weight = 5,
+  ticks = { 0, .25, .5, .75, 1 }, tick_half = .018, tick = 0x666954, middle_tick = 0xb5ab79, tick_weight = 1,
+  knob_half_x = .007, knob_half_y = .023, shadow = 0x0a100c, knob_radius = 2,
+  knob_x = .0015, knob_narrow = .003, knob_short = .003, -- ручка внутри тени
+  engaged = 0x9c926a, idle = 0x5c6d62,
+}
+
+-- Рычаг глубины: пунктир заданной глубины поперёк профиля, дорожка, прорезь, риски (у нейтрали длиннее), ручка.
+local depth_style = {
+  unpowered = 0x64736b, dashes = 30, dash_duty = .62, dash_weight = 1,
+  track = 0x2a2e24, track_radius = 3, slot = 0x090c07, slot_weight = 4,
+  tick_x = .003, tick = .004, neutral_tick = .007, tick_colour = 0x788671, tick_weight = 1,
+  grip_shadow = 0x101611, shadow_x = .005, shadow_up = .009, shadow_narrow = .010, shadow_h = .021, shadow_radius = 2,
+  grip_x = .007, grip_up = .008, grip_narrow = .014, grip_h = .015, grip_radius = 1,
+  grip_line = 0x334137, grip_line_x = .010, grip_line_weight = 1,
+}
+
+-- Превью курса на плане: пунктир пеленга от корпуса и дуга от носа. Длины и радиус — в долях плана, доля штриха в
+-- шаге, дуга рисуется отрезками не длиннее arc_step радиан; толщина — как у картинки сонара в 512 текселей.
+local preview_style = {
+  weight = 2.1, texels = 512,
+  bearing_length = .23, bearing_dash = .034, bearing_duty = .57,
+  arc_radius = .145, arc_dash = .21, arc_step = .035, arc_duty = .60,
+}
+
+-- Рамка сонара: внешняя оправа (вынос по x — sonar_frame_overhang раскладки), средняя и внутренняя, винты по углам
+-- со шлицем, фон без картинки, внутренняя кромка (верх, низ, лево, право) поверх картинки.
+local sonar_frame = {
+  outer = 0x2b2e25, outer_y = .022, outer_h = .044, outer_radius = 8,
+  middle = 0x10140e, middle_x = .014, middle_w = .028, middle_y = .017, middle_h = .034, middle_radius = 6,
+  inner = 0x040a07, inner_x = .007, inner_w = .014, inner_y = .009, inner_h = .018, inner_radius = 4,
+  screw_x = .010, screw_y = .012, screw_radius = 1.9, screw = 0x545647, slot = .003, slot_colour = 0x121510, slot_weight = 1,
+  empty = 0x03100a,
+  lip_top = 0x1e231a, lip_bottom = 0x292c22, lip_left = 0x101810, lip_right = 0x181f16,
+}
+
+-- Верхний ряд: индикаторы и подписи под ними. Ширина индикатора — под его гнёзда: курс — 7 (260/260), скорость —
+-- 4 (+12.3), координата — 5 (-1234.5), глубина — 4.
+local top_lcd_y, top_lcd_h = .013, .051
+local top_label_y, top_label_h = .065, .036
+local course_lcd = R(.141, top_lcd_y, .110, top_lcd_h)
+local course_label_w = .060
+local course_actual_x, course_set_x = -.002, .058 -- подписи: от левого края / до правого края индикатора
+local metrics = {
+  { x = .258, w = .069, label = text.forward, slots = 4 },
+  { x = .334, w = .069, label = text.vertical, slots = 4 },
+  { x = .410, w = .083, label = text.x, slots = 5 },
+  { x = .500, w = .083, label = text.z, slots = 5 },
+  { x = .590, w = .069, label = text.depth, slots = 4 },
+}
+local scale_caption = R(.670, .009, .309, .031) -- над клавишами масштаба
+local scale_caption_size, scale_caption_padding = 7, 4
+-- Подписи под сонарами и над рычагом глубины.
+local caption_y, caption_h = .836, .036
+local depth_caption = R(.935, caption_y, .065, caption_h)
+
+-- Нижний ряд: индикаторы над клавишами CRUISE и DOCK (той же высоты, что верхние, 6 гнёзд), подсказка входа и
+-- выхода, подписи рычага тяги.
+local bottom_lcd_y = .875
+local bottom_slots = 6
+local hint = R(.358, .889, .097, .040)
+local thrust_label_y, thrust_label_h = .889, .037
+local astern = R(.477, thrust_label_y, .072, thrust_label_h)
+local thrust_end_w = .072                        -- ширина подписей ASTERN / AHEAD
+local thrust_value_half, thrust_value_w = .045, .090 -- процент тяги по центру рычага
+
+local lever_dead_zone = .025 -- у нейтрали рычаг стоит в нуле
+local turn = 2 * math.pi
 
 local function clamp(value, low, high) return math.min(math.max(value, low), high) end
 local function lerp(a, b, t) return a + (b - a) * t end
@@ -27,88 +161,106 @@ local function remainder(x, y)
 end
 local function inside(r, x, y) return x ~= nil and kit.inside(r, x, y) end
 
+-- Гравированная подпись.
+local function engraved(r, label, align, colour)
+  kit.text(r, label, engraved_size, colour or engraved_ink, align or "centre", engraved_padding, face.engraved)
+end
+
 -- Клавиша с гравировкой; selected — подсвеченная.
 local function key(r, label, selected)
-  kit.fill(R(r.x, r.y + .003, r.w, r.h + .005), 0x050706, 3)
-  kit.fill(r, selected and 0x56665a or 0x41443a, 3)
-  kit.fill(R(r.x + .002, r.y + .004, r.w - .004, r.h - .009), selected and 0x303e32 or 0x242821, 2)
-  kit.line(r.x + .004, r.y + .004, r.x + r.w - .004, r.y + .004, 0x686a57, 1)
-  kit.text(R(r.x, r.y + .004, r.w, r.h), label, key_font_size, 0x0d100a, "centre", 2, face.engraved)
-  kit.text(r, label, key_font_size, engraved_ink, "centre", 2, face.engraved)
+  local s = key_style
+  kit.fill(R(r.x, r.y + s.shadow_drop, r.w, r.h + s.shadow_grow), s.shadow, s.radius)
+  kit.fill(r, selected and s.body_selected or s.body, s.radius)
+  kit.fill(R(r.x + s.well_x, r.y + s.well_top, r.w - s.well_narrow, r.h - s.well_short), selected and s.well_selected or s.well,
+           s.well_radius)
+  kit.line(r.x + s.highlight_inset, r.y + s.highlight_inset, r.x + r.w - s.highlight_inset, r.y + s.highlight_inset,
+           s.highlight, s.highlight_weight)
+  kit.text(R(r.x, r.y + s.engraving_drop, r.w, r.h), label, engraved_size, s.engraving_shadow, "centre", s.padding,
+           face.engraved)
+  kit.text(r, label, engraved_size, engraved_ink, "centre", s.padding, face.engraved)
 end
 
 -- Тумблер на два положения с лампами; right — правое положение.
 local function switch(sw, left_label, right_label, right)
+  local s = switch_style
   local axis_x = sw.x + sw.w * .5
-  local left_x, lamp_y = sw.x + .017, sw.y + .047
-  local right_x = sw.x + sw.w - .017
-  kit.fill(R(sw.x, sw.y + .025, sw.w, sw.h - .015), 0x070a08, 4)
-  kit.text(R(sw.x - .004, sw.y, .047, .036), left_label, 5, engraved_ink, "centre", 1, face.engraved)
-  kit.text(R(sw.x + sw.w - .043, sw.y, .047, .036), right_label, 5, engraved_ink, "centre", 1, face.engraved)
-  kit.disc(left_x, lamp_y, 3.4, 0x3d4e3e)
-  kit.disc(right_x, lamp_y, 3.4, 0x665642)
-  kit.disc(left_x, lamp_y, 2.1, right and 0x132016 or 0x82e190)
-  kit.disc(right_x, lamp_y, 2.1, right and 0xffa847 or 0x2b1c0f)
-  local pivot_x, pivot_y = axis_x, lamp_y + .006
-  local handle_x, handle_y = pivot_x + (right and .014 or -.014), pivot_y - .015
-  kit.disc(pivot_x, pivot_y, 4.4, 0x424637)
-  kit.disc(pivot_x, pivot_y, 3.1, 0x0e120c)
-  kit.line(pivot_x, pivot_y, handle_x, handle_y, 0xa19d86, 3)
-  kit.disc(handle_x, handle_y, 2.5, 0x6c6a57)
+  local left_x, lamp_y = sw.x + s.lamp_x, sw.y + s.lamp_y
+  local right_x = sw.x + sw.w - s.lamp_x
+  kit.fill(R(sw.x, sw.y + s.plate_top, sw.w, sw.h - s.plate_short), s.plate, s.plate_radius)
+  kit.text(R(sw.x + s.left_label_x, sw.y, s.label_w, s.label_h), left_label, s.label_size, engraved_ink, "centre",
+           engraved_padding, face.engraved)
+  kit.text(R(sw.x + sw.w - s.right_label_x, sw.y, s.label_w, s.label_h), right_label, s.label_size, engraved_ink, "centre",
+           engraved_padding, face.engraved)
+  kit.disc(left_x, lamp_y, s.rim_radius, s.left_rim)
+  kit.disc(right_x, lamp_y, s.rim_radius, s.right_rim)
+  kit.disc(left_x, lamp_y, s.glass_radius, right and s.left_off or s.left_on)
+  kit.disc(right_x, lamp_y, s.glass_radius, right and s.right_on or s.right_off)
+  local pivot_x, pivot_y = axis_x, lamp_y + s.pivot_drop
+  local handle_x, handle_y = pivot_x + (right and s.throw or -s.throw), pivot_y - s.lift
+  kit.disc(pivot_x, pivot_y, s.pivot_radius, s.pivot)
+  kit.disc(pivot_x, pivot_y, s.socket_radius, s.socket)
+  kit.line(pivot_x, pivot_y, handle_x, handle_y, s.handle, s.handle_weight)
+  kit.disc(handle_x, handle_y, s.knob_radius, s.knob)
 end
 
 -- 14-сегментный индикатор с жёстким числом гнёзд, как у прибора: в каждом гнезде тускло горят все сегменты и точка
 -- ('~' в DSEG14 зажигает все четырнадцать, '.' нулевой ширины ложится в точку предыдущего гнезда), значение прижато
--- вправо, пустое гнездо — '!' (шириной цифры). Кегль один на все индикаторы и не ужимается; ширину индикатора
--- подбирают под его гнёзда. Значение длиннее гнёзд — дефект вызова: надпись сокращают, число проходит через number.
+-- вправо, пустое гнездо — '!' (шириной цифры). Кегль не ужимается; ширину индикатора подбирают под его гнёзда.
+-- Значение длиннее гнёзд — дефект вызова: надпись сокращают, число проходит через number.
 local function positions(value) return #(value:gsub("%.", "")) end
 
 local function lcd(screen, value, slots)
+  local s = lcd_style
   local used = positions(value)
   if used > slots then error(string.format("captain console: '%s' takes %d slots of %d", value, used, slots), 2) end
-  kit.fill(screen, 0x090c07, 2)
-  kit.fill(R(screen.x + .003, screen.y + .005, screen.w - .006, screen.h - .010), 0x4a6140, 1)
-  kit.line(screen.x + .006, screen.y + .010, screen.x + screen.w - .006, screen.y + .010, 0x637452, 1)
+  kit.fill(screen, s.bezel, s.bezel_radius)
+  kit.fill(R(screen.x + s.glass_x, screen.y + s.glass_y, screen.w - s.glass_narrow, screen.h - s.glass_short), s.glass,
+           s.glass_radius)
+  kit.line(screen.x + s.glare_x, screen.y + s.glare_y, screen.x + screen.w - s.glare_x, screen.y + s.glare_y, s.glare,
+           s.glare_weight)
   local lit = string.rep("!", slots - used) .. (value:gsub(" ", "!"))
-  kit.text(screen, string.rep("~.", slots), 6.5, 0x3d5035, "centre", 2, face.segments)
-  kit.text(screen, lit, 6.5, 0x020602, "centre", 2, face.segments)
+  kit.text(screen, string.rep("~.", slots), s.size, s.unlit, "centre", s.padding, face.segments)
+  kit.text(screen, lit, s.size, s.lit, "centre", s.padding, face.segments)
 end
 
 -- Число для индикатора: не помещается в гнёзда — прочерки во всех, как у прибора за пределом шкалы.
 local function number(format, value, slots)
-  local text = string.format(format, value)
-  if positions(text) > slots then return string.rep("-", slots) end
-  return text
+  local shown = string.format(format, value)
+  if positions(shown) > slots then return string.rep("-", slots) end
+  return shown
 end
 
--- Подпись на стекле сонара: тёмная плашка шириной в строку, чтобы картинка оставалась видна вокруг.
+-- Подпись на стекле сонара: плашка шириной в строку, чтобы картинка оставалась видна вокруг.
 local function readout(area, value, paint, align)
-  local size, padding = 7, 3
+  local s = readout_style
   local w = kit.size()
-  local width = (kit.text_width(value, size, face.readout) + 2 * padding) * kit.scale() / w
+  local width = (kit.text_width(value, s.size, face.readout) + 2 * s.padding) * kit.scale() / w
   local plate = R(area.x, area.y, math.min(area.w, width), area.h)
   if align == "right" then plate.x = area.x + area.w - plate.w end
-  nk.canvas.fill_rect(kit.pixels(plate), kit.scale(), { 0x06 / 255, 0x18 / 255, 0x12 / 255, 224 / 255 })
-  kit.text(plate, value, size, paint, "centre", padding, face.readout)
+  nk.canvas.fill_rect(kit.pixels(plate), s.radius * kit.scale(), s.plate)
+  kit.text(plate, value, s.size, paint, "centre", s.padding, face.readout)
 end
 
 local function thrust_lever(value, engaged)
+  local s = thrust_style
   local track = L.thrust
-  kit.fill(track, 0x242820, 3)
+  kit.fill(track, s.track, s.track_radius)
   local y = track.y + track.h * .5
   local start_x, end_x = track.x, track.x + track.w
-  kit.line(start_x, y, end_x, y, 0x090c07, 5)
-  for _, fraction in ipairs({ 0, .25, .5, .75, 1 }) do
+  kit.line(start_x, y, end_x, y, s.slot, s.slot_weight)
+  for _, fraction in ipairs(s.ticks) do
     local x = start_x + (end_x - start_x) * fraction
-    kit.line(x, y - .018, x, y + .018, fraction == .5 and 0xb5ab79 or 0x666954, 1)
+    kit.line(x, y - s.tick_half, x, y + s.tick_half, fraction == .5 and s.middle_tick or s.tick, s.tick_weight)
   end
   local x = start_x + (end_x - start_x) * (.5 + value * .5)
-  local half_x, half_y = .007, .023
-  kit.fill(R(x - half_x, y - half_y, 2 * half_x, 2 * half_y), 0x0a100c, 2)
-  kit.fill(R(x - half_x + .0015, y - half_y, 2 * half_x - .003, 2 * half_y - .003), engaged and 0x9c926a or 0x5c6d62, 2)
+  local half_x, half_y = s.knob_half_x, s.knob_half_y
+  kit.fill(R(x - half_x, y - half_y, 2 * half_x, 2 * half_y), s.shadow, s.knob_radius)
+  kit.fill(R(x - half_x + s.knob_x, y - half_y, 2 * half_x - s.knob_narrow, 2 * half_y - s.knob_short),
+           engaged and s.engaged or s.idle, s.knob_radius)
 end
 
 local function depth_control(view)
+  local s = depth_style
   local helm = view.helm
   local track = L.depth_track
   local neutral = cabin.manual_lift_y(0)
@@ -119,28 +271,27 @@ local function depth_control(view)
   else
     y = cabin.manual_lift_y(helm.vertical)
   end
-  local colour = not view.power.engines and 0x64736b or helm.automatic and autopilot_ink or engraved_ink
+  local colour = not view.power.engines and s.unpowered or helm.automatic and autopilot_ink or engraved_ink
   local opening = profile_opening
   if y >= opening.y and y <= opening.y + opening.h then
-    local dashes = 30
-    local pitch = opening.w / dashes
-    for i = 0, dashes - 1 do
+    local pitch = opening.w / s.dashes
+    for i = 0, s.dashes - 1 do
       local x = opening.x + i * pitch
-      kit.line(x, y, x + pitch * .62, y, colour, 1)
+      kit.line(x, y, x + pitch * s.dash_duty, y, colour, s.dash_weight)
     end
   end
-  kit.fill(L.depth_control, 0x2a2e24, 3)
+  kit.fill(L.depth_control, s.track, s.track_radius)
   local x = track.x + track.w * .5
   local bottom = track.y + track.h
-  kit.line(x, track.y, x, bottom, 0x090c07, 4)
+  kit.line(x, track.y, x, bottom, s.slot, s.slot_weight)
   for _, tick in ipairs({ track.y, lerp(track.y, neutral, .5), neutral, lerp(neutral, bottom, .5), bottom }) do
-    local length = tick == neutral and .007 or .004
-    kit.line(track.x + .003, tick, track.x + .003 + length, tick, 0x788671, 1)
+    local length = tick == neutral and s.neutral_tick or s.tick
+    kit.line(track.x + s.tick_x, tick, track.x + s.tick_x + length, tick, s.tick_colour, s.tick_weight)
   end
   local grip = clamp(y, track.y, bottom)
-  kit.fill(R(track.x + .005, grip - .009, track.w - .010, .021), 0x101611, 2)
-  kit.fill(R(track.x + .007, grip - .008, track.w - .014, .015), colour, 1)
-  kit.line(track.x + .010, grip, track.x + track.w - .010, grip, 0x334137, 1)
+  kit.fill(R(track.x + s.shadow_x, grip - s.shadow_up, track.w - s.shadow_narrow, s.shadow_h), s.grip_shadow, s.shadow_radius)
+  kit.fill(R(track.x + s.grip_x, grip - s.grip_up, track.w - s.grip_narrow, s.grip_h), colour, s.grip_radius)
+  kit.line(track.x + s.grip_line_x, grip, track.x + track.w - s.grip_line_x, grip, s.grip_line, s.grip_line_weight)
 end
 
 -- Жест: курс нажатия в процессе или курс под курсором; вне плана превью нет.
@@ -155,11 +306,11 @@ local function course_ready(view, operator)
   return operator.press ~= nil and view.tick - operator.press.tick + 1 >= L.course_hold_ticks
 end
 
--- Превью курса поверх картинки сонара в каждом кадре: пунктир пеленга от корпуса и дуга от носа до него, янтарная,
--- когда отпускание задаст курс. Длины — в долях плана, толщина как у картинки сонара в 512 текселей.
+-- Превью курса поверх картинки сонара в каждом кадре, янтарное, когда отпускание задаст курс.
 local function course_preview(view, operator, x, y)
   local course = preview(view, operator, x, y)
   if not course then return end
+  local s = preview_style
   local motion = view.motion
   local angle = remainder(course - motion.heading, turn)
   local area = plan_area
@@ -170,101 +321,101 @@ local function course_preview(view, operator, x, y)
   end
   local paint = course_ready(view, operator) and sonar_amber or sonar_phosphor
   local _, h = kit.size()
-  local weight = 2.1 * area.h * h / 512 / kit.scale()
-  local bearing_length, bearing_dash = .23, .034
+  local weight = s.weight * area.h * h / s.texels / kit.scale()
   local start = 0
-  while start < bearing_length do
+  while start < s.bearing_length do
     local x1, y1 = at(angle, start)
-    local x2, y2 = at(angle, math.min(start + .57 * bearing_dash, bearing_length))
+    local x2, y2 = at(angle, math.min(start + s.bearing_duty * s.bearing_dash, s.bearing_length))
     kit.line(x1, y1, x2, y2, paint, weight)
-    start = start + bearing_dash
+    start = start + s.bearing_dash
   end
-  local arc_radius, arc_dash, arc_step = .145, .21, .035
   local span = math.abs(angle)
   local side = angle < 0 and -1 or 1
   start = 0
   while start < span do
-    local finish = math.min(start + .60 * arc_dash, span)
-    local pieces = math.max(1, math.ceil((finish - start) / arc_step))
+    local finish = math.min(start + s.arc_duty * s.arc_dash, span)
+    local pieces = math.max(1, math.ceil((finish - start) / s.arc_step))
     for i = 0, pieces - 1 do
-      local x1, y1 = at(side * lerp(start, finish, i / pieces), arc_radius)
-      local x2, y2 = at(side * lerp(start, finish, (i + 1) / pieces), arc_radius)
+      local x1, y1 = at(side * lerp(start, finish, i / pieces), s.arc_radius)
+      local x2, y2 = at(side * lerp(start, finish, (i + 1) / pieces), s.arc_radius)
       kit.line(x1, y1, x2, y2, paint, weight)
     end
-    start = start + arc_dash
+    start = start + s.arc_dash
   end
 end
 
 local function offsets(label, position, motion)
   local dx, dz = cabin.plan_offset(position.x, position.y, position.z)
-  return string.format("%s  X %+.1f  Z %+.1f m", label, dx, dz)
+  return string.format(text.offsets, label, dx, dz)
 end
 
 -- operator == nil — прохожий: без превью курса, которое принадлежит жесту оператора.
 local function sonar_plot(view, operator, which, x, y)
+  local f = sonar_frame
   local plan = which == "plan"
   local area = plan and plan_area or profile_area
   local opening = plan and plan_opening or profile_opening
   local helm = view.helm
-  local frame = L.sonar_frame_overhang
-  kit.fill(R(area.x - frame, area.y - .022, area.w + 2 * frame, area.h + .044), 0x2b2e25, 8)
-  kit.fill(R(area.x - .014, area.y - .017, area.w + .028, area.h + .034), 0x10140e, 6)
-  kit.fill(R(area.x - .007, area.y - .009, area.w + .014, area.h + .018), 0x040a07, 4)
-  for _, sx in ipairs({ area.x - .010, area.x + area.w + .010 }) do
-    for _, sy in ipairs({ area.y - .012, area.y + area.h + .012 }) do
-      kit.disc(sx, sy, 1.9, 0x545647)
-      kit.line(sx - .003, sy + .003, sx + .003, sy - .003, 0x121510, 1)
+  local overhang = L.sonar_frame_overhang
+  kit.fill(R(area.x - overhang, area.y - f.outer_y, area.w + 2 * overhang, area.h + f.outer_h), f.outer, f.outer_radius)
+  kit.fill(R(area.x - f.middle_x, area.y - f.middle_y, area.w + f.middle_w, area.h + f.middle_h), f.middle, f.middle_radius)
+  kit.fill(R(area.x - f.inner_x, area.y - f.inner_y, area.w + f.inner_w, area.h + f.inner_h), f.inner, f.inner_radius)
+  for _, sx in ipairs({ area.x - f.screw_x, area.x + area.w + f.screw_x }) do
+    for _, sy in ipairs({ area.y - f.screw_y, area.y + area.h + f.screw_y }) do
+      kit.disc(sx, sy, f.screw_radius, f.screw)
+      kit.line(sx - f.slot, sy + f.slot, sx + f.slot, sy - f.slot, f.slot_colour, f.slot_weight)
     end
   end
   local image = cabin.sonar_image(which)
-  if image then kit.image(area, image) else kit.fill(area, 0x03100a) end
+  if image then kit.image(area, image) else kit.fill(area, f.empty) end
   if plan and operator then course_preview(view, operator, x, y) end
   -- Внутренняя рамка лежит перед картинкой и срезает крайние тексели.
   local lip = L.sonar_rim
   local face_h = lip * L.aspect
-  kit.fill(R(area.x - lip, area.y - face_h, area.w + 2 * lip, 2 * face_h), 0x1e231a)
-  kit.fill(R(area.x - lip, area.y + area.h - face_h, area.w + 2 * lip, 2 * face_h), 0x292c22)
-  kit.fill(R(area.x - lip, opening.y, 2 * lip, opening.h), 0x101810)
-  kit.fill(R(opening.x + opening.w, opening.y, 2 * lip, opening.h), 0x181f16)
-  local top = opening.y + .014
-  local bottom = opening.y + opening.h - .014
-  local left = opening.x + .011
-  local right = opening.x + opening.w - .011
-  local row = .035
+  kit.fill(R(area.x - lip, area.y - face_h, area.w + 2 * lip, 2 * face_h), f.lip_top)
+  kit.fill(R(area.x - lip, area.y + area.h - face_h, area.w + 2 * lip, 2 * face_h), f.lip_bottom)
+  kit.fill(R(area.x - lip, opening.y, 2 * lip, opening.h), f.lip_left)
+  kit.fill(R(opening.x + opening.w, opening.y, 2 * lip, opening.h), f.lip_right)
+  local top = opening.y + readout_rows.inset_y
+  local bottom = opening.y + opening.h - readout_rows.inset_y
+  local left = opening.x + readout_rows.inset_x
+  local right = opening.x + opening.w - readout_rows.inset_x
+  local row = readout_rows.row
   local sonar = view.sonar
   if plan then
     if sonar.mark then
-      local label = sonar.mark.name == "PORT" and "PORT" or "MARK"
+      local label = sonar.mark.name == "PORT" and text.port_mark or text.mark
       readout(R(left, bottom - 2 * row, right - left, row), offsets(label, sonar.mark.position, view.motion), kit.amber, "left")
     end
     if helm.automatic then
-      readout(R(left, bottom - row, right - left, row), offsets("SET", helm.target, view.motion), autopilot_ink, "left")
+      readout(R(left, bottom - row, right - left, row), offsets(text.target, helm.target, view.motion), autopilot_ink, "left")
     end
     local course = operator and preview(view, operator, x, y)
     if course then
       local ready = course_ready(view, operator)
-      local message = ready and "RELEASE TO SET" or operator.press and "HOLD TO SET" or "PREVIEW"
-      readout(R(left, top, right - left, row), string.format("%s  %03d", message, cabin.degrees(course)),
+      local message = ready and text.release or operator.press and text.hold or text.preview
+      readout(R(left, top, right - left, row), string.format(text.course, message, cabin.degrees(course)),
               ready and kit.amber or phosphor, "right")
     end
   else
     depth_control(view)
     if sonar.target_y then
-      readout(R(left, top, right - left, row), string.format("MARK %.1f m", -sonar.target_y), kit.amber, "right")
+      readout(R(left, top, right - left, row), string.format(text.depth_mark, -sonar.target_y), kit.amber, "right")
     end
     local lift = helm.vertical
     local depth_label
     if helm.automatic then
-      depth_label = string.format("DEPTH SET %.1f m", -helm.target.y)
+      depth_label = string.format(text.depth_set, -helm.target.y)
     else
-      depth_label = string.format("%s %.0f%%", lift > 0 and "RISE" or lift < 0 and "DIVE" or "LIFT", math.abs(lift) * 100)
+      depth_label = string.format(text.lift_state, lift > 0 and text.rise or lift < 0 and text.dive or text.lift,
+                                  math.abs(lift) * 100)
     end
     readout(R(left, top + row, right - left, row), depth_label, helm.automatic and autopilot_ink or engraved_ink, "right")
   end
 end
 
 local function lever(value)
-  if math.abs(value) < .025 then return 0 end
+  if math.abs(value) < lever_dead_zone then return 0 end
   return clamp(value, -1, 1)
 end
 
@@ -364,71 +515,60 @@ local function draw(view, operator, cmd)
   local powered = view.power.engines
   local motion = view.motion
   local sonar = view.sonar
-  kit.fill(R(0, 0, 1, 1), 0x10110c)
+  kit.fill(R(0, 0, 1, 1), console_face)
 
-  switch(L.sonar_switch, "PASS", "ACT", sonar.active)
-  -- Ширина индикатора — под его гнёзда: гнездо DSEG14 при кегле 6,5 занимает ~0,0137 ширины пульта, точка места не
-  -- занимает. Курс — 7 гнёзд, скорость — 4 (+12.3), координата — 5 (-1234.5), глубина — 4, режим и стыковка — 6.
-  local course = R(.141, .013, .110, .051)
+  switch(L.sonar_switch, text.sonar_passive, text.sonar_active, sonar.active)
+  local course = course_lcd
   lcd(course, string.format("%03d/%03d", cabin.degrees(motion.heading), cabin.degrees(helm.ordered_course)), 7)
-  kit.text(R(course.x - .002, .065, .060, .036), "ACTUAL", 6, engraved_ink, "centre", 1, face.engraved)
-  kit.text(R(course.x + course.w - .058, .065, .060, .036), "SET", 6, engraved_ink, "centre", 1, face.engraved)
-  local function metric(mx, width, label, value, slots)
-    lcd(R(mx, .013, width, .051), value, slots)
-    kit.text(R(mx, .065, width, .036), label, 6, engraved_ink, "centre", 1, face.engraved)
+  engraved(R(course.x + course_actual_x, top_label_y, course_label_w, top_label_h), text.actual)
+  engraved(R(course.x + course.w - course_set_x, top_label_y, course_label_w, top_label_h), text.set)
+  local formats = { "%+.1f", "%+.1f", "%.1f", "%.1f", "%.1f" }
+  local values = { motion.forward_speed, motion.vertical_speed, motion.position.x, motion.position.z, -motion.position.y }
+  for i, metric in ipairs(metrics) do
+    lcd(R(metric.x, top_lcd_y, metric.w, top_lcd_h), number(formats[i], values[i], metric.slots), metric.slots)
+    engraved(R(metric.x, top_label_y, metric.w, top_label_h), metric.label)
   end
-  metric(.258, .069, "FWD", number("%+.1f", motion.forward_speed, 4), 4)
-  metric(.334, .069, "VTL", number("%+.1f", motion.vertical_speed, 4), 4)
-  metric(.410, .083, "X", number("%.1f", motion.position.x, 5), 5)
-  metric(.500, .083, "Z", number("%.1f", motion.position.z, 5), 5)
-  metric(.590, .069, "DEPTH", number("%.1f", -motion.position.y, 4), 4)
-  kit.text(R(.670, .009, .309, .031), "SONAR SCALE", 7, engraved_ink, "centre", 4, face.engraved)
+  kit.text(scale_caption, text.sonar_scale, scale_caption_size, engraved_ink, "centre", scale_caption_padding, face.engraved)
   for i, range in ipairs(sonar.ranges) do
-    key(L.range_buttons[i], string.format("%.0f m", range), sonar.scale == i)
+    key(L.range_buttons[i], string.format(text.range, range), sonar.scale == i)
   end
 
   sonar_plot(view, operator, "plan", x, y)
   sonar_plot(view, operator, "profile", x, y)
-  local function caption(r, label)
-    kit.text(R(r.x, .836, r.w, .036), label, 6, engraved_ink, "centre", 1, face.engraved)
-  end
-  caption(L.sonar_plan, "PLAN VIEW")
-  caption(L.sonar_profile, "PROFILE VIEW")
-  kit.text(R(.935, .836, .065, .036), helm.automatic and "DEPTH" or "LIFT", 6, engraved_ink, "centre", 1, face.engraved)
+  engraved(R(L.sonar_plan.x, caption_y, L.sonar_plan.w, caption_h), text.plan)
+  engraved(R(L.sonar_profile.x, caption_y, L.sonar_profile.w, caption_h), text.profile)
+  engraved(depth_caption, helm.automatic and text.depth or text.lift)
 
-  switch(L.auto_switch, "MAN", "AUTO", helm.automatic)
-  key(L.reset_thrust, "HEAVETO")
-  local mode = not powered and "ERROR" or helm.mode == "holding" and "STILL" or helm.mode == "cruising" and "CRUISE"
-               or helm.coast and "DRIFT" or "MANUAL"
-  -- Индикаторы над клавишами — той же высоты, что верхние.
-  lcd(R(L.cruise.x, .875, L.cruise.w, .051), mode, 6)
-  key(L.cruise, "CRUISE", sonar.destination and helm.automatic and powered)
-  local hint = R(.358, .889, .097, .040)
+  switch(L.auto_switch, text.manual, text.automatic, helm.automatic)
+  key(L.reset_thrust, text.heave_to)
+  local modes = text.mode
+  local mode = not powered and modes.error or helm.mode == "holding" and modes.holding or helm.mode == "cruising" and modes.cruising
+               or helm.coast and modes.drift or modes.manual
+  lcd(R(L.cruise.x, bottom_lcd_y, L.cruise.w, top_lcd_h), mode, bottom_slots)
+  key(L.cruise, text.cruise, sonar.destination and helm.automatic and powered)
   if operator then
-    kit.text(hint, "EXIT  ESC / S", key_font_size, engraved_ink, "centre", 1, face.engraved)
+    engraved(hint, text.exit)
   elseif view.crew.aimed_at == "captain" then
-    kit.text(hint, "OPEN  E", key_font_size, phosphor, "centre", 1, face.engraved)
+    engraved(hint, text.open, nil, phosphor)
   end
-  key(L.forward_scope, "PERISCOPE")
-  if view.radio.mark then key(L.radio_target, "RADIO") end
+  key(L.forward_scope, text.periscope)
+  if view.radio.mark then key(L.radio_target, text.radio) end
 
   local docking = view.airlock.docking
   if docking then
     local latched = docking.status == "berthed"
     local ready = docking.status == "ready"
-    key(L.port_mark, "PORT")
-    key(L.dock, latched and "UNDOCK" or "DOCK", latched or ready)
-    local label = latched and "LATCH" or ready and "READY" or docking.status == "capturing" and "CPTR"
-                  or docking.status == "align" and "ALIGN" or docking.status == "slow_down" and "SLOW"
-                  or number("%.1f", docking.distance, 6)
-    lcd(R(L.dock.x, .875, L.dock.w, .051), label, 6)
+    key(L.port_mark, text.port)
+    key(L.dock, latched and text.undock or text.dock, latched or ready)
+    local label = text.docking[docking.status] or number("%.1f", docking.distance, bottom_slots)
+    lcd(R(L.dock.x, bottom_lcd_y, L.dock.w, top_lcd_h), label, bottom_slots)
   end
 
   thrust_lever(helm.command_thrust, not helm.automatic and powered)
-  kit.text(R(.477, .889, .072, .037), "ASTERN", 6, engraved_ink, "left", 1, face.engraved)
-  kit.text(R(L.thrust.x + L.thrust.w * .5 - .045, .889, .090, .037), string.format("%+.0f%%", helm.command_thrust * 100),
-           6, engraved_ink, "centre", 1, face.engraved)
-  kit.text(R(L.thrust.x + L.thrust.w - .072, .889, .072, .037), "AHEAD", 6, engraved_ink, "right", 1, face.engraved)
+  engraved(astern, text.astern, "left")
+  engraved(R(L.thrust.x + L.thrust.w * .5 - thrust_value_half, thrust_label_y, thrust_value_w, thrust_label_h),
+           string.format(text.thrust, helm.command_thrust * 100))
+  engraved(R(L.thrust.x + L.thrust.w - thrust_end_w, thrust_label_y, thrust_end_w, thrust_label_h), text.ahead, "right")
   kit.finish()
 end
 

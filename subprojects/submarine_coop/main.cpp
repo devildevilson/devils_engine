@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <exception>
 #include <format>
 #include <iostream>
 #include <numbers>
@@ -122,6 +121,8 @@ public:
       pending_ = buttons;
       elapsed_ -= tick_seconds;
     }
+    // The viewer moves the streamer to this centre after the frame; the collision window moves with it, once.
+    const auto stream_centre = trip_.boat.move_window();
 
     if (replay_mode_ == replay_mode::panel) {
       view_ = state.motion.forward_speed > 4.4f && replay_.cut_tick() == 0 ? viewpoint::chase : viewpoint::cabin;
@@ -134,7 +135,7 @@ public:
       chunks::rebase(result.eye, chunk_span);
       result.yaw = walker->heading; // The camera also counts yaw from +X towards +Z.
       result.pitch = walker->pitch;
-      result.stream_centre = trip_.boat.stream_centre();
+      result.stream_centre = stream_centre;
       result.title_suffix = "Outpost | WASD | Walk back through the dock to board";
       result.draw_overlay = false;
       result.fog_distance = 36.0f;
@@ -145,6 +146,7 @@ public:
     }
     if (view_ == viewpoint::chase) {
       auto result = chase_.frame(input);
+      result.stream_centre = stream_centre;
       append_mesh(result, mesh_.flange(), trip_.to_world(glm::vec3(0)), trip_.boat.hull().rotation);
       append_station_frame(result);
       result.fog_distance = 48.0f;
@@ -154,7 +156,7 @@ public:
 
     chunks::controlled_view result;
     const auto& hull = trip_.boat.hull();
-    result.stream_centre = trip_.boat.stream_centre();
+    result.stream_centre = stream_centre;
     result.draw_overlay = false;
     glm::vec3 direction;
     if (view_ == viewpoint::cabin && state.crew.remote) {
@@ -171,7 +173,7 @@ public:
     } else {
       shown_ = view_;
       const bool deck = view_ == viewpoint::deck;
-      camera_.view(state, deck, dt, aspect);
+      camera_.update(state, deck, dt, aspect);
       const bool crossing = !deck && state.ship.airlock.hatch_opening > 0 && state.crew.focused == station_id::none;
       eye_ = crossing ? state.crew.eye : camera_.eye(deck);
       direction = hull.rotation * (crossing ? state.crew.view_direction : camera_.direction(deck));
@@ -235,7 +237,7 @@ private:
 
   voyage& trip_;
   chase_camera chase_;
-  cabin_mesh mesh_{true};
+  cabin_mesh mesh_;
   station_camera camera_;
   voyage_replay replay_;
   docking_replay docking_;
@@ -255,99 +257,94 @@ private:
 }
 
 int main(int argc, char** argv) {
-  try {
-    namespace pg = devils_engine::playground;
-    using namespace submarine_coop;
+  namespace pg = devils_engine::playground;
+  using namespace submarine_coop;
 
-    chunks::viewer_options options;
-    options.window_title = "Submarine";
-    options.overlay_title = "Submarine | GN09";
-    options.overlay_summary = "Chase camera | the boat follows the captain's console";
-    options.overlay_controls = "Tab cabin / chase | V deck | mouse orbit | Esc exit";
-    options.width = 1200;
-    options.height = 740;
-    options.async_present = true;
-    options.initial_overlay = false;
-    options.seed = 7;
-    options.chunk_cells = gn09_next::chunk_cells;
-    options.window.horizontal_radius = options.window.vertical_radius = 3;
-    options.workers = 4;
-    options.arena_vertices = 5'000'000;
-    options.underwater = true;
-    options.rock_palette = true;
-    options.ambient = 6.0f;
-    options.lamp = 4.0f;
-    options.fog_density = 0.008f;
-    options.near_plane = .045f;
-    std::string replay;
-    bool start_near_dock = false;
-    uint32_t sonar_hz = interior::default_sonar_hz;
+  chunks::viewer_options options;
+  options.window_title = "Submarine";
+  options.overlay_title = "Submarine | GN09";
+  options.overlay_summary = "Chase camera | the boat follows the captain's console";
+  options.overlay_controls = "Tab cabin / chase | V deck | mouse orbit | Esc exit";
+  options.width = 1200;
+  options.height = 740;
+  options.async_present = true;
+  options.initial_overlay = false;
+  options.seed = 7;
+  options.chunk_cells = gn09_next::chunk_cells;
+  options.window.horizontal_radius = options.window.vertical_radius = 3;
+  options.workers = 4;
+  options.arena_vertices = 5'000'000;
+  options.underwater = true;
+  options.rock_palette = true;
+  options.ambient = 6.0f;
+  options.lamp = 4.0f;
+  options.fog_density = 0.008f;
+  options.near_plane = .045f;
+  std::string replay;
+  bool start_near_dock = false;
+  uint32_t sonar_hz = interior::default_sonar_hz;
 
-    CLI::App app{"Sail through GN09 from a working submarine cabin"};
-    app.option_defaults()->always_capture_default();
-    app.add_option("--seed", options.seed, "GN09 world seed");
-    app.add_option("--workers", options.workers, "Chunk generation and collision workers")->check(CLI::Range(1, 6));
-    app.add_option("--frames", options.frames, "Frame limit");
-    app.add_option("--sonar-hz", sonar_hz, "Captain's sonar picture refresh rate")->check(CLI::Range(1u, interior::max_sonar_hz));
-    app.add_option("--screenshot", options.screenshot, "Write the frame after --frames to this image (.png, .ppm, .avif)");
-    app.add_flag("--fixed-step", options.fixed_step, "Advance time by 1/60 s per frame instead of the measured interval");
-    app.add_flag("--validation", options.validation, "Enable Vulkan validation");
-    app.add_flag("--dock-approach", start_near_dock, "Start just off a side dock, with a small offset and yaw error");
-    app.add_option("--replay", replay, "Run the captain's manoeuvre, optics, or a docking round trip")
-      ->check(CLI::IsMember({"panel", "optics", "dock"}));
-    if (const auto code = pg::parse_cli(app, argc, argv)) return *code;
-    if (!options.screenshot.empty() && options.frames == 0) options.frames = 1;
+  CLI::App app{"Sail through GN09 from a working submarine cabin"};
+  app.option_defaults()->always_capture_default();
+  app.add_option("--seed", options.seed, "GN09 world seed");
+  app.add_option("--workers", options.workers, "Chunk generation and collision workers")->check(CLI::Range(1, 6));
+  app.add_option("--frames", options.frames, "Frame limit");
+  app.add_option("--sonar-hz", sonar_hz, "Captain's sonar picture refresh rate")->check(CLI::Range(1u, interior::max_sonar_hz));
+  app.add_option("--screenshot", options.screenshot, "Write the frame after --frames to this image (.png, .ppm, .avif)");
+  app.add_flag("--fixed-step", options.fixed_step, "Advance time by 1/60 s per frame instead of the measured interval");
+  app.add_flag("--validation", options.validation, "Enable Vulkan validation");
+  app.add_flag("--dock-approach", start_near_dock, "Start just off a side dock, with a small offset and yaw error");
+  app.add_option("--replay", replay, "Run the captain's manoeuvre, optics, or a docking round trip")
+    ->check(CLI::IsMember({"panel", "optics", "dock"}));
+  if (const auto code = pg::parse_cli(app, argc, argv)) return *code;
+  if (!options.screenshot.empty() && options.frames == 0) options.frames = 1;
 
-    gn09_next::runtime world;
-    // Место стыковки считается по шлюзу отсека (scene/room.tavl): модуль отсека загружается раньше.
-    const auto cabin_module = interior::load_cabin(SUBMARINE_CABIN_RESOURCES);
-    auto dock = local_outpost(world, options.seed);
-    const bool at_dock = start_near_dock || replay == "dock";
-    if (at_dock && !dock) devils_engine::utils::error{}("submarine_coop seed {}: no side dock in the local sectors", options.seed);
-    const auto start = at_dock ? dock_approach(*dock) : starting_site(world, options.seed);
-    options.start = start.position.key;
-    options.start_offset_valid = true;
-    options.start_offset = start.position.position;
-    chunks::world_memory memory;
-    options.memory = &memory;
-    const jolt_runtime physics;
-    voyage trip(physics, world, cabin_module, options.seed, start, options.window, std::move(dock));
-    const auto mode = replay == "panel" ? replay_mode::panel : replay == "optics" ? replay_mode::optics :
-                      replay == "dock" ? replay_mode::dock : replay_mode::manual;
-    voyage_view view(trip, mode);
-    options.control = [&](const pg::camera_motion& input, const float dt, const float aspect) {
-      return view.frame(input, dt, aspect);
-    };
-    options.scene = chunks::viewer_scene{
-      .modules = {SUBMARINE_VOYAGE_RESOURCES, SUBMARINE_DECK_RESOURCES},
-      .graph = "submarine_voyage",
-      .bind_input = bind_input,
-      .setup = [&view, &cabin_module, sonar_hz](auto& resources, auto& graphics, auto& assets) -> chunks::viewer_scene::frame_upload {
-        auto screens = std::make_shared<interior::cabin_screens>(resources, graphics, assets, cabin_module, sonar_hz);
-        return [&view, screens = std::move(screens)](auto& base, const auto& frame, const uint32_t width, const uint32_t height) {
-          view.upload(*screens, base, frame, width, height);
-        };
-      }
-    };
-    const int result = chunks::run_viewer(options, [&](const auto&, uint64_t) { return trip.boat.factory(); });
-    const auto& state = trip.room.state();
-    const auto& hull = trip.boat.hull();
-    const auto& stats = trip.boat.stats();
-    std::cout << std::format("submarine_coop seed {}: {} hull ticks, {} cabin ticks, {} contacts, "
-                           "position ({:.2f}, {:.2f}, {:.2f}), speed {:.2f} m/s, cut tick {}, "
-                           "cargo ({:.2f}, {:.2f}, {:.2f}), optics {}\n",
-      options.seed, hull.tick, state.tick, stats.contact_ticks, state.motion.position.x, state.motion.position.y,
-      state.motion.position.z, glm::length(hull.linear_velocity), view.cut_tick(),
-      state.cargo_centre.x, state.cargo_centre.y, state.cargo_centre.z,
-      state.crew.remote ? (state.ship.optics.light[state.ship.optics.device()] ? "lit" : "open") : "stowed");
-    if (mode == replay_mode::dock) {
-      std::cout << std::format("submarine_coop docking: {}, walked {:.2f} m from the airlock\n",
-                               view.dock_replay().complete() ? "returned aboard" : "in progress",
-                               view.dock_replay().walk_distance());
+  gn09_next::runtime world;
+  // Место стыковки считается по шлюзу отсека (scene/room.tavl): модуль отсека загружается раньше.
+  const auto cabin_module = interior::load_cabin(SUBMARINE_CABIN_RESOURCES);
+  auto dock = local_outpost(world, options.seed);
+  const bool at_dock = start_near_dock || replay == "dock";
+  if (at_dock && !dock) devils_engine::utils::error{}("submarine_coop seed {}: no side dock in the local sectors", options.seed);
+  const auto start = at_dock ? dock_approach(*dock) : starting_site(world, options.seed);
+  options.start = start.position.key;
+  options.start_offset_valid = true;
+  options.start_offset = start.position.position;
+  chunks::world_memory memory;
+  options.memory = &memory;
+  const jolt_runtime physics;
+  voyage trip(physics, world, cabin_module, options.seed, start, options.window, std::move(dock));
+  const auto mode = replay == "panel" ? replay_mode::panel : replay == "optics" ? replay_mode::optics :
+                    replay == "dock" ? replay_mode::dock : replay_mode::manual;
+  voyage_view view(trip, mode);
+  options.control = [&](const pg::camera_motion& input, const float dt, const float aspect) {
+    return view.frame(input, dt, aspect);
+  };
+  options.scene = chunks::viewer_scene{
+    .modules = {SUBMARINE_VOYAGE_RESOURCES, SUBMARINE_DECK_RESOURCES},
+    .graph = "submarine_voyage",
+    .bind_input = bind_input,
+    .setup = [&view, &cabin_module, sonar_hz](auto& resources, auto& graphics, auto& assets) -> chunks::viewer_scene::frame_upload {
+      auto screens = std::make_shared<interior::cabin_screens>(resources, graphics, assets, cabin_module, sonar_hz);
+      return [&view, screens = std::move(screens)](auto& base, const auto& frame, const uint32_t width, const uint32_t height) {
+        view.upload(*screens, base, frame, width, height);
+      };
     }
-    return result;
-  } catch (const std::exception& error) {
-    std::cerr << error.what() << '\n';
-    return 1;
+  };
+  const int result = chunks::run_viewer(options, [&](const auto&, uint64_t) { return trip.boat.factory(); });
+  const auto& state = trip.room.state();
+  const auto& hull = trip.boat.hull();
+  const auto& stats = trip.boat.stats();
+  std::cout << std::format("submarine_coop seed {}: {} hull ticks, {} cabin ticks, {} contacts, "
+                         "position ({:.2f}, {:.2f}, {:.2f}), speed {:.2f} m/s, cut tick {}, "
+                         "cargo {}({:.2f}, {:.2f}, {:.2f}), optics {}\n",
+    options.seed, hull.tick, state.tick, stats.contact_ticks, state.motion.position.x, state.motion.position.y,
+    state.motion.position.z, glm::length(hull.linear_velocity), view.cut_tick(),
+    state.cargo_aboard ? "" : "lost at ", state.cargo_centre.x, state.cargo_centre.y, state.cargo_centre.z,
+    state.crew.remote ? (state.ship.optics.light[state.ship.optics.device()] ? "lit" : "open") : "stowed");
+  if (mode == replay_mode::dock) {
+    std::cout << std::format("submarine_coop docking: {}, walked {:.2f} m from the airlock\n",
+                             view.dock_replay().complete() ? "returned aboard" : "in progress",
+                             view.dock_replay().walk_distance());
   }
+  return result;
 }

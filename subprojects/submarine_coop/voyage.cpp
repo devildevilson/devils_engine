@@ -34,7 +34,7 @@ std::optional<outpost_dock> local_outpost(gn09_next::runtime& world, const uint6
     const auto& air = interior::airlock_geometry();
     const auto mate = seam - forward * double(air.x) - normal * double(air.seam) - glm::dvec3(cabin_origin);
     outpost_dock result{{{{}, mate}, heading_of(forward)}, mate - normal * .9,
-                        point(station->field("station_meta", "beacon"), 0), sector};
+                        point(station->field("station_meta", "beacon"), 0)};
     chunks::rebase(result.mate.position, chunk_span);
     return result;
   }

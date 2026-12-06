@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
-#include <exception>
 #include <unordered_map>
 #include <utility>
 
@@ -44,7 +43,12 @@ constexpr float mass_kg = 12000.0f;
 constexpr float brake_acceleration = 6.0f;
 constexpr float mesh_margin = 0.4f;
 constexpr float stop_margin = 0.15f;
-constexpr uint32_t capture_ticks = 66;
+// The berth capture continues the hull's own motion and closes on the berth at latch_speed: the last tick of the
+// capture is the bump of the latch. Its length follows the distance and the turn to the berth.
+constexpr float capture_peak_speed = .8f;
+constexpr float capture_peak_turn = .35f;
+constexpr float capture_min_seconds = 1.1f;
+constexpr float latch_speed = .12f;
 constexpr uint32_t berth_fixture_slots = 12;
 constexpr float lookahead_seconds = 0.7f;
 constexpr int64_t origin_radius_chunks = 4;
@@ -195,6 +199,7 @@ struct simulation::implementation {
   struct capture {
     hull_state from;
     launch_site target;
+    uint32_t ticks = 0;
     uint32_t tick = 0;
   };
   std::optional<capture> docking;
@@ -271,24 +276,28 @@ struct simulation::implementation {
     return std::nullopt;
   }
 
-  void publish_chunks() {
-    const auto began = std::chrono::steady_clock::now();
+  // The collision window moves only together with the streamer's (see simulation::move_window).
+  chunk_key move_window() {
     const auto centre = stream_centre();
-    const bool moved = window.centre != centre;
-    if (moved) {
-      window.centre = centre;
-      for (auto it = resident.begin(); it != resident.end();) {
-        if (window.contains(it->first)) {
-          ++it;
-          continue;
-        }
-        if (!it->second.IsInvalid()) --stats.static_bodies;
-        remove(it->second);
-        ++stats.unloaded;
-        it = resident.erase(it);
+    if (window.centre == centre) return centre;
+    window.centre = centre;
+    for (auto it = resident.begin(); it != resident.end();) {
+      if (window.contains(it->first)) {
+        ++it;
+        continue;
       }
+      if (!it->second.IsInvalid()) --stats.static_bodies;
+      remove(it->second);
+      ++stats.unloaded;
+      it = resident.erase(it);
     }
-    if (delivered.empty() && !moved) return;
+    stats.resident = resident.size();
+    return centre;
+  }
+
+  void publish_chunks() {
+    if (delivered.empty()) return;
+    const auto began = std::chrono::steady_clock::now();
     for (const auto& chunk : delivered) {
       if (!window.contains(chunk.key) || resident.contains(chunk.key)) continue;
       JPH::BodyID id;
@@ -304,7 +313,6 @@ struct simulation::implementation {
         ++stats.static_bodies;
       }
       resident.emplace(chunk.key, id);
-      ++stats.published;
       stats.worst_cooking_ms = std::max(stats.worst_cooking_ms, chunk.milliseconds);
     }
     delivered.clear();
@@ -438,9 +446,9 @@ struct simulation::implementation {
 
     const float thrust = command.thrust * (command.thrust >= 0 ? max_speed : 3.0f);
     const auto requested = command.powered ? forward * thrust + glm::vec3(0, command.vertical_thrust * 2.5f, 0) : glm::vec3(0);
-    const auto target = clamp_length(requested, command.brake ? 0.0f : stats.clearance_speed);
+    const auto target = clamp_length(requested, stats.clearance_speed);
     const auto velocity = vector(bodies().GetLinearVelocity(hull_id));
-    const bool braking = command.brake || stats.clearance_speed < glm::length(velocity);
+    const bool braking = stats.clearance_speed < glm::length(velocity);
     const bool coasting = (!command.powered || command.coast) && !braking;
     const auto acceleration = coasting ? -coasting_drag * velocity :
       clamp_length((target - velocity) * (braking ? 5.0f : 1.8f), braking ? brake_acceleration : 3.0f);
@@ -448,7 +456,7 @@ struct simulation::implementation {
     // supplies water resistance and the bounded thrust of this prototype.
     bodies().AddForce(hull_id, (fp(acceleration) - physics.GetGravity()) * mass_kg);
     // A positive rudder turns to starboard, which is a negative rotation about +Y.
-    const float yaw_rate = command.brake || !command.powered ? 0.0f : -command.rudder * 0.65f;
+    const float yaw_rate = command.powered ? -command.rudder * 0.65f : 0.0f;
     const float yaw_change = yaw_rate - bodies().GetAngularVelocity(hull_id).GetY();
     bodies().AddTorque(hull_id, JPH::Vec3(0, std::clamp(yaw_change * (coasting ? .85f : 4.0f), -1.8f, 1.8f) * yaw_inertia, 0));
 
@@ -504,20 +512,35 @@ struct simulation::implementation {
 
   bool begin_berth(const launch_site& target) {
     if (!can_berth(target) || !capture_clear(target.position, heading_rotation(target.heading))) return false;
-    docking = capture{state, target};
+    const auto distance = glm::distance(chunks::absolute_position(state.position, chunk_span),
+                                        chunks::absolute_position(target.position, chunk_span));
+    // A cubic from rest-to-rest peaks at 1.5 times its mean rate.
+    const float seconds = std::max({capture_min_seconds, 1.5f * float(distance) / capture_peak_speed,
+                                    1.5f * std::abs(heading_error(target.heading)) / capture_peak_turn});
+    docking = capture{state, target, uint32_t(std::ceil(seconds / tick_seconds))};
     bodies().SetMotionType(hull_id, JPH::EMotionType::Kinematic, JPH::EActivation::Activate);
     return true;
   }
 
+  // Hermite curves from the pose and velocity the capture started with to the berth, reached at latch_speed with no
+  // turn left: no jump of velocity at the start, a bump of latch_speed at the end.
   void advance_berth() {
     auto& capture = *docking;
-    const float t = float(++capture.tick) / float(capture_ticks);
-    const double fraction = t * t * (2 - t);
+    const double s = double(++capture.tick) / double(capture.ticks);
+    const double h10 = s * s * s - 2 * s * s + s, h01 = 3 * s * s - 2 * s * s * s, h11 = s * s * s - s * s;
+    const double seconds = double(capture.ticks) * tick_seconds;
     const auto from = chunks::absolute_position(capture.from.position, chunk_span);
     const auto target = chunks::absolute_position(capture.target.position, chunk_span);
-    chunks::local_frame frame{{}, from + (target - from) * fraction};
+    const auto approach = target - from;
+    const double distance = glm::length(approach);
+    const auto arrival = distance > 1e-3 ? approach * (double(latch_speed) / distance) : glm::dvec3(0);
+    chunks::local_frame frame{{}, from + glm::dvec3(capture.from.linear_velocity) * (seconds * h10) + approach * h01 +
+                                      arrival * (seconds * h11)};
     chunks::rebase(frame, chunk_span);
-    const auto orientation = glm::slerp(capture.from.rotation, heading_rotation(capture.target.heading), float(fraction));
+    const float start_heading = heading_of(capture.from.rotation * glm::vec3(1, 0, 0));
+    const double turn = std::remainder(double(capture.target.heading) - start_heading, 2 * JPH::JPH_PI);
+    const double turned = double(heading_rate(capture.from.angular_velocity)) * seconds * h10 + turn * h01;
+    const auto orientation = heading_rotation(float(start_heading + turned));
     if (!capture_clear(frame, orientation)) {
       docking.reset();
       stop_hull(JPH::EMotionType::Dynamic);
@@ -528,7 +551,7 @@ struct simulation::implementation {
       state.position = frame;
       state.rotation = orientation;
       bodies().SetPositionAndRotation(hull_id, fp(local(frame)), rotation(orientation), JPH::EActivation::DontActivate);
-      if (capture.tick == capture_ticks) {
+      if (capture.tick == capture.ticks) {
         docking.reset();
         berthed = true;
       }
@@ -546,8 +569,10 @@ struct simulation::implementation {
   }
 
   void install_berth_fixtures(const std::span<const fixture> items, const glm::vec3 cabin_origin) {
-    if (!berthed || !berth_fixtures.empty() || items.size() > berth_fixture_slots)
-      utils::error{}("submarine_coop berth: cannot install {} fixtures", items.size());
+    if (!berthed) utils::error{}("submarine_coop berth: fixtures installed while the hull is not berthed");
+    if (!berth_fixtures.empty()) utils::error{}("submarine_coop berth: {} fixtures are already installed", berth_fixtures.size());
+    if (items.size() > berth_fixture_slots)
+      utils::error{}("submarine_coop berth: {} fixtures exceed {} body slots", items.size(), berth_fixture_slots);
     const auto cabin = local(state.position) + state.rotation * cabin_origin;
     for (const auto& item : items) {
       const JPH::BodyCreationSettings settings(new JPH::BoxShape(fp(item.half), .012f),
@@ -627,11 +652,8 @@ simulation::~simulation() = default;
 chunks::generator_factory simulation::factory() {
   return impl_->world.factory(impl_->seed, [state = impl_.get()](const originator::generator_result& chunk,
                                                                chunks::chunk_mesh& mesh) {
-    try {
-      mesh.deliver = [state, cooked = cook(mesh.key, chunk)] { state->delivered.push_back(cooked); };
-    } catch (...) {
-      mesh.deliver = [failure = std::current_exception()] { std::rethrow_exception(failure); };
-    }
+    // A failure of cook is a critical error on the worker thread: utils::error logs it and the process stops there.
+    mesh.deliver = [state, cooked = cook(mesh.key, chunk)] { state->delivered.push_back(cooked); };
   });
 }
 
@@ -658,6 +680,7 @@ void simulation::walk_outpost(const float forward, const float right, const floa
 }
 const std::optional<outpost_walker>& simulation::walker() const { return impl_->walker; }
 chunk_key simulation::stream_centre() const { return impl_->stream_centre(); }
+chunk_key simulation::move_window() { return impl_->move_window(); }
 
 float simulation::camera_fraction(const glm::vec3& offset) const {
   const auto hit = impl_->surface_hit(impl_->local(hull().position), offset);

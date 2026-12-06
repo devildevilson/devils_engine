@@ -27,7 +27,6 @@ struct view_point {
 struct view_motion {
   double forward_speed;
   double vertical_speed;
-  double depth;
   double heading;
   view_point position;
 };
@@ -36,7 +35,6 @@ struct view_helm {
   bool automatic;
   double thrust;
   double vertical;
-  double course;
   double ordered_course; // The course the helm steers to now.
   view_point target;
   double command_thrust; // The thrust the helm commands this tick, with the autopilot.
@@ -52,7 +50,6 @@ struct view_mark {
 struct view_sonar {
   bool active;
   int64_t scale;
-  double range;
   std::vector<double> ranges;
   std::optional<view_mark> mark;
   std::optional<double> target_y;
@@ -152,11 +149,11 @@ screen_view make_view(const cabin_state& state) {
   const auto command = state.command();
   screen_view view{
     .tick = int64_t(state.tick),
-    .motion = {motion.forward_speed, motion.vertical_speed, -motion.position.y, motion.heading, point_of(motion.position)},
-    .helm = {std::string(helm_mode_name(helm.mode)), helm.automatic(), helm.thrust, helm.vertical, helm.course,
+    .motion = {motion.forward_speed, motion.vertical_speed, motion.heading, point_of(motion.position)},
+    .helm = {std::string(helm_mode_name(helm.mode)), helm.automatic(), helm.thrust, helm.vertical,
              ordered_course(helm, motion), point_of(helm.target_position), command.thrust, command.coast},
     .power = {ship.power.engines},
-    .sonar = {sonar.active, int64_t(sonar.scale) + 1, sonar.range(), {}, std::nullopt, sonar.target_y,
+    .sonar = {sonar.active, int64_t(sonar.scale) + 1, {}, std::nullopt, sonar.target_y,
               sonar.destination().has_value()},
     .breaker = {},
     .status = {ship.status.module + 1, ship.status.faults_only},
@@ -313,8 +310,8 @@ public:
   const cabin_state* drawing = nullptr; // The state of the draw in progress.
   bool sonar_ready = false; // The renderer has sonar pictures for this frame.
 
-  void install(sol::state& lua, sol::environment& env) {
-    auto cabin = env.create_named("cabin");
+  void install(visage::world_panels& panels) {
+    auto cabin = panels.script_env().create_named("cabin");
     cabin.set_function("layout", &cabin_host::layout, this);
     cabin.set_function("sonar_point", &cabin_host::sonar_point_of, this);
     cabin.set_function("sonar_position", &cabin_host::sonar_position_of, this);
@@ -324,7 +321,8 @@ public:
     cabin.set_function("manual_lift_y", &cabin_host::lift_y, this);
     cabin.set_function("degrees", &cabin_host::degrees, this);
     cabin.set_function("sonar_image", &cabin_host::sonar_image, this);
-    lua_ = &lua;
+    panels_ = &panels;
+    lua_ = &panels.script_state();
   }
 
   void reset() { layout_ = sol::object(); }
@@ -339,7 +337,8 @@ private:
     return lua_->create_table_with("x", value.x, "y", value.y, "w", value.w, "h", value.h);
   }
 
-  // The console layout (layouts/captain.tavl) with the sonar areas and openings, built once.
+  // The console layout (layouts/captain.tavl) with the sonar areas and openings, built once; read-only, since every
+  // panel gets the same table.
   sol::object layout() {
     if (layout_.valid() && layout_ != sol::lua_nil) return layout_;
     const auto& console = layout::console();
@@ -366,7 +365,7 @@ private:
         lua.create_table_with("area", rect_table(sonar_area(view)), "opening", rect_table(sonar_opening(view)));
     }
     table["sonar"] = sonar;
-    layout_ = table;
+    layout_ = panels_->read_only(table);
     return layout_;
   }
 
@@ -392,6 +391,8 @@ private:
   float lift_y(const float thrust) const { return layout::manual_lift_y(thrust); }
   // Compass degrees 0..359 of a heading, 000 = world +X, as the C++ screens rounded it (in float).
   int degrees(const float radians) const {
+    // NaN, inf or a value past long in lround is not a heading.
+    if (!(std::abs(radians) <= 1e6f)) error{}("submarine_coop screens: cabin.degrees({}) needs a heading within 1e6 rad", radians);
     constexpr float turn = 2 * std::numbers::pi_v<float>;
     return (int(std::lround(radians * 360 / turn)) % 360 + 360) % 360;
   }
@@ -401,6 +402,7 @@ private:
     return visage::tex_id::pack(visage::gui_draw_mode::image, uint32_t(sonar_view_of(view)));
   }
 
+  visage::world_panels* panels_ = nullptr;
   sol::state* lua_ = nullptr;
   sol::object layout_;
 };
@@ -438,7 +440,7 @@ struct cabin_panels::impl {
     lua.new_usertype<screen_commands>("screen_commands", sol::no_constructor, "send", &screen_commands::send);
     commands_object = sol::make_object(lua, &commands);
     commands.limit = settings.commands_per_input;
-    cabin.install(lua, panels.script_env());
+    cabin.install(panels);
     // The kit draws the panel's frame itself, edge to edge.
     panels.batch().context().style.window.padding = nk_vec2(0, 0);
   }

@@ -43,6 +43,9 @@ constexpr float pi = std::numbers::pi_v<float>;
 const glm::vec3 crate_half{.36f, .36f, .36f};
 const glm::vec3 spawn_feet{-4.0f, .025f, 0};
 const glm::vec3 spawn_crate{.58f, .38f, .05f};
+// Past this distance from the cabin's origin a loose body has fallen out where nothing holds it (the open airlock at a
+// berth has only its threshold): it is removed. The game's structures must be sealed instead.
+constexpr float cargo_lost_radius = 8.0f;
 
 // The boxes that collide in the cabin world: the room of scene/room.tavl and the boat's side of the airlock. The
 // station floor and the two side posts of its frame are the boat's too until the actor crosses the seam (voyage.cpp).
@@ -162,7 +165,7 @@ struct cabin::world {
   ~world() {
     actor = nullptr;
     for (const auto id : fixed_ids) remove(id);
-    remove(crate);
+    if (!crate.IsInvalid()) remove(crate);
     if (!hatch.IsInvalid()) remove(hatch);
   }
 
@@ -289,10 +292,12 @@ struct cabin::world {
       crew.view_direction = {horizontal * std::cos(crew.heading), std::sin(crew.pitch), horizontal * std::sin(crew.heading)};
       crew.aimed_at = aimed_at(crew.eye, crew.view_direction);
     }
-    const auto rotation = bodies().GetRotation(crate);
-    published.cargo_centre = glm_vec(bodies().GetPosition(crate));
-    published.cargo_rotation = {rotation.GetW(), rotation.GetX(), rotation.GetY(), rotation.GetZ()};
-    published.cargo_velocity = glm_vec(bodies().GetLinearVelocity(crate));
+    published.cargo_aboard = !crate.IsInvalid();
+    if (published.cargo_aboard) {
+      const auto rotation = bodies().GetRotation(crate);
+      published.cargo_centre = glm_vec(bodies().GetPosition(crate));
+      published.cargo_rotation = {rotation.GetW(), rotation.GetX(), rotation.GetY(), rotation.GetZ()};
+    }
     published.motion = motion;
     arrive(published.ship.helm, motion);
   }
@@ -311,12 +316,18 @@ struct cabin::world {
     }
     if (crew.focused == station_id::rail) locomotion = slip = Vec3::sZero();
     if (actor) move(free ? input : actor_input{}, motion);
-    const auto cargo_delta = -fp(motion.frame_delta(glm_vec(Vec3(bodies().GetCenterOfMassPosition(crate))),
-                                                   glm_vec(bodies().GetLinearVelocity(crate))));
-    if (!cargo_delta.IsNearZero()) bodies().AddForce(crate, cargo_delta * (crate_mass_kg / tick_seconds));
+    if (!crate.IsInvalid()) {
+      const auto cargo_delta = -fp(motion.frame_delta(glm_vec(Vec3(bodies().GetCenterOfMassPosition(crate))),
+                                                     glm_vec(bodies().GetLinearVelocity(crate))));
+      if (!cargo_delta.IsNearZero()) bodies().AddForce(crate, cargo_delta * (crate_mass_kg / tick_seconds));
+    }
     const auto result = physics.Update(tick_seconds, 1, &scratch, &jobs);
     if (result != JPH::EPhysicsUpdateError::None)
       error{}("submarine_coop interior tick {}: Jolt update flags {}", published.tick, uint32_t(result));
+    if (!crate.IsInvalid() && bodies().GetPosition(crate).Length() > cargo_lost_radius) {
+      remove(crate);
+      crate = JPH::BodyID();
+    }
     publish(motion);
     if (actor && !input.leave) operate(input, commands, motion);
     advance(published.ship);

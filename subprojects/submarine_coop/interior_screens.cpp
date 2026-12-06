@@ -40,16 +40,13 @@ namespace pg = devils_engine::playground;
 using devils_engine::utils::error;
 
 constexpr uint32_t ink = 0xdceee6;
-constexpr uint32_t dim = 0x93acae;
 constexpr uint32_t amber = 0xf4c171;
 constexpr uint32_t panel = 0x101d24;
-constexpr uint32_t tile = 0x1f353e;
 constexpr uint32_t selected = 0x355760;
 constexpr float turn = 2 * std::numbers::pi_v<float>;
 constexpr float canvas_height = 240;
 
 nk_color colour(const uint32_t rgb) { return nk_rgb((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255); }
-// Compass 000 is world +X and 090 is world +Z, as in frame.h.
 
 enum class align { left, centre, right };
 
@@ -62,29 +59,23 @@ constexpr std::array<std::string_view, 4> typeface_ids{
 // Tuned for the Crimson atlas before the other fonts came; the others are measured by their capital H.
 constexpr float serif_cap_centre = .69f;
 
-// The screens draw in fractions of the window through the engine canvas. The adapter keeps the cabin's rect type
-// and 0xRRGGBB colours. Sizes in pixels — radii, weights, fonts, paddings — are given for a window 240 px high
+// The native screens left (the optic glass, the console backdrop) draw in fractions of the window through the
+// engine canvas. The adapter keeps the cabin's rect type and 0xRRGGBB colours. Sizes in pixels — radii, weights, fonts, paddings — are given for a window 240 px high
 // (canvas_height); scale turns them into pixels of the actual window, so a full-screen console draws at the
 // resolution of the viewport.
 struct canvas {
   visage::world_ui_canvas surface;
-  nk_command_buffer* commands;
   float scale;
 
-  explicit canvas(const visage::world_ui_canvas& target)
-    : surface(target), commands(target.commands()), scale(target.size().y / canvas_height) {}
+  explicit canvas(const visage::world_ui_canvas& target) : surface(target), scale(target.size().y / canvas_height) {}
 
   static visage::ui_rect area(const rect value) { return {value.x, value.y, value.w, value.h}; }
-  struct nk_rect pixels(const rect value) const { return surface.pixels(area(value)); }
   float px(const float reference) const { return reference * scale; }
   void fill(const rect value, const uint32_t paint, const float radius = 0) const {
     surface.fill(area(value), colour(paint), px(radius));
   }
   void line(const glm::vec2 a, const glm::vec2 b, const uint32_t paint, const float weight = 2) const {
     surface.line(a, b, colour(paint), px(weight));
-  }
-  void disc(const glm::vec2 centre, const float radius, const uint32_t paint) const {
-    surface.disc(centre, px(radius), colour(paint));
   }
 
   void text(const rect value, const std::string_view label, const float preferred, const uint32_t paint = ink,
@@ -94,19 +85,10 @@ struct canvas {
     surface.text(area(value), label, int(std::lround(px(preferred))), colour(paint), placement, px(padding),
                  uint32_t(font));
   }
-  // Width in reference pixels of a line at the preferred size, before fitting.
-  float text_width(const std::string_view label, const float preferred, const typeface font) const {
-    return surface.text_width(label, int(std::lround(px(preferred))), uint32_t(font)) / scale;
-  }
 
   void button(const rect value, const std::string_view label, const uint32_t paint = selected, const int size = 27) const {
     fill(value, paint, 4);
     text(value, label, size, ink, align::centre);
-  }
-
-  void title(const std::string_view name) const {
-    text({.065f, .038f, .87f, .18f}, name, 48);
-    fill({.075f, .222f, .85f, .006f}, selected);
   }
 
   void cursor(const glm::vec2 p) const {
@@ -121,7 +103,6 @@ struct canvas {
 using display = void (*)(const canvas&, const cabin_state&, const operator_state&);
 
 constexpr uint32_t console_black = 0x020805;
-constexpr uint32_t engraved_ink = 0xe2d9b8;
 
 void draw_console_backdrop(const canvas& ui, const cabin_state&, const operator_state&) {
   ui.fill({0, 0, 1, 1}, console_black);
@@ -280,18 +261,13 @@ struct cabin_screens::data {
     sonar_sample.reset();
   }
 
-  // Opaque panels draw their own frame; glass and full-screen windows only draw their contents.
-  // draw(const canvas&) fills the window. Opaque panels draw their own frame; glass and full-screen windows only
-  // draw their contents. The focused window shows the operator's cursor on top.
+  // draw(const canvas&) fills the window with its contents, no frame. The focused window shows the operator's
+  // cursor on top.
   template <class contents>
   void add(const std::string_view title, const glm::vec2 size, const visage::world_ui_transform& placement,
-           const operator_state& hands, const contents& draw, const bool focused, const bool framed) {
+           const operator_state& hands, const contents& draw, const bool focused) {
     if (const auto target = batch.begin_window(title, size, placement)) {
       const canvas ui(*target);
-      if (framed) {
-        ui.fill({0, 0, 1, 1}, focused ? 0x558982 : selected);
-        ui.fill({.009f, .012f, .982f, .976f}, panel);
-      }
       draw(ui);
       if (focused) ui.cursor(hands.cursor);
     }
@@ -301,9 +277,9 @@ struct cabin_screens::data {
   // height is the canvas height in pixels; above canvas_height the canvas scales its pixel sizes up.
   template <class contents>
   void add_surface(const surface& face, const std::string_view title, const operator_state& hands, const contents& draw,
-                   const bool focused, const bool glass = false, const float height = canvas_height) {
+                   const bool focused, const float height = canvas_height) {
     const auto size = panel_size(face, height);
-    add(title, size, visage::place_on_surface(face, size), hands, draw, focused, !glass);
+    add(title, size, visage::place_on_surface(face, size), hands, draw, focused);
   }
 
   // A full-screen window has as many pixels as it covers in the viewport.
@@ -312,7 +288,7 @@ struct cabin_screens::data {
                   const std::string_view title, const operator_state& hands, const contents& draw, const bool focused) {
     const float height = std::max(1.0f, std::round(clip_scale.y * float(viewport_height)));
     const glm::vec2 size{std::round(height * aspect), height};
-    add(title, size, visage::place_on_screen(clip_scale, size), hands, draw, focused, false);
+    add(title, size, visage::place_on_screen(clip_scale, size), hands, draw, focused);
   }
 };
 
@@ -397,7 +373,7 @@ void cabin_screens::upload(painter::graphics_base& graphics, const cabin_state& 
       if (panels.has(face.id)) draw_panel(face);
     }
     if (!overview && crew.remote)
-      screens.add_surface(placed(optic_glass), "optic_glass", hands, native(draw_optic), true, true);
+      screens.add_surface(placed(optic_glass), "optic_glass", hands, native(draw_optic), true);
   }
   if (pointer) desk.submit(pointer->post, sent);
   panels.panels().convert(width, height);
