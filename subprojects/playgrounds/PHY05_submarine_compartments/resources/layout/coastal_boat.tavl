@@ -2,26 +2,72 @@
 name = "PHY05 coastal boat"
 imported = {
   file = "coastal_boat.glb", hull = HullSkin
+  // Настил: ровный пол над днищем; объёмы отсеков доходят до обшивки под ним.
   decks = [{ id = main, name = "Main deck", node = MainDeck }]
+  // Весь корпус и переборки — ячейки 0,125 м. Удар делает дыру в радиусе и трещины вокруг;
+  // `crack = true` оставляет только трещины.
+  plating = {
+    step = 0.125
+    // Профили ударов: узор пробоины. Ядро — дыра с радиусом, меняющимся по углу (`wobble` —
+    // доля среднего `core`, `lobes` — старшая гармоника края), пояс трещин `rim`, лучи трещин
+    // `rays` длиной около `ray_length`; `follow` — доля лучей вдоль шпангоутов и стрингеров.
+    // Лепестки по краю загнуты внутрь, у внутреннего взрыва (`outward`) — наружу.
+    profiles = [
+      { id = near_blast, name = "Near blast", core = 0.35, wobble = 0.45, lobes = 6, rim = 0.15,
+        rays = 7, ray_length = 0.9, follow = 0.6 },
+      { id = ram, name = "Ram", core = 0.5, wobble = 0.15, lobes = 3, rim = 0.25,
+        rays = 10, ray_length = 0.5, follow = 0.9 },
+      { id = inner_blast, name = "Internal blast", core = 0.3, wobble = 0.5, lobes = 7, rim = 0.1,
+        rays = 5, ray_length = 0.7, follow = 0.5, outward = true },
+      // Скребок о скалу: длинная узкая полоса вдоль хода, больше трещин, чем дыр.
+      { id = scrape, name = "Rock scrape", core = 0.09, wobble = 0.6, lobes = 4, stretch = 2.4, rim = 0.1,
+        rays = 4, ray_length = 0.3, follow = 0.9 }
+    ]
+    hits = [
+      // Пробоина левого борта машинного: в приседе пройти можно, стоя — нет.
+      { at = [-2.24, 0.55, -11.18], radius = 0.6 },
+      // Сочащийся шов правого борта носового склада.
+      { at = [2.24, 1.24, 10.8], radius = 0.3, crack = true }
+    ]
+  }
 }
+// Экипаж. Костюмы: предел избыточного давления воды в барах. Без костюма человек выдерживает около
+// 20 м воды; на глубине в залитый отсек идут только в костюме.
+crew = {
+  bare_limit = 2.0
+  // Поток импульса струи на теле, который сбивает с ног, Н.
+  knockdown = 300
+  // Вода на человеке — игровые ручки; суффикс — единица: _s секунды, _f доля силы потока,
+  // _p проценты, _mps м/с, _m метры. Первичный напор surge_s бьёт в полную силу и сбивает; потом
+  // поток сносит долей: сухо dry_f, по шею neck_f, вплавь swimming_f, а в отсеке, заполненном на
+  // open_sea_p процентов, не сносит. Руками человек продвигается хотя бы на grip_mps. По дну идут,
+  // пока вода не выше neck_m, по шею со скоростью neck_mps; глубже плывут. Вода отсека гасит
+  // затопленную струю: на каждые jet_fade_m пути под водой её сила падает в e раз.
+  water = { surge_s = 3.0, dry_f = 0.35, neck_f = 0.05, swimming_f = 0.1, open_sea_p = 90, grip_mps = 0.5,
+            neck_m = 1.45, neck_mps = 0.5,
+            jet_fade_m = 1.0 }
+  suits = [
+    { id = diving, name = "Diving suit", limit = 12 },
+    { id = hard, name = "Hard suit", limit = 40 }
+  ]
+}
+// Метры воды над поверхностью бассейна; ключ запуска --depth меняет её без правки файла.
+depth = 0
+discharge = 0.6
+item_spawn = [0.6, 0.3, -10.4]
 spawn = [-0.36, 0, -0.75]
 cargo_spawn = [1.31, 0.3, 10.32]
 section_z = -9.5
 section_wall = 0
 section_headroom = 2.66
 lower_floor = 0
-ladder_stop = 0
 outer_water = 2.10
 pool = { min = [2.24, -0.56, -2.6], max = [7.6, 2.66, 8.6] }
 media = [
   { room = outside, area = { min = [2.24, -0.57, -2.6], max = [7.6, 3.5, 8.6] } },
   { room = outside, area = { min = [-5.8, -0.57, -12.65], max = [-2.24, 3.5, -9.1] } }
 ]
-reserved = [
-  { min = [-2.24, -0.42, -15.5], max = [2.24, 0, 15.5] },
-  { min = [-2.24, 0, -15.5], max = [2.24, 2.66, -13.1] },
-  { min = [-2.24, 0, 13.1], max = [2.24, 2.66, 15.5] }
-]
+reserved = []
 
 compartments = [
   { id = engine, name = "Engine and power plant", volume_node = EngineSpace, paint = 0x626e64, in_hull = true, service = true },
@@ -51,21 +97,11 @@ passages = [
     interlock = wet_inner, filled = wet }
 ]
 repairs = [
-  { id = stern_leak, name = "Engine hull tile", room = engine,
-    access_node = EngineCrackAccess, deck = main
-    aperture = { kind = plating, node = EngineOpening, size = [1.44, 1.55], grid = [3, 2]
-      initial_tiles = [3, 3, 0, 3, 3, 0]
-      // Для решётки ширина и высота заданы долей от тайла, расход — в м³/с на тайл.
-      stages = [[0, 0, 0], [0.13, 0.16, 0.04], [0.38, 0.30, 0.12], [1, 1, 0.3875]]
-    } },
-  { id = bow_seam, name = "Stores hull seam", room = stores, panel_node = StoresCrack,
-    access_node = StoresCrackAccess, deck = main
-    panel = { centre = [0, 0, 0], half = [0.12, 0.30, 0.52], paint = 0x76a9a1 } },
   { id = bridge_window, name = "Bridge porthole", room = bridge, panel_node = BridgeGlass,
     access_node = BridgeGlassAccess, deck = main
     panel = { centre = [0, 0, 0], half = [0.12, 0.28, 0.36], paint = 0x74b0c2 }
     aperture = { kind = glass, node = BridgeGlass, size = [0.72, 0.56]
-      stages = [[0, 0, 0], [0, 0, 0], [0.28, 0.23, 0.16], [0.72, 0.56, 0.42]]
+      stages = [[0, 0], [0, 0], [0.28, 0.23], [0.72, 0.56]]
     } }
 ]
 equipment = [
@@ -97,8 +133,6 @@ slabs = [
   { x = [-5.8, -2.24], z = [-12.65, -9.1], level = -0.56, paint = 0x375c62, roof = false }
 ]
 walls = [
-  { normal = z, span = [-2.24, 2.24], at = -13.10, height = [0, 2.66], paint = 0x506464 },
-  { normal = z, span = [-2.24, 2.24], at = 13.10, height = [0, 2.66], paint = 0x506464 },
   { normal = z, span = [2.24, 7.6], at = -2.6, height = [-0.56, 2.48], paint = 0x3d6162 },
   { normal = z, span = [2.24, 7.6], at = 8.6, height = [-0.56, 2.48], paint = 0x3d6162 },
   { normal = x, span = [-2.6, 8.6], at = 7.6, height = [-0.56, 2.48], paint = 0x3d6162 },
@@ -106,15 +140,7 @@ walls = [
   { normal = z, span = [-5.8, -2.24], at = -9.1, height = [-0.56, 2.48], paint = 0x3d6162 },
   { normal = x, span = [-12.65, -9.1], at = -5.8, height = [-0.56, 2.48], paint = 0x3d6162 }
 ]
-frames = [
-  { passage = engine_door, span = [-2.24, 2.24], top = 2.66, paint = 0xa18a66 },
-  { passage = electrics_door, span = [-2.24, 2.24], top = 2.66, paint = 0x506972 },
-  { passage = aft_passage, span = [-2.24, 2.24], top = 2.66, paint = 0x6e7970 },
-  { passage = bridge_door, span = [-2.24, 2.24], top = 2.66, paint = 0x677f90 },
-  { passage = stores_door, span = [-2.24, 2.24], top = 2.66, paint = 0x777454 },
-  { passage = wet_inner, span = [-1.65, 1.65], top = 2.66, paint = 0x547b74 },
-  { passage = wet_outer, span = [-1.65, 1.65], top = 1.55, paint = 0x557e76 }
-]
+frames = []
 boxes = [
   // Стойка щита, койки, шкафы с костюмами и стеллажи.
   { centre = [-2.01, 0.77, -7.10], half = [0.16, 0.77, 0.75], paint = 0x576568 },

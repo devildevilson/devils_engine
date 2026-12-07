@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.30)
 
-add_library(phy05_compartments STATIC lab.cpp layout.cpp model_import.cpp)
+add_library(phy05_compartments STATIC lab.cpp layout.cpp model_import.cpp hull_grid.cpp ragdoll.cpp)
 target_link_libraries(phy05_compartments PUBLIC Jolt::Jolt PRIVATE devils_engine::options devils_engine::utils
   devils_engine::bindings_base devils_engine::playground_resources devils_engine::cgltf)
 target_compile_definitions(phy05_compartments PRIVATE PHY05_RESOURCES="${CMAKE_CURRENT_SOURCE_DIR}/resources")
@@ -22,6 +22,9 @@ if (DEVILS_ENGINE_BUILD_TESTS)
   devils_add_test(NAME PHY05_submarine_compartments_verify COMMAND PHY05_submarine_compartments_verify
     "${CMAKE_CURRENT_SOURCE_DIR}/resources/layout/single_corridor.tavl"
     "${CMAKE_CURRENT_SOURCE_DIR}/resources/layout/imported_decks.tavl"
-    "${CMAKE_CURRENT_SOURCE_DIR}/resources/layout/coastal_boat.tavl")
-  set_tests_properties(PHY05_submarine_compartments_verify PROPERTIES LABELS devils_engine TIMEOUT 30)
+    "${CMAKE_CURRENT_SOURCE_DIR}/resources/layout/coastal_boat.tavl"
+    "${CMAKE_CURRENT_SOURCE_DIR}/resources/layout/round_hull.tavl"
+    "${CMAKE_CURRENT_SOURCE_DIR}/resources/layout/sail_hull.tavl"
+    "${CMAKE_CURRENT_SOURCE_DIR}/resources/layout/tower_hull.tavl")
+  set_tests_properties(PHY05_submarine_compartments_verify PROPERTIES LABELS devils_engine TIMEOUT 60)
 endif()

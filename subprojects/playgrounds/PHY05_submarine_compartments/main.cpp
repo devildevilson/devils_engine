@@ -11,6 +11,7 @@ int main(const int argc, const char* const* argv) {
   phy05::viewer_options options;
   std::string layout_path;
   std::string deck;
+  std::optional<float> depth;
   bool layout_report = false;
   bool verify = false;
   CLI::App app{"PHY05 - watertight compartments, passage clearance and repair"};
@@ -18,14 +19,20 @@ int main(const int argc, const char* const* argv) {
   app.add_flag("--cutaway", options.cutaway, "Start with the overhead cutaway");
   app.add_flag("--section", options.section, "Start with the transverse section looking from stern to bow");
   app.add_flag("--validation", options.validation, "Enable Vulkan validation");
+  app.add_flag("--fall", options.fall, "Fall as a ragdoll on the first simulation step");
   app.add_option("--layout", layout_path, "Read a different TAVL boat layout");
   app.add_option("--deck", deck, "Start on the plan of this imported deck ID");
+  app.add_option("--depth", depth, "Metres of water above the pool surface; overrides the layout");
   app.add_flag("--layout-report", layout_report, "Measure approximate assignments inside the pressure hull without opening a window");
   app.add_flag("--verify-layout", verify, "Check collision, standing spawn and declared repair sightlines without opening a window");
   if (const auto result = playground::parse_cli(app, argc, argv)) return *result;
 
-  const auto layout = phy05::parse_layout(phy05::read_layout_source(layout_path),
+  auto layout = phy05::parse_layout(phy05::read_layout_source(layout_path),
     layout_path.empty() ? "layout/capsule" : layout_path);
+  if (depth) {
+    if (!(*depth >= 0 && *depth <= 256)) utils::error{}("PHY05: --depth {} must be within 0–256 m", *depth);
+    layout.depth = *depth;
+  }
   if (layout_report) phy05::print_layout_report(layout);
   if (verify) {
     const phy05::runtime jolt;

@@ -1,0 +1,86 @@
+// Лодка с верхней рубкой (tools/hull_models.py): круглый корпус с широким плоским верхом и рубка над
+// средней секцией, сильно короче корпуса, с потолком, скошенным к носу. Рубка — часть среднего
+// отсека, вода приходит в неё последней. Наверх ведёт лестница с настила к навесной платформе.
+name = "PHY05 tower hull"
+imported = {
+  file = "tower_hull.glb", hull = HullSkin
+  appendages = [{ node = Screw, paint = 0x8a7a52 }]
+  // Настил и платформа рубки — решётчатые листы: видно насквозь, вода и струи проходят. Лист
+  // поднимают к борту, струя снизу сильнее hold Н срывает его. Платформа навесная: до стенок рубки
+  // зазор, между ней и кормовой стенкой колодец лестницы.
+  decks = [
+    { id = main, name = "Decking", node = Decking, panels = { length = 1.0, across = 2, hold = 6000 } },
+    { id = tower, name = "Tower platform", node = Platform, panels = { length = 1.1, across = 2, hold = 6000 } }
+  ]
+  plating = {
+    step = 0.125
+    hits = []
+  }
+}
+crew = {
+  bare_limit = 2.0
+  knockdown = 300
+  water = { surge_s = 3.0, dry_f = 0.35, neck_f = 0.05, swimming_f = 0.1, open_sea_p = 90, grip_mps = 0.5,
+            neck_m = 1.45, neck_mps = 0.5,
+            jet_fade_m = 1.0 }
+  suits = [
+    { id = diving, name = "Diving suit", limit = 12 }
+  ]
+}
+depth = 0
+discharge = 0.6
+// Мелкий предмет под платформой: человек проходит сквозь него, не толкая.
+item_spawn = [-0.5, 0.3, 1.0]
+spawn = [0, 0, 0.3]
+cargo_spawn = [0.5, 0.3, 4.2]
+section_z = 0.3
+section_wall = 0
+section_headroom = 5
+lower_floor = 0
+// Лестница в колодце рубки: ноги поднимаются до stop, на 0.25 м выше платформы, и с лестницы
+// шагают вперёд на платформу.
+ladders = [{ min = [-0.45, -0.1, -1.42], max = [0.45, 2.9, -0.9], stop = 2.65 }]
+outer_water = 5.2
+media = []
+reserved = []
+
+compartments = [
+  { id = aft, name = "Aft section", volume_node = AftSpace, paint = 0x626e64, in_hull = true, service = true },
+  { id = mid, name = "Middle section with the tower", volume_node = MidSpace, paint = 0x4b6872, in_hull = true },
+  { id = fore, name = "Fore section", volume_node = ForeSpace, paint = 0x6e705e, in_hull = true }
+]
+passages = [
+  { id = aft_door, name = "Aft bulkhead door", kind = door, a = aft, b = mid,
+    normal = z, centre = [0, 0, -2.5], width = 0.9, clearance = 1.9, open = true },
+  { id = fore_hatch, name = "Fore bulkhead hatch", kind = inner_hatch, a = mid, b = fore,
+    normal = z, centre = [0, 0, 2.5], width = 0.9, clearance = 1.9, open = false }
+]
+repairs = []
+equipment = [
+  { kind = reactor, name = "Battery bank", anchor = PlantMount, collision = true
+    model = { centre = [0, 0.45, 0], half = [0.4, 0.45, 0.5], paint = 0xa88454 } },
+  { kind = pump, name = "Bilge pump", anchor = PumpMount, collision = true
+    model = { centre = [0, 0.2, 0], half = [0.25, 0.2, 0.35], paint = 0x527c83 } }
+]
+indicators = []
+slabs = []
+walls = []
+frames = []
+// Лестница у кормовой стенки рубки: стойки и перекладины, от настила до платформы.
+boxes = [
+  { centre = [-0.3, 1.45, -1.5], half = [0.03, 1.45, 0.03], paint = 0xb39765 },
+  { centre = [0.3, 1.45, -1.5], half = [0.03, 1.45, 0.03], paint = 0xb39765 },
+  { centre = [0, 0.3, -1.5], half = [0.3, 0.02, 0.03], paint = 0xb39765 },
+  { centre = [0, 0.6, -1.5], half = [0.3, 0.02, 0.03], paint = 0xb39765 },
+  { centre = [0, 0.9, -1.5], half = [0.3, 0.02, 0.03], paint = 0xb39765 },
+  { centre = [0, 1.2, -1.5], half = [0.3, 0.02, 0.03], paint = 0xb39765 },
+  { centre = [0, 1.5, -1.5], half = [0.3, 0.02, 0.03], paint = 0xb39765 },
+  { centre = [0, 1.8, -1.5], half = [0.3, 0.02, 0.03], paint = 0xb39765 },
+  { centre = [0, 2.1, -1.5], half = [0.3, 0.02, 0.03], paint = 0xb39765 },
+  { centre = [0, 2.4, -1.5], half = [0.3, 0.02, 0.03], paint = 0xb39765 },
+  { centre = [0, 2.7, -1.5], half = [0.3, 0.02, 0.03], paint = 0xb39765 }
+]
+systems = {
+  pump_power = [reactor], optic_power = []
+  pump = { room = aft, rate = 1.2 }
+}

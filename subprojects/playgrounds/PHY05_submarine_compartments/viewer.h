@@ -13,6 +13,8 @@ struct viewer_options {
   bool cutaway = false;
   bool section = false;
   bool validation = false;
+  // Упасть куклой на первом шаге: для короткой проверки отрисовки звеньев.
+  bool fall = false;
   std::optional<std::size_t> deck;
 };
 

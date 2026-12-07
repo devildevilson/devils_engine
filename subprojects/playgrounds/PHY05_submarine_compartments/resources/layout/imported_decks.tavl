@@ -13,8 +13,8 @@ section_z = -0.7
 section_wall = 0
 section_headroom = 5
 lower_floor = 0
-ladder_stop = 2.61
-ladder = { min = [-1.96, -0.1, 0.52], max = [-1.12, 2.85, 1.49] }
+// Лестница: зона, где ходят вверх и вниз; ноги поднимаются не выше stop.
+ladders = [{ min = [-1.96, -0.1, 0.52], max = [-1.12, 2.85, 1.49], stop = 2.61 }]
 outer_water = 5
 media = []
 reserved = []

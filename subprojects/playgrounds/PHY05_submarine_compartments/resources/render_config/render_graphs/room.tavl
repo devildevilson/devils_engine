@@ -10,7 +10,7 @@
         { scene_color = (color_attachment, store), scene_depth = (depth_attachment, store) },
         { scene_color = (transfer_src, store), scene_depth = (depth_attachment, store) }
       ]
-      steps = [ draw_room, draw_water, draw_colliders ]
+      steps = [ draw_room, draw_water, draw_lines, draw_colliders ]
     },
     {
       name = room_present

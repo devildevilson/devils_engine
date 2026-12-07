@@ -10,6 +10,13 @@
   depth = { test = false, write = false, compare = always }
   raster = { cull = none, front_face = ccw, polygon = fill, line_width = 1.0 }
 }
+// Линии в мире (сетка обшивки, швы, трещины, рамки настила) скрываются гранями ближе к глазу.
+{
+  name = line_material
+  shaders = { vertex = "room.vert.glsl", fragment = "room.frag.glsl" }
+  depth = { test = true, write = false, compare = greater_or_equal }
+  raster = { cull = none, front_face = ccw, polygon = fill, line_width = 1.0 }
+}
 {
   name = water_material
   shaders = { vertex = "room.vert.glsl", fragment = "room.frag.glsl" }

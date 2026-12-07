@@ -6,6 +6,17 @@ layout(location = 0) out vec4 out_color;
 
 void main() {
   vec3 color = vertex_color.rgb;
+  // Решётка настила (a = 0.25): квадратные просветы 8 см с шагом 10 см в плоскости листа,
+  // сквозь них видно, что под настилом.
+  if (vertex_color.a > 0.2 && vertex_color.a < 0.3) {
+    vec3 normal = abs(cross(dFdx(world_position), dFdy(world_position)));
+    vec2 plane = normal.y >= max(normal.x, normal.z) ? world_position.xz :
+                 normal.x >= normal.z ? world_position.yz : world_position.xy;
+    vec2 cell = abs(fract(plane * 10.0) - 0.5);
+    if (max(cell.x, cell.y) < 0.4) discard;
+    out_color = vec4(color, 1.0);
+    return;
+  }
   if (vertex_color.a < 0.0) {
     out_color = vec4(color, -vertex_color.a);
     return;

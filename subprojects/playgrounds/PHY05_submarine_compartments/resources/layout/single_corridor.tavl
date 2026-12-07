@@ -12,7 +12,6 @@ section_z = 2
 section_wall = 1.05
 section_headroom = 2.35
 lower_floor = 0
-ladder_stop = 0
 outer_water = 1.75
 media = []
 reserved = [
