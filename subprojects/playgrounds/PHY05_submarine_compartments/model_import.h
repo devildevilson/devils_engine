@@ -34,8 +34,7 @@ struct planar_face {
   float covered = 0;
 };
 
-// `snapped` округляет углы до миллиметра; сетке обшивки нужны точные углы.
-std::vector<planar_face> planar_faces(std::span<const triangle> faces, bool snapped = true);
+std::vector<planar_face> planar_faces(std::span<const triangle> faces);
 bool on_surface(Vec3 point, Vec3 normal, std::span<const triangle> skin);
 
 // Арматура, вырезающая себе место в сетке обшивки: люк, дверь, иллюминатор. `hull` — на

@@ -7,6 +7,16 @@ imported = {
     { id = gallery, name = "Service gallery", node = GalleryWalk }
   ]
 }
+// Экипаж без костюмов: те же пороги и ручки воды, что у остальных лодок.
+crew = {
+  bare_limit = 2.0
+  knockdown = 300
+  water = { surge_s = 3.0, dry_f = 0.35, neck_f = 0.05, swimming_f = 0.1, open_sea_p = 90, grip_mps = 0.5,
+            neck_m = 1.45, neck_mps = 0.5, jet_fade_m = 1.0 }
+  suits = []
+}
+depth = 0
+discharge = 0.6
 spawn = [1.24, 0, 0]
 cargo_spawn = [1.5, 0.31, 1.98]
 section_z = -0.7

@@ -19,9 +19,9 @@ constexpr float label_inset = .06f;
 constexpr float label_spacing = .01f;
 // Излом сечения: поворот контура больше градуса.
 constexpr float corner_turn = .017f;
+// Кольца и ряды ближе миллиметра склеиваются в одно; ряды у полюса купола и малого торца
+// бывают в пару миллиметров.
 constexpr float merge_distance = .001f;
-// Короче — точки уже склеены; ряды у полюса купола и малого торца бывают в пару миллиметров.
-constexpr float shortest_section = .001f;
 // Грань модели, вышедшая из плоскости сильнее, режется по диагонали сетки.
 constexpr float twist_tolerance = .002f;
 constexpr float seam_gap = .002f;
@@ -440,9 +440,6 @@ private:
     }
     for (size_t k = 0; k + 1 < rings.size(); ++k) {
       const float za = rings[k], zb = rings[k + 1];
-      if (zb - za < shortest_section)
-        error{}("{}: hull vertex rings at Z {} and {} are {} m apart, less than {} m: hull, volume or cutout vertices "
-                "nearly coincide along the boat; merge them or move them apart", source, za, zb, zb - za, shortest_section);
       const auto [a, b] = band(za, zb);
       const float inside_z = std::min(.03f, (zb - za) / 3);
       // Точка проверки отсека — внутрь сечения на 6 см, но не дальше трети его вписанного радиуса:
@@ -573,10 +570,6 @@ private:
     for (size_t k = 0; k + 1 < rows.size(); ++k) {
       const float va = rows[k], vb = rows[k + 1];
       const float nudge = std::min(1e-4f, (vb - va) / 4);
-      if (vb - va < shortest_section)
-        error{}("{}: {} near {} has rows {} m apart, less than {} m: hull, volume or cutout vertices nearly "
-                "coincide there; merge them or move them apart", source, name, format_point(at(chord(va + nudge).first, va)),
-                vb - va, shortest_section);
       const auto [a0, a1] = chord(va + nudge);
       const auto [b0, b1] = chord(vb - nudge);
       const float inside_v = std::min(.03f, (vb - va) / 3);
@@ -606,7 +599,7 @@ private:
   }
 
   void build_caps() {
-    for (const auto& face : planar_faces(caps, false)) {
+    for (const auto& face : planar_faces(caps)) {
       // Плоский участок обшивки поперёк оси режется как один выпуклый многоугольник.
       const float outline = polygon_area(face.outline, face.normal);
       if (outline - face.covered > .001f + .005f * outline)
@@ -625,7 +618,7 @@ private:
       auto& list = faces.emplace_back();
       auto& owner = part_of.emplace_back();
       for (size_t k = 0; k < room.mesh->parts.size(); ++k) {
-        for (auto& face : planar_faces(room.mesh->parts[k].faces, false)) {
+        for (auto& face : planar_faces(room.mesh->parts[k].faces)) {
           list.push_back(std::move(face));
           owner.push_back(k);
         }

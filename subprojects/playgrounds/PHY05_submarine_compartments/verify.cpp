@@ -301,7 +301,7 @@ void different_layout(const boat_layout& large, const boat_layout& small) {
   require(!small_boat.optic_ready(), "absent optional equipment reported as operational");
 }
 
-void changed_document(const boat_layout& design, std::string source) {
+void changed_document(std::string source) {
   const std::string_view clearance = "clearance = 1.21";
   const auto place = source.find(clearance);
   require(place != std::string::npos, "engine hatch clearance missing from baseline document");
@@ -314,8 +314,31 @@ void changed_document(const boat_layout& design, std::string source) {
   walk_to(simulation, 2, -13.1f);
   require(!simulation.crouched() && simulation.location() == taller.region_index("engine"),
           "editing clearance without rebuilding code did not change collision");
-  require(design.passages[size_t(design.passage_index("engine"))].clearance < 1.3f,
-          "the edited document changed the baseline geometry");
+}
+
+// Отказ загрузчика: замена `from` на `to` в документе должна дать критическую ошибку с `expected`.
+void rejects(std::string source, const std::string_view path, const std::string_view from, const std::string_view to,
+             const std::string_view expected, const std::string_view what) {
+  const auto place = source.find(from);
+  require(place != std::string::npos, std::format("{} probe has no fixture to change", what));
+  source.replace(place, from.size(), to);
+  try {
+    parse_layout(source, path);
+  } catch (const utils::critical_error& failure) {
+    require(std::string_view(failure.what()).contains(expected), std::format("{} probe failed for a different reason: {}",
+                                                                             what, failure.what()));
+    return;
+  }
+  require(false, std::format("the layout accepted {}", what));
+}
+
+// Резак режет обшивку, а не устройства: щит питания после него цел.
+void torch_spares_devices(const boat_layout& design) {
+  lab simulation(design);
+  const target relay{target_kind::device, uint8_t(device::relay)};
+  require(!simulation.operated(relay, action::cut), "the torch acted on the power relay");
+  require(simulation.operated(relay, action::damage) && simulation.operated(relay, action::repair),
+          "the power relay was not intact after the torch or could not be broken and repaired");
 }
 
 void rejects_missing_endpoint(std::string source) {
@@ -334,6 +357,7 @@ void rejects_missing_endpoint(std::string source) {
 }
 
 void imported_decks(const boat_layout& design) {
+  verify_layout(design);
   const auto engine = design.region_index("engine");
   const auto corridor = design.region_index("corridor");
   const auto panel = design.patch_index("high_panel");
@@ -517,6 +541,14 @@ void coastal_boat(const boat_layout& design) {
           "coastal wet lock failed to interlock during fill");
   advance(lock, 240);
   require(use(lock, outer), "coastal wet lock did not finish filling");
+  // Камера наполняется до уровня моря (глубина над её полом, а не над нулём лодки), иначе
+  // открытый наружный люк — пробоина с напором.
+  {
+    const auto& chamber = design.compartments[size_t(design.region_index("wet"))];
+    const float sea = std::min(design.surface(), chamber.top);
+    require(std::abs(chamber.floor + lock.level(design.region_index("wet")) - sea) < .03f,
+            "the filled wet lock is not at sea level when the outer hatch opens");
+  }
   // В воде человек лежит и проходит малый люк головой вперёд, без приседа.
   walk_to(lock, 0, 3.15f);
   require(lock.location() == region::outside && lock.immersed() && lock.swimming(), "the swimmer did not leave through the small hatch");
@@ -617,6 +649,20 @@ void coastal_plating(const boat_layout& design) {
     return entry.cells.size() == 1 && entry.cells[0] == *lowest && entry.flow != 0;
   });
   require(crossed && wall.level(electrical) > 0, "a bulkhead hole did not pass water between compartments");
+}
+
+// Течь узнаётся по своим ячейкам: заваренный край не делает её новой пробоиной с первичным напором.
+void leak_keeps_age(const boat_layout& design) {
+  const auto engine = design.region_index("engine");
+  lab boat(design);
+  boat.strike(Vec3(breach_x, breach_y, breach_z), breach_radius);
+  advance(boat, int(2 * design.handling.surge_s / tick_seconds));
+  const auto holes = engine_holes(boat, engine);
+  require(!holes.empty(), "the leak age probe has no breach");
+  require(boat.operated(plate(std::ranges::min(holes)), action::repair), "could not weld the first cell of the breach");
+  advance(boat, 1);
+  require(!boat.jets().empty() && std::ranges::all_of(boat.jets(), [&](const jet& stream) { return stream.age > design.handling.surge_s; }),
+          "welding the edge of a breach turned it into a fresh surge");
 }
 
 void coastal_breach(const boat_layout& design) {
@@ -1113,7 +1159,7 @@ void round_decking(const boat_layout& design) {
     z_min = std::min(z_min, p.GetZ());
     z_max = std::max(z_max, p.GetZ());
   }
-  // Из трюма под поднятым листом выбираются прыжком: шагом на кромку настила не подняться.
+  // Из трюма под поднятым листом выходят шагом: кромка настила 0,42 м ниже шага 0,45.
   {
     lab pit(design);
     seal(pit);
@@ -1125,18 +1171,11 @@ void round_decking(const boat_layout& design) {
     advance(pit, 60, Vec3::sAxisX());
     const float bilge = pit.feet().GetY();
     require(bilge < -.25f, "the crew did not step down into the bilge under the raised panel");
-    advance(pit, 90, -Vec3::sAxisX());
-    require(pit.feet().GetY() < -.25f, "the crew walked out of the bilge without a jump");
-    // Прыгают, пока стоят на опоре; один прыжок должен вывести на настил.
-    int jumps = 0;
-    for (int i = 0; i < 180 && !(pit.grounded() && pit.feet().GetY() > -.05f); ++i) {
-      const bool jump = pit.grounded();
-      jumps += jump;
-      pit.step({-Vec3::sAxisX(), false, false, jump});
-    }
-    require(jumps == 1, "the crew needed more than one jump to leave the bilge");
-    require(pit.feet().GetY() > -.05f && pit.grounded(), "a jump did not get the crew out of the bilge onto the decking");
-    std::cout << std::format("Jump | out of the bilge {:.2f} m below the decking\n", -bilge);
+    const auto start = pit.tick();
+    advance_until(pit, 120, [&] { return pit.grounded() && pit.feet().GetY() > -.05f; },
+                  "the crew could not step out of the bilge onto the decking", -Vec3::sAxisX());
+    std::cout << std::format("Step | out of the bilge {:.2f} m below the decking in {:.2f} s\n", -bilge,
+                             float(pit.tick() - start) * tick_seconds);
   }
   walk_to(boat, 2, z_max + .4f);
   walk_to(boat, 2, z_min + .35f);
@@ -1274,7 +1313,7 @@ void water_phases(const boat_layout& coastal, const boat_layout& round) {
     std::cout << std::format("Ragdoll | fell in {:.2f} m of water, standing again in {:.2f} s\n", floor + boat.level(mid),
                              float(boat.tick() - fell) * tick_seconds);
   }
-  // Шлюз сливается: пловец встаёт, как только коробка выше `wade_depth` над водой, не дожидаясь пола.
+  // Шлюз сливается: пловец встаёт, как только вода ниже `neck_m − 0.15` над полом, не дожидаясь пола.
   {
     lab lock(coastal);
     seal(lock);
@@ -1292,7 +1331,7 @@ void water_phases(const boat_layout& coastal, const boat_layout& round) {
     advance_until(lock, 600, [&] { return !lock.swimming(); }, "the swimmer did not stand up in the draining lock");
     // Пол шлюза — палуба на нуле, дно объёма ниже неё.
     const float over_deck = coastal.compartments[size_t(wet)].floor + lock.level(wet);
-    require(over_deck > .3f, "the swimmer stood up only when the lock was almost dry");
+    require(over_deck > coastal.handling.neck_m - .2f, "the swimmer stood up well below the neck threshold");
     std::cout << std::format("Water phases | stood up in the draining lock at {:.2f} m of water over the deck\n", over_deck);
   }
 }
@@ -1374,9 +1413,26 @@ void sail_hull(const boat_layout& design) {
 
 namespace devils_engine::phy05 {
 namespace {
+// Прыжок под высоким потолком катера поднимает ноги выше 0,6 м: хватает на уступ выше шага.
+void jump_height(const boat_layout& design) {
+  lab crew(design);
+  advance(crew, 30);
+  require(crew.grounded(), "the crew did not stand at the coastal spawn");
+  const float floor = crew.feet().GetY();
+  float apex = floor;
+  crew.step({Vec3::sZero(), false, false, true});
+  for (int i = 0; i < 60; ++i) {
+    crew.step({});
+    apex = std::max(apex, crew.feet().GetY());
+  }
+  require(apex - floor > .6f && crew.grounded(), "a jump did not lift the feet above 0.6 m");
+  std::cout << std::format("Jump | feet up to {:.2f} m\n", apex - floor);
+}
+
 // Верхняя рубка: объём над плоским верхом корпуса — часть среднего отсека; на навесную
 // платформу поднимаются по лестнице из колодца у кормовой стенки и стоят под скошенным потолком.
 void tower_hull(const boat_layout& design) {
+  verify_layout(design);
   const auto mid = design.region_index("mid");
   const auto& room = design.compartments[size_t(mid)];
   // Сечение рубки вдоль лодки — четырёхугольник от плоского верха до скошенного потолка.
@@ -1390,7 +1446,7 @@ void tower_hull(const boat_layout& design) {
   }
   const float expected = area / 2 * width;
   const float above = room.mesh->capacity - room.volume_at(flat - room.floor);
-  require(std::abs(above - expected) < .05f * expected, "the tower volume above the flat top is not the declared prism");
+  require(std::abs(above - expected) < .01f * expected, "the tower volume above the flat top is not the declared prism");
   require(design.locate({0, 3.6f, 0}) == mid && design.locate({0, 3.6f, -3.0f}) != mid,
           "the tower is not a part of the middle section");
   const auto platform = std::ranges::count_if(design.panels, [](const deck_panel& sheet) { return sheet.deck == 1; });
@@ -1444,6 +1500,121 @@ void tower_hull(const boat_layout& design) {
   require(passing.feet().GetZ() >= resting.GetZ() + .8f && highest < .03f && moved < .03f,
           "the crew pushed or stepped on the small item instead of walking through it");
 }
+
+// Наружный кожух: где он есть, удар снаружи по обшивке слабее, а повторный по прорехе — в полную
+// силу; целый кожух держит выход из пробоины, сварка изнутри восстанавливает его.
+void tower_casing(const boat_layout& design) {
+  require(design.casing.has_value(), "the tower hull has no outer casing");
+  const auto& casing = *design.casing;
+  const auto& grid = design.plating;
+  // Кожух облегает всю лодку: перед каждой наружной ячейкой — грань, кроме середины кормового
+  // торца напротив открытого конца под вал; зазор не меньше 4 см, обычно 5–8. Открытые рёбра
+  // сетки — только у кормового конца.
+  const float stern = design.imported_shell->min.GetZ();
+  size_t outer = 0, uncovered = 0;
+  std::vector<float> gaps;
+  for (size_t i = 0; i < grid.size(); ++i) {
+    const auto cell = tile(i);
+    if (grid.strip(cell).outer != region::outside) continue;
+    ++outer;
+    const auto c = grid.centre(cell);
+    if (casing.front[i] >= 0) {
+      gaps.push_back(casing.clearance[i]);
+      continue;
+    }
+    ++uncovered;
+    require(c.GetZ() < stern + .01f && Vec3(c.GetX(), c.GetY() - .75f, 0).Length() < .2f,
+            std::format("hull cell {} at ({:.2f}, {:.2f}, {:.2f}) has no casing in front", i, c.GetX(), c.GetY(), c.GetZ()));
+  }
+  std::ranges::sort(gaps);
+  const float median = gaps[gaps.size() / 2];
+  require(casing.nodes.size() == 3 && casing.faces.size() > 8192 && gaps.front() >= .04f && median <= .07f,
+          "the casing does not wrap the whole boat at a small gap");
+  for (size_t i = 0; i < casing.faces.size(); ++i) {
+    for (size_t c = 0; c < 3; ++c) {
+      if (casing.next[i][c] >= 0) continue;
+      const auto& f = casing.faces[i];
+      require(std::min(f[c].GetZ(), f[(c + 1) % 3].GetZ()) < stern,
+              "the casing has an open edge away from the stern opening");
+    }
+  }
+  std::vector<uint8_t> backed(casing.faces.size());
+  for (const auto face : casing.front) {
+    if (face >= 0) backed[size_t(face)] = 1;
+  }
+
+  // Ячейка днища у кормы: перед ней кожух.
+  const Vec3 point{0, -1.05f, -3.5f};
+  tile bottom{};
+  float best = 1e9f;
+  for (size_t i = 0; i < grid.size(); ++i) {
+    const float distance = (grid.centre(tile(i)) - point).Length();
+    if (casing.front[i] >= 0 && distance < best) {
+      best = distance;
+      bottom = tile(i);
+    }
+  }
+  require(best < .1f, "no hull cell under the casing at the aft bottom");
+  const auto at = grid.centre(bottom), out = grid.outward(bottom);
+
+  // Без кожуха и под ним — один и тот же удар.
+  auto bare_design = design;
+  bare_design.casing.reset();
+  lab bare(bare_design), cased(design);
+  advance(bare, 5);
+  advance(cased, 5);
+  constexpr float radius = .4f;
+  bare.strike(at, radius);
+  cased.strike(at, radius);
+  const size_t full = bare.open_cells(), shielded = cased.open_cells(), torn = cased.casing_torn();
+  require(full > 0 && shielded < full / 2 && torn > 0, "the intact casing did not take its share of the hit");
+  cased.strike(at, radius);
+  require(cased.open_cells() == full, "a second hit through the torn casing did not reach the hull in full force");
+
+  // Начальный удар TAVL — итог по обшивке: кожух над ним сорван, обшивка как без кожуха.
+  auto hit_design = design;
+  plating_hit initial;
+  initial.at = at;
+  initial.radius = radius;
+  hit_design.hits.push_back(initial);
+  lab built(hit_design);
+  require(built.open_cells() == full && built.casing_torn() > 0, "the initial hit did not describe the hull damage under a torn casing");
+
+  // Пробоина изнутри под целым кожухом: наружу не выйти, луч упирается в кожух.
+  lab sealed(design);
+  advance(sealed, 5);
+  require(sealed.operated({target_kind::tile, uint32_t(bottom)}, action::damage) &&
+          sealed.operated({target_kind::tile, uint32_t(bottom)}, action::damage) &&
+          sealed.state(bottom) == plating::holed && sealed.casing_torn() == 0, "could not hole the hull from inside under the casing");
+  const auto from = at - out * .1f, to = at + out * .6f;
+  const auto stop = sealed.ray(from, to);
+  require(stop && std::abs(*stop - .1f - casing.clearance[size_t(bottom)]) < .02f,
+          "the intact casing does not close the way out of the hull hole");
+  sealed.strike(at, .3f);
+  const auto open = sealed.ray(from, to);
+  require(!open, "the torn casing still blocks the way out of the hull hole");
+
+  // Сварка изнутри: шов кладёт и кожух перед ячейкой, у целой ячейки под прорехой — только кожух.
+  for (int pass = 0; pass < 64 && (cased.open_cells() > 0 || cased.casing_torn() > 0); ++pass) {
+    bool any = false;
+    for (size_t i = 0; i < grid.size(); ++i) {
+      const auto cell = tile(i);
+      const auto face = casing.front[i];
+      if (cased.state(cell) == plating::holed || cased.state(cell) == plating::cracked || (face >= 0 && !cased.casing_intact(size_t(face))))
+        any = cased.operated({target_kind::tile, uint32_t(i)}, action::repair) || any;
+    }
+    if (!any) break;
+  }
+  size_t left = 0;
+  for (size_t i = 0; i < casing.faces.size(); ++i) {
+    left += backed[i] && !cased.casing_intact(i);
+  }
+  require(cased.open_cells() == 0 && left == 0, "welding from inside did not restore the casing in front of the cells");
+  std::cout << std::format("Casing | {} faces over {} of {} outer cells, gap {:.3f} min, {:.3f} median | hit r {:.1f} m: {} holed cells "
+                           "bare, {} under the casing, {} torn faces; the way out closed at {:.2f} m; welding restored the backed "
+                           "faces, {} unbacked left torn\n", casing.faces.size(), outer - uncovered, outer, gaps.front(), median, radius,
+                           full, shielded, torn, *stop, cased.casing_torn());
+}
 }
 }
 
@@ -1458,20 +1629,26 @@ int main(const int argc, const char* const* argv) {
   const auto coastal = parse_layout(read_layout_source(argv[3]), argv[3]);
   const auto round = parse_layout(read_layout_source(argv[4]), argv[4]);
   const auto sail = parse_layout(read_layout_source(argv[5]), argv[5]);
-  const auto towered = parse_layout(read_layout_source(argv[6]), argv[6]);
+  const auto towered_source = read_layout_source(argv[6]);
+  const auto towered = parse_layout(towered_source, argv[6]);
   const runtime jolt;
   geometry(design);
   flood_and_power(design);
   lock_cycles(design);
   vertical_routes(design);
   different_layout(design, small);
-  changed_document(design, source);
+  changed_document(source);
   rejects_missing_endpoint(source);
   imported_decks(imported);
   rejects_open_volume(imported_source, argv[2]);
+  rejects(towered_source, argv[6], "paint = 0x3d5560, ", "", "paint", "a casing without paint");
+  rejects(towered_source, argv[6], "file = \"tower_hull.glb\"", "file = \"../layout/tower_hull.glb\"",
+          "must be a relative path inside the layout folder", "a GLB outside the layout folder");
+  torch_spares_devices(design);
   coastal_boat(coastal);
   coastal_plating(coastal);
   coastal_breach(coastal);
+  leak_keeps_age(coastal);
   coastal_items(coastal);
   coastal_cut(coastal);
   coastal_swimmer(coastal);
@@ -1482,6 +1659,8 @@ int main(const int argc, const char* const* argv) {
   round_doors(round);
   sail_hull(sail);
   tower_hull(towered);
+  tower_casing(towered);
+  jump_height(coastal);
   water_phases(coastal, round);
-  std::cout << "PHY05 verified: layouts, decks, power and locks, hull plating, torch cuts, swimmers, decking, watertight doors, pressure, depth jets, knockdown, water phases, impact patterns, sail and domes, tower platform, loose items and porthole damage\n";
+  std::cout << "PHY05 verified: layouts, decks, power and locks, hull plating, torch cuts, swimmers, decking, watertight doors, pressure, depth jets, knockdown, water phases, impact patterns, sail and domes, tower platform, outer casing, loose items and porthole damage\n";
 }

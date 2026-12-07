@@ -110,7 +110,7 @@ Vec3 glb_model::origin(const std::string_view name) const {
   std::array<float, 16> matrix;
   cgltf_node_transform_world(&data->find(name), matrix.data());
   const Vec3 point(matrix[12], matrix[13], matrix[14]);
-  if (!std::ranges::all_of(xyz(point), [](const float x) { return std::isfinite(x) && std::abs(x) < 256; }))
+  if (!std::ranges::all_of(xyz(point), [](const float x) { return std::isfinite(x) && std::abs(x) < max_coordinate; }))
     error{}("{}: GLB node '{}' has an invalid origin", data->path, name);
   return point;
 }
@@ -127,6 +127,7 @@ std::vector<triangle> glb_model::mesh(const std::string_view name) const {
     const auto& primitive = node.mesh->primitives[i];
     const auto* positions = cgltf_find_accessor(&primitive, cgltf_attribute_type_position, 0);
     if (primitive.type != cgltf_primitive_type_triangles || !positions || positions->is_sparse ||
+        positions->type != cgltf_type_vec3 ||
         primitive.has_draco_mesh_compression || (primitive.indices && primitive.indices->is_sparse))
       error{}("{}: GLB node '{}' needs ordinary triangle positions and indices", data->path, name);
     const size_t count = primitive.indices ? primitive.indices->count : positions->count;
@@ -139,7 +140,7 @@ std::vector<triangle> glb_model::mesh(const std::string_view name) const {
       triangle face;
       for (size_t k = 0; k < face.size(); ++k) {
         const auto vertex = primitive.indices ? cgltf_accessor_read_index(primitive.indices, index + k) : index + k;
-        std::array<float, 3> p;
+        std::array<float, 3> p{};
         if (vertex >= positions->count || !cgltf_accessor_read_float(positions, vertex, p.data(), p.size()))
           error{}("{}: GLB node '{}' has an invalid position index {}", data->path, name, vertex);
         face[k] = transform(matrix, Vec3(p[0], p[1], p[2]));
@@ -418,11 +419,6 @@ namespace {
 
 constexpr float plane_tolerance = .002f;
 
-Vec3 snap(const Vec3 p) {
-  const auto mm = [](const float x) { return float(std::llround(double(x) * 1000)) / 1000; };
-  return {mm(p.GetX()), mm(p.GetY()), mm(p.GetZ())};
-}
-
 struct plane_basis {
   Vec3 origin, u, v, n;
 
@@ -466,7 +462,7 @@ std::vector<flat> hull2(std::vector<flat> points) {
 
 }
 
-std::vector<planar_face> planar_faces(const std::span<const triangle> faces, const bool snapped) {
+std::vector<planar_face> planar_faces(const std::span<const triangle> faces) {
   struct group { Vec3 normal; float offset; std::vector<Vec3> points; float covered = 0; };
   std::vector<group> groups;
   for (const auto& face : faces) {
@@ -488,7 +484,7 @@ std::vector<planar_face> planar_faces(const std::span<const triangle> faces, con
     }
     planar_face face{{}, g.normal, g.covered};
     for (const auto p : hull2(std::move(flats))) {
-      face.outline.push_back(snapped ? snap(basis.from(p)) : basis.from(p));
+      face.outline.push_back(basis.from(p));
     }
     if (face.outline.size() >= 3) result.push_back(std::move(face));
   }

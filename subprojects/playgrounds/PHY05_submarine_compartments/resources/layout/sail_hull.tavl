@@ -5,7 +5,7 @@ name = "PHY05 sail hull"
 imported = {
   file = "sail_hull.glb", hull = HullSkin
   // Руль, стабилизаторы и винт — не обшивка: вид и коллизия без ячеек и без отсека.
-  appendages = [{ node = Rudder }, { node = Fins }, { node = Screw, paint = 0x8a7a52 }]
+  appendages = [{ node = Rudder, paint = 0x486775 }, { node = Fins, paint = 0x486775 }, { node = Screw, paint = 0x8a7a52 }]
   // Настил — решётчатые листы около 1 м вдоль лодки, по половине ширины. Лист поднимают
   // к борту, чтобы добраться до насоса на днище; струя снизу сильнее 6 кН срывает лист.
   decks = [{ id = main, name = "Decking", node = Decking, panels = { length = 1.0, across = 2, hold = 6000 } }]

@@ -50,7 +50,7 @@
 | `PHY02` | `PHY02_bounded_physics` | закрыта | ограниченные пары и запросы, учёт памяти и сравнение штатного пула Jolt с `atomic_pool` |
 | `PHY03` | [`PHY03_ragdoll`](PHY03_ragdoll/README.md) | закрыта | капсула, рэгдолл, торможение платформы, подъём и два режима FPS-камеры |
 | `PHY04` | [`PHY04_reference_frames`](PHY04_reference_frames/README.md) | закрыта | смена начала, движущийся отсек и объединение серверных физических зон |
-| `PHY05` | [`PHY05_submarine_compartments`](PHY05_submarine_compartments/README.md) | эксперимент | сборка корпуса и отсеков из TAVL, проходы, затопление, ремонт и шлюзы |
+| `PHY05` | [`PHY05_submarine_compartments`](PHY05_submarine_compartments/README.md) | закрыта | пара GLB + TAVL: корпус, отсеки, сетка обшивки 0,125 м, затопление по закону отверстия, струи, сбивание и кукла, настил-решётка, рубка, наружный кожух, ремонт и шлюзы |
 
 `anomalous_weather` оставлена в parking lot без номера: она вернётся после PF10, но следующий свободный
 номер заранее за ней не закрепляется.

@@ -290,7 +290,7 @@ struct scene {
     quad(hits[0] + near, hits[1] + near, hits[1] + far, hits[0] + far, glm::vec4(tint(rgb), 0));
   }
 
-  // Срез всей обшивки и переборок: ячейки по состоянию (дыра — пусто), а без сетки — грани корпуса.
+  // Срез обшивки и переборок из ячеек по состоянию (дыра — пусто): полосы, то есть грани.
   void plating_cut(const lab& simulation, const uint32_t axis, const float level, const uint32_t intact) {
     const auto& grid = layout.plating;
     for (size_t i = 0; i < grid.size(); ++i) {
@@ -300,8 +300,20 @@ struct scene {
       wall_cut(k, axis, level, -grid.outward(tile(i)), grid.strip(tile(i)).outer != region::outside,
                state == plating::intact ? intact : 0xffcd73u);
     }
+  }
+
+  // Срез сплошных граней корпуса без сетки и палуб: у грани нет стороны «внутрь», поэтому это линия
+  // и рисуется она в диапазоне линий, после граней.
+  void shell_cut(const uint32_t axis, const float level, const uint32_t rgb) {
     for (const auto& face : layout.shell) {
-      wall_cut(face, axis, level, Vec3::sZero(), true, intact);
+      std::array<Vec3, 2> hits;
+      size_t count = 0;
+      for (size_t i = 0; i < face.size() && count < hits.size(); ++i) {
+        const auto a = face[i], b = face[(i + 1) % face.size()];
+        if ((a[axis] < level) == (b[axis] < level)) continue;
+        hits[count++] = a + (b - a) * ((level - a[axis]) / (b[axis] - a[axis]));
+      }
+      if (count == hits.size()) segment(hits[0], hits[1], rgb, 1);
     }
   }
 
@@ -386,6 +398,18 @@ struct scene {
     return render.draw(view, width, height, vertices, solids, solids);
   }
 
+  // Контур наружной обшивки в разрезе: рёбра полос сетки, а без сетки — рёбра граней корпуса.
+  void hull_outline() {
+    const auto& grid = layout.plating;
+    if (grid.size() == 0) return shell(true);
+    for (const auto& strip : grid.strips) {
+      if (strip.outer != region::outside) continue;
+      const auto& [as, ae, bs, be] = strip.corners;
+      segment(Vec3(as), Vec3(ae), 0x77a3b4u, .18f);
+      segment(Vec3(as), Vec3(bs), 0x77a3b4u, .18f);
+    }
+  }
+
   void shell(const bool wire) {
     for (const auto& face : layout.shell) {
       const auto& [a, b, c, d] = face;
@@ -418,6 +442,59 @@ struct scene {
     }
   }
 
+  // Кожух — целые треугольники цветом кожуха с плавным затенением по нормалям вершин. У сорванной
+  // грани, соседней с целой, по общему ребру остаётся рваная кромка: зубцы листа неровной глубины
+  // от номера грани и ребра. Сквозь прореху виден корпус.
+  void draw_casing(const lab& simulation) {
+    if (!layout.casing) return;
+    const auto& casing = *layout.casing;
+    const auto colour = tint(casing.paint);
+    const auto lit = [&](const Vec3 normal, const float dim) {
+      return glm::vec4(colour * (dim * (.6f + .26f * std::abs(normal.Dot(Vec3(.4f, .68f, .28f))))), 0);
+    };
+    const auto hidden = [&](const triangle& f) {
+      return cutaway && std::max({f[0].GetY(), f[1].GetY(), f[2].GetY()}) > (lower ? layout.lower_floor : .02f);
+    };
+    const auto hash = [](uint32_t x) {
+      x ^= x >> 16;
+      x *= 0x7feb352du;
+      x ^= x >> 15;
+      x *= 0x846ca68bu;
+      x ^= x >> 16;
+      return float(x & 0xffffff) / float(0x1000000);
+    };
+    for (size_t i = 0; i < casing.faces.size(); ++i) {
+      const auto& f = casing.faces[i];
+      const auto& n = casing.normals[i];
+      if (hidden(f)) continue;
+      if (simulation.casing_intact(i)) {
+        point(f[0], lit(n[0], 1));
+        point(f[1], lit(n[1], 1));
+        point(f[2], lit(n[2], 1));
+        continue;
+      }
+      for (size_t c = 0; c < 3; ++c) {
+        const auto other = casing.next[i][c];
+        if (other < 0 || !simulation.casing_intact(size_t(other))) continue;
+        const auto p = f[c], q = f[(c + 1) % 3], o = f[(c + 2) % 3];
+        const auto np = n[c], nq = n[(c + 1) % 3], no = n[(c + 2) % 3];
+        const int teeth = std::max(2, int(std::lround((q - p).Length() / .06f)));
+        for (int k = 0; k < teeth; ++k) {
+          const float u0 = float(k) / float(teeth), u1 = float(k + 1) / float(teeth);
+          const float mid = (u0 + u1) / 2 + (hash(uint32_t(i * 3 + c) * 64 + uint32_t(k) * 2 + 1) - .5f) / float(teeth) * .6f;
+          const float depth = .08f + .24f * hash(uint32_t(i * 3 + c) * 64 + uint32_t(k) * 2);
+          const auto edge_point = [&](const float u) { return p + (q - p) * u; };
+          const auto edge_normal = [&](const float u) { return (np + (nq - np) * u).NormalizedOr(np); };
+          const auto tip = edge_point(mid) + (o - edge_point(mid)) * depth;
+          const auto tip_normal = (edge_normal(mid) + (no - edge_normal(mid)) * depth).NormalizedOr(np);
+          point(edge_point(u0), lit(edge_normal(u0), .92f));
+          point(edge_point(u1), lit(edge_normal(u1), .92f));
+          point(tip, lit(tip_normal, .92f));
+        }
+      }
+    }
+  }
+
   bool draw_section(renderer& render, const lab& simulation, const uint32_t width, const uint32_t height) {
     const float z = layout.section_z;
     if (layout.imported_shell) {
@@ -432,8 +509,14 @@ struct scene {
       };
       plating_cut(simulation, 2, z, 0xa8c8ca);
       const auto solids = uint32_t(vertices.size());
+      shell_cut(2, z, 0xa8c8ca);
       for (const auto& part : layout.appendages) {
         for (const auto& face : part.faces) cross(face, part.paint);
+      }
+      if (layout.casing) {
+        for (size_t i = 0; i < layout.casing->faces.size(); ++i) {
+          if (simulation.casing_intact(i)) cross(layout.casing->faces[i], layout.casing->paint);
+        }
       }
       const auto centre = (layout.imported_shell->min + layout.imported_shell->max) / 2;
       const auto view = glm::lookAtRH(glm::vec3(centre.GetX(), centre.GetY(), z - 2 * layout.radius),
@@ -927,6 +1010,7 @@ struct scene {
     draw_plating(simulation);
     if (cutaway) plating_cut(simulation, 1, lower ? layout.lower_floor : .02f, 0x6f95a3);
     draw_appendages();
+    draw_casing(simulation);
     draw_panels(simulation);
     if (const auto loose = simulation.item(); loose && (!cutaway || lower == (loose->centre.GetY() < -.12f))) append(*loose);
     const auto crate = simulation.cargo();
@@ -985,8 +1069,9 @@ struct scene {
 
     draw_plating_lines(simulation);
     if (edges) draw_panel_lines(simulation);
+    if (cutaway) shell_cut(1, lower ? layout.lower_floor : .02f, 0x6f95a3);
     const auto lines = uint32_t(vertices.size());
-    if (cutaway && skin) shell(true);
+    if (cutaway && skin) hull_outline();
     if (!cutaway) {
       const auto p = eye + direction * .15f;
       const auto right = direction.Cross(Vec3::sAxisY()).Normalized();
@@ -1099,7 +1184,7 @@ void run_viewer(const viewer_options& options, const boat_layout& layout) {
   auto simulation = std::make_unique<lab>(layout);
   scene visual{.layout = layout, .vertices = {}, .cutaway = options.cutaway || options.section, .skin = options.cutaway,
                .section = options.section, .map = options.deck.has_value(), .map_deck = options.deck.value_or(0)};
-  visual.vertices.reserve(24'000);
+  visual.vertices.reserve(131'072);
   playground::free_camera camera;
   camera.yaw = pi / 2;
   float optic_goal = 0;
@@ -1137,6 +1222,10 @@ void run_viewer(const viewer_options& options, const boat_layout& layout) {
       visual.remote = false;
       elapsed = 0;
       response_until = 0;
+      torch_ready = 0;
+      strikes = 0;
+      fall_pending = false;
+      jump_pending = false;
     }
     if (buttons.edge("map") && !layout.decks.empty()) {
       visual.map = !visual.map;
@@ -1218,6 +1307,8 @@ void run_viewer(const viewer_options& options, const boat_layout& layout) {
         const bool held = torch && item->kind == target_kind::tile && input::events::is_pressed(key) &&
                           simulation->tick() >= torch_ready;
         if (!buttons.edge(key) && !held) return;
+        // Сбитый с ног и выведенный из строя ничего не делает, в том числе не бьёт `J`.
+        if (simulation->knocked_down() || simulation->incapacitated()) return;
         if (torch) torch_ready = simulation->tick() + 6;
         const auto selected = item;
         bool done = false;
@@ -1256,7 +1347,8 @@ void run_viewer(const viewer_options& options, const boat_layout& layout) {
       const auto worn = simulation->suit();
       simulation->wear(!worn ? std::optional<size_t>(0) : *worn + 1 < layout.suits.size() ? std::optional(*worn + 1) : std::nullopt);
     }
-    if (buttons.edge("toss") && simulation->item() && !visual.cutaway && !visual.remote && !visual.map)
+    if (buttons.edge("toss") && simulation->item() && !visual.cutaway && !visual.remote && !visual.map &&
+        !simulation->knocked_down() && !simulation->incapacitated())
       simulation->toss(simulation->eye() + aim_direction * .45f, aim_direction * 4.0f);
 
     Vec3 direction = aim_direction;

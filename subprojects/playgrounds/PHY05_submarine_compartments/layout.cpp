@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <format>
 #include <iostream>
+#include <limits>
 #include <numbers>
 #include <unordered_map>
 
@@ -183,7 +184,15 @@ struct plating_document {
 struct appendage_document {
   std::string node;
   std::optional<bool> collision;
-  std::optional<uint32_t> paint;
+  uint32_t paint;
+};
+
+// Наружный кожух: узлы GLB снаружи прочного корпуса (у каждого узла свой предел треугольников,
+// подробный кожух делят на несколько); `absorb` — доля удара, которую берёт на себя целый кожух.
+struct casing_document {
+  std::vector<std::string> nodes;
+  uint32_t paint;
+  float absorb;
 };
 
 struct import_document {
@@ -191,6 +200,7 @@ struct import_document {
   std::vector<deck_document> decks;
   std::optional<plating_document> plating;
   std::optional<std::vector<appendage_document>> appendages;
+  std::optional<casing_document> casing;
 };
 
 // Костюмы экипажа: предел избыточного давления в барах; `bare_limit` — без костюма.
@@ -208,18 +218,18 @@ struct crew_document {
   float bare_limit;
   std::vector<suit_document> suits;
   // Поток импульса струи на теле, который сбивает с ног, Н.
-  std::optional<float> knockdown;
-  std::optional<water_document> water;
+  float knockdown;
+  water_document water;
 };
 
 struct layout_document {
   std::string name;
-  std::optional<crew_document> crew;
+  crew_document crew;
   std::optional<shell_document> shell;
   std::optional<import_document> imported;
   vec spawn, cargo_spawn;
   std::optional<vec> item_spawn;
-  std::optional<float> depth, discharge;
+  float depth, discharge;
   float section_z, lower_floor, section_wall, section_headroom, outer_water;
   std::optional<bounds_document> pool;
   std::optional<std::vector<ladder_document>> ladders;
@@ -261,6 +271,136 @@ void check_range(const range& r, const std::string_view source, const std::strin
 uint32_t checked_paint(const uint32_t color, const std::string_view source) {
   if (color > 0xffffff) error{}("{}: paint {} exceeds 0xFFFFFF", source, color);
   return color;
+}
+
+// Кожух из треугольников узла. Ни один треугольник не заходит внутрь отсека; перед ячейкой
+// наружной обшивки — ближайший треугольник на луче по её нормали не дальше `casing_reach`.
+// Кожух, прижатый к обшивке ближе `casing_least_gap`, — ошибка модели: зазора под ним нет.
+constexpr float casing_reach = 1, casing_least_gap = .03f;
+
+// `ends[k]` — конец треугольников узла `nodes[k]` в общем списке: отказ называет узел-виновник.
+outer_casing read_casing(std::vector<triangle> faces, std::span<const std::string> nodes, std::span<const size_t> ends,
+                         std::span<const compartment> rooms, const hull_grid& grid, const std::string_view source) {
+  const auto node = [&](const size_t face) -> std::string_view {
+    return nodes[size_t(std::ranges::upper_bound(ends, face) - ends.begin())];
+  };
+  outer_casing result{{}, std::move(faces), std::vector<int32_t>(grid.size(), -1),
+                      std::vector<float>(grid.size(), 0), {}, {}, 0, 0};
+  float z0 = std::numeric_limits<float>::max(), z1 = -z0;
+  for (size_t index = 0; index < result.faces.size(); ++index) {
+    const auto& face = result.faces[index];
+    const auto centre = (face[0] + face[1] + face[2]) / 3;
+    if ((face[1] - face[0]).Cross(face[2] - face[0]).LengthSq() < 1e-12f)
+      error{}("{}: casing '{}' has a degenerate triangle at ({:.3f}, {:.3f}, {:.3f})", source, node(index),
+              centre.GetX(), centre.GetY(), centre.GetZ());
+    for (const auto& room : rooms) {
+      const bool inside = room.mesh ?
+        std::ranges::any_of(room.mesh->parts, [&](const auto& piece) {
+          return std::ranges::all_of(piece.planes, [&](const auto& plane) { return plane.first.Dot(centre) - plane.second < -.01f; });
+        }) :
+        centre.GetX() > room.x_min + .01f && centre.GetX() < room.x_max - .01f && centre.GetY() > room.floor + .01f &&
+        centre.GetY() < room.top - .01f && centre.GetZ() > room.z_min + .01f && centre.GetZ() < room.z_max - .01f;
+      if (inside)
+        error{}("{}: casing '{}' reaches into compartment '{}' at ({:.3f}, {:.3f}, {:.3f}); the casing stays outside "
+                "the pressure hull", source, node(index), room.id, centre.GetX(), centre.GetY(), centre.GetZ());
+    }
+    for (const auto& p : face) {
+      z0 = std::min(z0, p.GetZ());
+      z1 = std::max(z1, p.GetZ());
+    }
+  }
+  // Корзины по Z: луч ячейки проверяет только треугольники своих корзин.
+  constexpr float bin = .5f;
+  const auto bin_of = [&](const float z) { return size_t(std::clamp((z - z0) / bin, 0.0f, (z1 - z0) / bin)); };
+  std::vector<std::vector<uint32_t>> bins(bin_of(z1) + 1);
+  for (size_t i = 0; i < result.faces.size(); ++i) {
+    const auto& f = result.faces[i];
+    const auto [lo, hi] = std::minmax({f[0].GetZ(), f[1].GetZ(), f[2].GetZ()});
+    for (size_t b = bin_of(lo); b <= bin_of(hi); ++b) bins[b].push_back(uint32_t(i));
+  }
+  size_t covered = 0;
+  for (size_t i = 0; i < grid.size(); ++i) {
+    const auto cell = tile(i);
+    if (grid.strip(cell).outer != region::outside) continue;
+    const auto from = grid.centre(cell), normal = grid.outward(cell);
+    const auto [lo, hi] = std::minmax({from.GetZ(), from.GetZ() + normal.GetZ() * casing_reach});
+    if (hi < z0 || lo > z1) continue;
+    float nearest = casing_reach;
+    int32_t found = -1;
+    for (size_t b = bin_of(lo); b <= bin_of(hi); ++b) {
+      for (const auto index : bins[b]) {
+        // Möller–Trumbore: пересечение луча с треугольником с обеих сторон.
+        const auto& f = result.faces[index];
+        const auto e1 = f[1] - f[0], e2 = f[2] - f[0];
+        const auto p = normal.Cross(e2);
+        const float det = e1.Dot(p);
+        if (std::abs(det) < 1e-9f) continue;
+        const auto s = from - f[0];
+        const float u = s.Dot(p) / det;
+        if (u < 0 || u > 1) continue;
+        const auto q = s.Cross(e1);
+        const float v = normal.Dot(q) / det;
+        if (v < 0 || u + v > 1) continue;
+        const float t = e2.Dot(q) / det;
+        if (t <= 0 || t >= nearest) continue;
+        nearest = t;
+        found = int32_t(index);
+      }
+    }
+    if (found < 0) continue;
+    if (nearest < casing_least_gap)
+      error{}("{}: casing '{}' lies {:.3f} m from hull cell {} at ({:.3f}, {:.3f}, {:.3f}); it needs at least {} m of gap",
+              source, node(size_t(found)), nearest, i, from.GetX(), from.GetY(), from.GetZ(), casing_least_gap);
+    result.front[i] = found;
+    result.clearance[i] = nearest;
+    ++covered;
+  }
+  if (covered == 0) {
+    std::string all;
+    for (const auto& name : nodes) all += (all.empty() ? "" : ", ") + name;
+    error{}("{}: casing '{}' covers no hull cell within {} m", source, all, casing_reach);
+  }
+  // Вершины — по совпадению с точностью до миллиметра; рёбра — пары вершин.
+  std::unordered_map<uint64_t, uint32_t> vertex_of;
+  std::vector<Vec3> normal_sum;
+  std::vector<std::array<uint32_t, 3>> corners(result.faces.size());
+  const auto key = [](const Vec3 p) {
+    const auto q = [](const float v) { return uint64_t(int64_t(std::lround(v * 1000)) + (1 << 20)) & 0x1fffff; };
+    return q(p.GetX()) | q(p.GetY()) << 21 | q(p.GetZ()) << 42;
+  };
+  for (size_t i = 0; i < result.faces.size(); ++i) {
+    const auto& f = result.faces[i];
+    const auto area_normal = (f[1] - f[0]).Cross(f[2] - f[0]);
+    for (size_t c = 0; c < 3; ++c) {
+      const auto [it, added] = vertex_of.try_emplace(key(f[c]), uint32_t(normal_sum.size()));
+      if (added) normal_sum.push_back(Vec3::sZero());
+      normal_sum[it->second] += area_normal;
+      corners[i][c] = it->second;
+    }
+  }
+  std::unordered_map<uint64_t, uint32_t> edge_owner;
+  result.next.assign(result.faces.size(), {-1, -1, -1});
+  for (size_t i = 0; i < result.faces.size(); ++i) {
+    for (size_t c = 0; c < 3; ++c) {
+      const auto a = corners[i][c], b = corners[i][(c + 1) % 3];
+      const uint64_t edge = uint64_t(std::min(a, b)) << 32 | std::max(a, b);
+      const auto [it, added] = edge_owner.try_emplace(edge, uint32_t(i * 3 + c));
+      if (added) continue;
+      const auto other = it->second;
+      if (result.next[other / 3][other % 3] >= 0)
+        error{}("{}: casing '{}' has an edge shared by more than two triangles near ({:.3f}, {:.3f}, {:.3f})", source, node(i),
+                result.faces[i][c].GetX(), result.faces[i][c].GetY(), result.faces[i][c].GetZ());
+      result.next[other / 3][other % 3] = int32_t(i);
+      result.next[i][c] = int32_t(other / 3);
+    }
+  }
+  result.normals.resize(result.faces.size());
+  for (size_t i = 0; i < result.faces.size(); ++i) {
+    for (size_t c = 0; c < 3; ++c) {
+      result.normals[i][c] = normal_sum[corners[i][c]].NormalizedOr(Vec3::sAxisY());
+    }
+  }
+  return result;
 }
 
 template <typename Enum, size_t N>
@@ -595,7 +735,11 @@ boat_layout parse_layout(const std::string_view tavl, const std::string_view sou
   std::vector<triangle> skin;
   if (doc.imported) {
     const auto& imported = *doc.imported;
-    asset = std::make_unique<glb_model>(std::filesystem::path(source).parent_path() / imported.file);
+    // GLB лежит рядом с TAVL или глубже: абсолютный путь и выход наверх — отказ.
+    const auto file = std::filesystem::path(imported.file).lexically_normal();
+    if (file.empty() || file.is_absolute() || file.has_root_name() || *file.begin() == "..")
+      error{}("{}: imported file '{}' must be a relative path inside the layout folder", source, imported.file);
+    asset = std::make_unique<glb_model>(std::filesystem::path(source).parent_path() / file);
     skin = asset->mesh(imported.hull);
     result.imported_shell = extent_of(skin);
     const auto size = result.imported_shell->max - result.imported_shell->min;
@@ -624,8 +768,8 @@ boat_layout parse_layout(const std::string_view tavl, const std::string_view sou
     if (!reasonable(value)) error{}("{}: invalid deck, section or water value {}", source, value);
   }
   if (doc.outer_water <= 0) error{}("{}: pool level must be positive", source);
-  result.depth = doc.depth.value_or(0);
-  result.discharge = doc.discharge.value_or(.6f);
+  result.depth = doc.depth;
+  result.discharge = doc.discharge;
   if (!reasonable(result.depth) || result.depth < 0 || !(result.discharge > 0 && result.discharge <= 1))
     error{}("{}: depth {} must be within 0–{} m and discharge {} within (0, 1]", source, result.depth, max_position, result.discharge);
   if (doc.item_spawn) result.item_spawn = checked_vec(*doc.item_spawn, source, "item spawn");
@@ -682,7 +826,7 @@ boat_layout parse_layout(const std::string_view tavl, const std::string_view sou
         error{}("{}: appendage node '{}' is the hull itself; list only the parts outside the pressure hull", source, item.node);
       if (std::ranges::any_of(result.appendages, [&](const appendage& other) { return other.node == item.node; }))
         error{}("{}: appendage node '{}' is listed twice", source, item.node);
-      appendage part{item.node, {}, checked_paint(item.paint.value_or(0x486775), source), item.collision.value_or(true)};
+      appendage part{item.node, {}, checked_paint(item.paint, source), item.collision.value_or(true)};
       for (const auto& face : asset->mesh(item.node)) {
         // Корень плавника касается обшивки; внутрь отсека выносная часть не заходит.
         const auto centre = (face[0] + face[1] + face[2]) / 3;
@@ -821,13 +965,16 @@ boat_layout parse_layout(const std::string_view tavl, const std::string_view sou
   if (doc.imported && doc.imported->plating) {
     const auto& sheet = *doc.imported->plating;
     std::vector<plating_cutout> cutouts;
+    // Проход внутри одного отсека (створка в нём самом) обшивки не режет. Вырез ложится на
+    // наружную обшивку, если за проходом море или отсек вне корпуса, иначе — на переборку.
     for (const auto& door : result.passages) {
       if (door.a == door.b) continue;
+      const bool hull = door.b == region::outside || !result.compartments[size_t(door.b)].in_hull;
       auto area = door.shutter();
       auto half = area.half;
       half.SetComponent(uint32_t(door.normal), .15f);
       area.half = half;
-      cutouts.push_back({door.id, area, door.kind == door_kind::outer_hatch});
+      cutouts.push_back({door.id, area, hull});
     }
     for (const auto& entry : result.patches) {
       if (!entry.aperture) continue;
@@ -884,6 +1031,29 @@ boat_layout parse_layout(const std::string_view tavl, const std::string_view sou
       result.hits.push_back(entry);
     }
   }
+  if (doc.imported && doc.imported->casing) {
+    const auto& item = *doc.imported->casing;
+    if (item.nodes.empty()) error{}("{}: casing lists no nodes", source);
+    std::vector<triangle> faces;
+    std::vector<size_t> ends;
+    for (const auto& node : item.nodes) {
+      if (!doc.imported->plating) error{}("{}: casing '{}' needs the plating grid behind it", source, node);
+      if (node == doc.imported->hull)
+        error{}("{}: casing node '{}' is the hull itself; the casing is a separate skin outside it", source, node);
+      if (std::ranges::any_of(result.appendages, [&](const appendage& part) { return part.node == node; }))
+        error{}("{}: casing node '{}' is also listed as an appendage", source, node);
+      if (std::ranges::count(item.nodes, node) > 1) error{}("{}: casing node '{}' is listed twice", source, node);
+      const auto mesh = asset->mesh(node);
+      faces.insert(faces.end(), mesh.begin(), mesh.end());
+      ends.push_back(faces.size());
+    }
+    if (!(item.absorb >= 0 && item.absorb <= .95f))
+      error{}("{}: casing absorb {} must be within [0, 0.95]", source, item.absorb);
+    result.casing = read_casing(std::move(faces), item.nodes, ends, result.compartments, result.plating, source);
+    result.casing->nodes = item.nodes;
+    result.casing->paint = checked_paint(item.paint, source);
+    result.casing->absorb = item.absorb;
+  }
   for (const auto& zone : doc.media) {
     result.media.push_back({read_bounds(zone.area, source, zone.room), get_region(zone.room)});
   }
@@ -899,8 +1069,10 @@ boat_layout parse_layout(const std::string_view tavl, const std::string_view sou
     auto model = read_box(equipment.model, source, equipment.kind);
     if (equipment.anchor) model.centre += require_asset(*equipment.anchor).origin(*equipment.anchor);
     const bool repairable = kind == device::local || kind == device::relay || kind == device::head;
-    if (!repairable && (equipment.initial_fault || equipment.access_node || equipment.deck))
+    if (!repairable && (equipment.initial_fault.value_or(false) || equipment.access_node || equipment.deck))
       error{}("{}: device '{}' does not support repair in PHY05", source, equipment.kind);
+    if (equipment.room && !equipment.access_node && !equipment.deck)
+      error{}("{}: device '{}' names room '{}' without a repair access node or deck", source, equipment.kind, *equipment.room);
     std::optional<repair_access> access;
     if (equipment.access_node || equipment.deck) {
       if (!equipment.room) error{}("{}: '{}' repair access needs a room", source, equipment.kind);
@@ -958,35 +1130,33 @@ boat_layout parse_layout(const std::string_view tavl, const std::string_view sou
     result.pump = pump_outlet{actual_region(item.room), item.rate};
   }
 
-  if (doc.crew) {
+  {
     // Бары в TAVL, паскали внутри.
     constexpr float bar = 1e5f;
-    if (!(doc.crew->bare_limit > 0 && doc.crew->bare_limit <= 1000))
-      error{}("{}: crew bare_limit {} bar must be within (0, 1000]", source, doc.crew->bare_limit);
-    result.bare_limit = doc.crew->bare_limit * bar;
-    for (const auto& item : doc.crew->suits) {
-      if (!(item.limit > doc.crew->bare_limit && item.limit <= 1000))
+    const auto& crew = doc.crew;
+    if (!(crew.bare_limit > 0 && crew.bare_limit <= 1000))
+      error{}("{}: crew bare_limit {} bar must be within (0, 1000]", source, crew.bare_limit);
+    result.bare_limit = crew.bare_limit * bar;
+    for (const auto& item : crew.suits) {
+      if (!(item.limit > crew.bare_limit && item.limit <= 1000))
         error{}("{}: suit '{}' limit {} bar must exceed the bare limit {} and stay within 1000", source, item.id, item.limit,
-                doc.crew->bare_limit);
+                crew.bare_limit);
       result.suits.push_back({item.id, item.name, item.limit * bar});
     }
     index_document(result.suits, source, "suit");
-    if (doc.crew->knockdown) {
-      if (!(*doc.crew->knockdown >= 50 && *doc.crew->knockdown <= 1e5f))
-        error{}("{}: crew knockdown {} N must be within [50, 100000]", source, *doc.crew->knockdown);
-      result.knockdown = *doc.crew->knockdown;
-    }
-    if (const auto& w = doc.crew->water) {
-      const auto within = [&](const std::string_view what, const float value, const float lo, const float hi) {
-        if (!(value >= lo && value <= hi)) error{}("{}: crew water {} {} must be within [{}, {}]", source, what, value, lo, hi);
-        return value;
-      };
-      result.handling = {within("surge_s", w->surge_s, 0, 30), within("dry_f", w->dry_f, 0, 1),
-                         within("neck_f", w->neck_f, 0, 1), within("swimming_f", w->swimming_f, 0, 1),
-                         within("open_sea_p", w->open_sea_p, 50, 100), within("grip_mps", w->grip_mps, 0, 3),
-                         within("neck_m", w->neck_m, .5f, 1.7f), within("neck_mps", w->neck_mps, .1f, 3),
-                         within("jet_fade_m", w->jet_fade_m, .1f, 100)};
-    }
+    if (!(crew.knockdown >= 50 && crew.knockdown <= 1e5f))
+      error{}("{}: crew knockdown {} N must be within [50, 100000]", source, crew.knockdown);
+    result.knockdown = crew.knockdown;
+    const auto& w = crew.water;
+    const auto within = [&](const std::string_view what, const float value, const float lo, const float hi) {
+      if (!(value >= lo && value <= hi)) error{}("{}: crew water {} {} must be within [{}, {}]", source, what, value, lo, hi);
+      return value;
+    };
+    result.handling = {within("surge_s", w.surge_s, 0, 30), within("dry_f", w.dry_f, 0, 1),
+                       within("neck_f", w.neck_f, 0, 1), within("swimming_f", w.swimming_f, 0, 1),
+                       within("open_sea_p", w.open_sea_p, 50, 100), within("grip_mps", w.grip_mps, 0, 3),
+                       within("neck_m", w.neck_m, .5f, 1.7f), within("neck_mps", w.neck_mps, .1f, 3),
+                       within("jet_fade_m", w.jet_fade_m, .1f, 100)};
   }
 
   build_fixtures(result, doc, source);
@@ -1052,6 +1222,25 @@ void print_layout_report(const boat_layout& layout) {
       }
       for (size_t room = 0; room < by_room.size(); ++room) {
         std::cout << std::format("{} hull | {:.1f} m²\n", layout.compartments[room].name, by_room[room]);
+      }
+      if (layout.casing) {
+        const auto& casing = *layout.casing;
+        float casing_area = 0, behind = 0;
+        for (const auto& f : casing.faces) casing_area += (f[1] - f[0]).Cross(f[2] - f[0]).Length() / 2;
+        for (size_t i = 0; i < grid.size(); ++i) {
+          if (casing.front[i] >= 0) behind += grid.area(tile(i));
+        }
+        std::vector<float> gaps;
+        size_t outer = 0;
+        for (size_t i = 0; i < grid.size(); ++i) {
+          outer += grid.strip(tile(i)).outer == region::outside;
+          if (casing.front[i] >= 0) gaps.push_back(casing.clearance[i]);
+        }
+        std::ranges::sort(gaps);
+        const auto share = [&](const float p) { return gaps[std::min(gaps.size() - 1, size_t(p * float(gaps.size())))]; };
+        std::cout << std::format("Casing | {} triangles on {:.1f} m² over {:.1f} m² of hull, {} of {} outer cells | gap {:.3f} min, "
+          "{:.3f} median, {:.3f} at 90%, {:.3f} max | absorb {:.2f}\n", casing.faces.size(), casing_area, behind, gaps.size(), outer,
+          gaps.front(), share(.5f), share(.9f), gaps.back(), casing.absorb);
       }
     }
     return;

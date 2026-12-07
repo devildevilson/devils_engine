@@ -3,6 +3,7 @@
 #include <Jolt/Core/Factory.h>
 #include <Jolt/Core/JobSystemSingleThreaded.h>
 #include <Jolt/Core/TempAllocator.h>
+#include <Jolt/Geometry/ClosestPoint.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Body/BodyFilter.h>
 #include <Jolt/Physics/Character/CharacterVirtual.h>
@@ -17,7 +18,6 @@
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
 #include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
-#include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
 #include <Jolt/Physics/Collision/CollideShape.h>
 #include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
 #include <Jolt/Physics/Collision/CollisionDispatch.h>
@@ -77,8 +77,11 @@ constexpr float rise_lying = 1.0f;
 // остаться стоять.
 constexpr float fall_tip = .8f;
 constexpr float submerged_drag = 1.5f;
-// Прыжок: 3 м/с вверх — около 0,46 м, хватает на кромку поднятого настила.
-constexpr float jump_speed = 3.0f;
+// Шаг: идущий сам зашагивает на кромку до 0,45 м (высокая ступень, край настила над трюмом),
+// присевший — до 0,25 м. Прыжок: 3,7 м/с вверх — около 0,7 м, на ящик или высокий уступ.
+constexpr float step_up = .45f;
+constexpr float low_step_up = .25f;
+constexpr float jump_speed = 3.7f;
 constexpr float standing_height = 1.76f;
 constexpr float crouch_height = .99f;
 constexpr float seal_tolerance = .05f;
@@ -87,6 +90,9 @@ constexpr float crack_width = .002f;
 constexpr float head_dead_band = .0005f;
 constexpr uint64_t chunk_marker = uint64_t(1) << 40;
 constexpr uint64_t panel_marker = uint64_t(1) << 41;
+constexpr uint64_t casing_marker = uint64_t(1) << 42;
+// Тело кожуха собирает столько треугольников подряд: разрыв пересобирает только свои куски.
+constexpr size_t casing_chunk = 256;
 // Пловец лежит: капсула вдоль хода. Плечи шире, но в отверстие человек входит, разворачиваясь
 // боком, поэтому радиус — толщина корпуса тела. В воде тело собрано (ноги поджаты), поэтому
 // капсула короче роста.
@@ -128,10 +134,11 @@ public:
   JPH::BodyID skipped;
 };
 
-// Листы настила — решётка: вода и струи проходят сквозь неё, по ней только ходят.
+// Листы настила — решётка: вода и струи проходят сквозь неё, по ней только ходят. Кожух струям
+// тоже не преграда: зазор под ним — забортная вода.
 class through_grating final : public JPH::BodyFilter {
 public:
-  bool ShouldCollideLocked(const JPH::Body& body) const override { return (body.GetUserData() & panel_marker) == 0; }
+  bool ShouldCollideLocked(const JPH::Body& body) const override { return (body.GetUserData() & (panel_marker | casing_marker)) == 0; }
 };
 
 // Инструмент видит обшивку сквозь настил: лучи для него пропускают палубу-настил и секции.
@@ -235,11 +242,6 @@ Vec3 jet::centre(const float along) const {
   return point;
 }
 
-float jet_share(const jet& stream, const Vec3 a, const Vec3 b, const float radius) {
-  const auto touch = contact(stream, a, b, radius);
-  return touch ? touch->share : 0.0f;
-}
-
 runtime::runtime() {
   if (JPH::Factory::sInstance) utils::error{}("PHY05: Jolt factory already exists");
   JPH::RegisterDefaultAllocator();
@@ -266,6 +268,9 @@ struct lab::world {
   std::vector<JPH::BodyID> shutters;
   std::vector<std::vector<JPH::BodyID>> aperture_bodies;
   std::vector<JPH::BodyID> chunk_bodies;
+  // Кожух: 1 — треугольник цел; тела — куски по `casing_chunk` треугольников.
+  std::vector<uint8_t> casing;
+  std::vector<JPH::BodyID> casing_bodies;
   JPH::BodyID cargo_id;
   JPH::BodyID item_id;
   skip_body passing;
@@ -327,6 +332,23 @@ struct lab::world {
     bool seen = false;
   };
   std::unordered_map<uint64_t, surge_mark> sources;
+  // Течь узнаётся по ячейкам прошлого тика: заваренный край или разделение не делают её новой.
+  struct leak_key {
+    uint32_t cell, key;
+    bool crack;
+  };
+  std::vector<leak_key> leak_keys;
+
+  uint32_t leak_identity(const hull_leak& entry) const {
+    auto key = uint32_t(std::ranges::min(entry.cells));
+    std::optional<uint32_t> known;
+    for (const auto cell : entry.cells) {
+      const auto it = std::ranges::lower_bound(leak_keys, uint32_t(cell), {}, &leak_key::cell);
+      if (it != leak_keys.end() && it->cell == uint32_t(cell) && it->crack == entry.crack)
+        known = std::min(known.value_or(it->key), it->key);
+    }
+    return known.value_or(key);
+  }
   std::vector<impact_record> impacts;
   mutable std::vector<tile> scratch_cells;
   bool low = false;
@@ -345,7 +367,9 @@ struct lab::world {
 
   explicit world(const boat_layout& design)
     : layout(design), shutters(layout.passages.size()), aperture_bodies(layout.patches.size()),
-      chunk_bodies(layout.plating.chunks), panel_bodies(layout.panels.size()), panels(layout.panels.size(), panel_state::laid),
+      chunk_bodies(layout.plating.chunks),
+      casing(layout.casing ? layout.casing->faces.size() : 0, 1),
+      casing_bodies((casing.size() + casing_chunk - 1) / casing_chunk), panel_bodies(layout.panels.size()), panels(layout.panels.size(), panel_state::laid),
       water(layout.compartments.size()), cracks(layout.patches.size()),
       plates((layout.plating.size() + 3) / 4), patch_flow(layout.patches.size()),
       door_flows(layout.passages.size()), heads(layout.compartments.size()) {
@@ -368,12 +392,14 @@ struct lab::world {
     pairs.EnableCollision(cargo_layer, ragdoll_layer);
     pairs.EnableCollision(ragdoll_layer, ragdoll_layer);
     layers = std::make_unique<JPH::ObjectVsBroadPhaseLayerFilterTable>(broad, 1, pairs, 3);
-    physics.Init(512 + layout.plating.chunks + uint32_t(layout.panels.size()) + uint32_t(limb_count), 0, 4096, 4096, broad, *layers, pairs);
+    physics.Init(512 + layout.plating.chunks + uint32_t(casing_bodies.size()) + uint32_t(layout.panels.size()) + uint32_t(limb_count), 0, 4096, 4096, broad, *layers, pairs);
     JPH::TriangleList triangles;
     const auto collide = [&](const shell_face& face) {
       for (const auto indices : {std::array{0, 1, 2}, std::array{0, 2, 3}}) {
         const auto a = face[indices[0]], b = face[indices[1]], c = face[indices[2]];
-        if ((b - a).Cross(c - a).LengthSq() > .00001f)
+        // Второй треугольник у граней-треугольников {a, b, c, c} вырожден; мелкие настоящие —
+        // нет (загрузчик уже отказал вырожденным по высоте).
+        if ((b - a).Cross(c - a).LengthSq() > 1e-12f)
           triangles.emplace_back(a, b, c);
       }
     };
@@ -421,6 +447,9 @@ struct lab::world {
     }
     for (uint32_t chunk = 0; chunk < layout.plating.chunks; ++chunk) {
       rebuild_chunk(chunk);
+    }
+    for (size_t chunk = 0; chunk < casing_bodies.size(); ++chunk) {
+      rebuild_casing(chunk);
     }
     for (size_t i = 0; i < panels.size(); ++i) {
       place_panel(i);
@@ -470,6 +499,9 @@ struct lab::world {
       }
     }
     for (const auto body : chunk_bodies) {
+      if (!body.IsInvalid()) remove(body);
+    }
+    for (const auto body : casing_bodies) {
       if (!body.IsInvalid()) remove(body);
     }
     for (const auto body : panel_bodies) {
@@ -596,7 +628,10 @@ struct lab::world {
       }
       const auto points = lifted.points(false);
       JPH::Array<Vec3> hull(points.data(), points.data() + points.size());
-      const auto above = JPH::ConvexHullShapeSettings(hull, .004f).Create().Get();
+      const auto made = JPH::ConvexHullShapeSettings(hull, .004f).Create();
+      if (made.HasError())
+        utils::error{}("PHY05: raised deck panel {} has no convex hull above it: {}", i, made.GetError().c_str());
+      const auto above = made.Get();
       if (occupied(above.GetPtr(), JPH::Mat44::sTranslation(above->GetCenterOfMass()))) return false;
     }
     panels[i] = next;
@@ -613,6 +648,7 @@ struct lab::world {
       for (const auto& stream : jets) {
         if (stream.spray || stream.axis.GetY() < .5f || stream.mouth.GetY() > level) continue;
         const auto rise = (level - stream.mouth.GetY()) / stream.axis.GetY();
+        if (rise > stream.length) continue;
         if (!sheet.covers(stream.mouth + stream.axis * rise)) continue;
         if (stream.momentum(rise) <= sheet.hold) continue;
         panels[i] = panel_state::torn;
@@ -720,6 +756,128 @@ struct lab::world {
     if (body.IsInvalid()) utils::error{}("PHY05: no body slot for hull chunk {} at tick {}", chunk, tick);
   }
 
+  // Кусок кожуха: двусторонние треугольники целых граней, как у обшивки.
+  void rebuild_casing(const size_t chunk) {
+    auto& body = casing_bodies[chunk];
+    if (!body.IsInvalid()) remove(body);
+    body = {};
+    JPH::TriangleList triangles;
+    const auto& faces = layout.casing->faces;
+    for (size_t i = chunk * casing_chunk; i < std::min(faces.size(), (chunk + 1) * casing_chunk); ++i) {
+      if (!casing[i]) continue;
+      const auto& [a, b, c] = faces[i];
+      triangles.emplace_back(a, b, c, 0, uint32_t(i));
+      triangles.emplace_back(a, c, b, 0, uint32_t(i));
+    }
+    if (triangles.empty()) return;
+    const auto shape = JPH::MeshShapeSettings(triangles).Create();
+    if (shape.HasError()) utils::error{}("PHY05: casing chunk {} collision failed: {}", chunk, shape.GetError().c_str());
+    JPH::BodyCreationSettings creation(shape.Get(), RVec3::sZero(), Quat::sIdentity(), JPH::EMotionType::Static, fixture_layer);
+    creation.mUserData = casing_marker | chunk;
+    body = physics.GetBodyInterface().CreateAndAddBody(creation, JPH::EActivation::DontActivate);
+    if (body.IsInvalid()) utils::error{}("PHY05: no body slot for casing chunk {} at tick {}", chunk, tick);
+  }
+
+  // Удар снаружи по кожуху. Досягаемость — ячейки обшивки с центром ближе `reach` к отрезку хода
+  // (точка удара ± `half` вдоль `run`; без них — ближайшая ячейка) и грани кожуха ближе
+  // √(reach² + зазор²). Доля досягаемых ячеек под целым кожухом до удара — то, что кожух берёт на
+  // себя; сам он в досягаемости рвётся. Множитель размеров удара по обшивке — `1 − absorb · доля`.
+  // Начальные удары TAVL (`built` = false) описывают уже итог по обшивке: кожух над ними только рвётся.
+  float shield(const Vec3 at, const float reach, const Vec3 run, const float half, const bool built) {
+    if (!layout.casing) return 1;
+    const auto& cover = *layout.casing;
+    const auto& grid = layout.plating;
+    const int samples = half > 0 ? int(std::ceil(2 * half / (grid.step / 2))) : 0;
+    const auto distance = [&](const Vec3 p) {
+      float best = std::numeric_limits<float>::max();
+      for (int k = 0; k <= samples; ++k) {
+        const auto point = at + run * (samples ? -half + 2 * half * float(k) / float(samples) : 0.0f);
+        best = std::min(best, (p - point).Length());
+      }
+      return best;
+    };
+    std::vector<uint8_t> torn(casing.size());
+    size_t reached = 0, covered = 0;
+    std::optional<tile> nearest;
+    float closest = std::numeric_limits<float>::max();
+    for (size_t i = 0; i < grid.size(); ++i) {
+      const auto cell = tile(i);
+      if (grid.strip(cell).outer != region::outside) continue;
+      const float d = distance(grid.centre(cell));
+      if (d < closest) {
+        closest = d;
+        nearest = cell;
+      }
+      if (d > reach) continue;
+      ++reached;
+      const auto face = cover.front[i];
+      if (face < 0) continue;
+      covered += casing[size_t(face)];
+      torn[size_t(face)] = 1;
+    }
+    if (reached == 0 && nearest && closest <= reach + grid.step) {
+      reached = 1;
+      const auto face = cover.front[size_t(*nearest)];
+      if (face >= 0) {
+        covered = casing[size_t(face)];
+        torn[size_t(face)] = 1;
+      }
+    }
+    // Грань рвётся, если её касается круг радиуса `reach` на кожухе над точкой удара; зазор —
+    // у ближайшей к удару ячейки.
+    const float local = nearest ? cover.clearance[size_t(*nearest)] : 0.0f;
+    const float sphere = std::sqrt(reach * reach + local * local);
+    for (size_t i = 0; i < cover.faces.size(); ++i) {
+      const auto& f = cover.faces[i];
+      const float size = std::max({(f[1] - f[0]).Length(), (f[2] - f[1]).Length(), (f[0] - f[2]).Length()});
+      if (distance(f[0]) > sphere + size) continue;
+      for (int k = 0; k <= samples && !torn[i]; ++k) {
+        const auto point = at + run * (samples ? -half + 2 * half * float(k) / float(samples) : 0.0f);
+        uint32_t set = 0;
+        const auto near = JPH::ClosestPoint::GetClosestPointOnTriangle(f[0] - point, f[1] - point, f[2] - point, set);
+        if (near.Length() <= sphere) torn[i] = 1;
+      }
+    }
+    std::vector<size_t> touched;
+    for (size_t i = 0; i < casing.size(); ++i) {
+      if (!torn[i] || !casing[i]) continue;
+      casing[i] = 0;
+      touched.push_back(i / casing_chunk);
+    }
+    if (built) {
+      touched.erase(std::unique(touched.begin(), touched.end()), touched.end());
+      for (const auto chunk : touched) rebuild_casing(chunk);
+    }
+    if (!built || reached == 0) return 1;
+    return 1 - cover.absorb * float(covered) / float(reached);
+  }
+
+  // Плита грани кожуха для проверки занятости: как у ячейки, 1 см толщины.
+  box casing_plate(const size_t face) const {
+    const auto& f = layout.casing->faces[face];
+    const auto normal = (f[1] - f[0]).Cross(f[2] - f[0]).Normalized();
+    const auto along = (f[1] - f[0]).Normalized();
+    const auto across = normal.Cross(along);
+    const auto centre = (f[0] + f[1] + f[2]) / 3;
+    float half_along = 0, half_across = 0;
+    for (const auto p : f) {
+      half_along = std::max(half_along, std::abs((p - centre).Dot(along)));
+      half_across = std::max(half_across, std::abs((p - centre).Dot(across)));
+    }
+    const auto rotation = JPH::Mat44(JPH::Vec4(along, 0), JPH::Vec4(across, 0), JPH::Vec4(normal, 0), JPH::Vec4(0, 0, 0, 1)).GetQuaternion();
+    return {centre, {half_along, half_across, .005f}, 0, rotation.Normalized()};
+  }
+
+  // Сварка ячейки изнутри восстанавливает и кожух перед ней — если на его месте никого нет.
+  bool mend_casing(const tile which) {
+    if (!layout.casing) return false;
+    const auto face = layout.casing->front[size_t(which)];
+    if (face < 0 || casing[size_t(face)] || occupied(casing_plate(size_t(face)))) return false;
+    casing[size_t(face)] = 1;
+    rebuild_casing(size_t(face) / casing_chunk);
+    return true;
+  }
+
   // Плита ячейки для проверки занятости: прямоугольник по большим сторонам и 1 см толщины.
   box cell_plate(const tile which) const {
     const auto k = layout.plating.corners(which);
@@ -761,8 +919,9 @@ struct lab::world {
   }
 
   // Удар: дыра в радиусе, трещины ещё на полтора шага вокруг. При постройке куски ещё не собраны.
-  void stamp(const Vec3 at, const float radius, const bool crack_only, const bool built) {
+  void stamp(const Vec3 at, const float given, const bool crack_only, const bool built) {
     std::vector<std::pair<tile, plating>> updates;
+    const float radius = given * shield(at, given, Vec3::sZero(), 0, built);
     const float rim = crack_only ? radius : radius + 1.5f * layout.plating.step;
     impacts.push_back({at, rim, false});
     for (size_t i = 0; i < layout.plating.size(); ++i) {
@@ -784,7 +943,7 @@ struct lab::world {
   // Удар профилем: ядро с неровным краем, пояс трещин, лучи трещин вдоль шпангоутов и стрингеров.
   // Всё выводится из точки, профиля, seed и целых номеров ячеек.
   void stamp_profile(const plating_hit& hit, const bool built) {
-    const auto& p = layout.profiles[*hit.profile];
+    auto p = layout.profiles[*hit.profile];
     const auto& grid = layout.plating;
     const float step = grid.step, extent = p.extent();
     const uint32_t seed = hit.seed;
@@ -805,8 +964,10 @@ struct lab::world {
         nearest = tile(i);
       }
     }
-    impacts.push_back({hit.at, extent, p.outward});
-    if (!nearest) return;
+    if (!nearest) {
+      impacts.push_back({hit.at, extent, p.outward});
+      return;
+    }
     // Касательная рамка: e2 — вдоль лодки (стрингеры), e1 — по кольцу (шпангоуты). На переборке,
     // поперёк оси лодки, вдоль идёт вертикаль.
     const auto normal = grid.outward(*nearest);
@@ -818,6 +979,15 @@ struct lab::world {
     auto run = tangent(hit.direction, normal);
     run = run.Length() > 1e-3f ? run.Normalized() : e2;
     const auto side = normal.Cross(run).Normalized();
+    // Кожух берёт на себя часть удара снаружи: ядро, пояс и лучи трещин короче. Взрыв изнутри
+    // (`outward`) до кожуха не доходит.
+    if (!p.outward) {
+      const float scale = shield(hit.at, std::max(p.core * (1 + p.wobble), step), run, p.stretch / 2, built);
+      p.core *= scale;
+      p.rim *= scale;
+      p.ray_length *= scale;
+    }
+    impacts.push_back({hit.at, p.extent(), p.outward});
     const float half = p.stretch / 2;
     std::array<float, 12> amplitude{}, phase{};
     for (uint32_t k = 0; k < p.lobes; ++k) {
@@ -926,14 +1096,22 @@ struct lab::world {
     leaks_dirty = true;
   }
 
+  // Сварка изнутри: трещину и дыру с держащим соседом — швом, и кожух перед ячейкой заодно.
+  // У целой ячейки под сорванным кожухом сварка восстанавливает только кожух.
   bool weld(const tile which) {
     const auto now = plate(which);
-    if (now == plating::cracked) return change(std::array{std::pair{which, plating::welded}}, false);
-    if (now != plating::holed) return false;
+    if (now == plating::cracked) {
+      if (!change(std::array{std::pair{which, plating::welded}}, false)) return false;
+      mend_casing(which);
+      return true;
+    }
+    if (now != plating::holed) return mend_casing(which);
     layout.plating.neighbours(which, scratch_cells);
     // Шов кладётся от края: нужна соседняя ячейка, которая держит.
     if (std::ranges::none_of(scratch_cells, [&](const tile other) { return plate(other) != plating::holed; })) return false;
-    return change(std::array{std::pair{which, plating::welded}}, true);
+    if (!change(std::array{std::pair{which, plating::welded}}, true)) return false;
+    mend_casing(which);
+    return true;
   }
 
   bool damage_cell(const tile which) {
@@ -1296,7 +1474,8 @@ struct lab::world {
 
   float fill_goal(const region chamber) const {
     const auto& room = layout.compartments[size_t(chamber)];
-    return std::min(layout.surface(), room.top - room.floor);
+    // Глубина над полом камеры: до уровня моря, но не выше потолка.
+    return std::clamp(layout.surface() - room.floor, 0.0f, room.top - room.floor);
   }
 
   bool pass(const passage which) {
@@ -1682,8 +1861,9 @@ struct lab::world {
       const auto [found, fresh] = sources.try_emplace(key, surge_mark{area, 0, true});
       auto& mark = found->second;
       if (!fresh) {
+        // Части разделённой течи наследуют один ключ: возраст растёт раз за тик.
         if (area > mark.area * 1.1f) mark = {area, 0, true};
-        else mark.age += tick_seconds;
+        else if (!mark.seen) mark.age += tick_seconds;
         mark.area = std::max(mark.area, area);
       }
       mark.seen = true;
@@ -1717,7 +1897,8 @@ struct lab::world {
         continue;
       }
       const size_t room = size_t(target.owner);
-      const auto capacity = layout.compartments[room].volume_at(layout.surface());
+      const auto& space = layout.compartments[room];
+      const auto capacity = space.volume_at(std::clamp(layout.surface() - space.floor, 0.0f, space.top - space.floor));
       patch_flow[i] = leak_rate[cracks[i]];
       if (water[room] < capacity) water[room] = std::min(capacity, water[room] + patch_flow[i] * tick_seconds);
     }
@@ -1726,8 +1907,16 @@ struct lab::world {
       auto mouth = entry.centre;
       if (entry.high - entry.low > .05f) mouth.SetY(f.middle);
       plan(entry.inner, entry.outer, f, mouth, -entry.normal, entry.area, entry.crack, &entry.flow,
-           (uint64_t(entry.crack ? 4 : 3) << 32) | uint32_t(std::ranges::min(entry.cells)));
+           (uint64_t(entry.crack ? 4 : 3) << 32) | leak_identity(entry));
     }
+    // Ячейки течей этого тика с их ключами: по ним следующий тик узнаёт ту же течь.
+    std::vector<leak_key> next_keys;
+    for (const auto& entry : leaks) {
+      const auto key = leak_identity(entry);
+      for (const auto cell : entry.cells) next_keys.push_back({uint32_t(cell), key, entry.crack});
+    }
+    std::ranges::sort(next_keys, {}, &leak_key::cell);
+    leak_keys = std::move(next_keys);
     // Открытый проём — отверстие размером с проём: тот же закон и та же струя. Закрытый держит воду.
     for (size_t i = 0; i < layout.passages.size(); ++i) {
       door_flows[i] = 0;
@@ -1918,7 +2107,9 @@ void lab::step(const controls& input) {
   const float speed = rising * (w.wet ? 1.5f : std::lerp(walking, std::min(walking, handling.neck_mps), immersion));
   auto velocity = direction * speed;
   if (ladder) velocity = direction * 1.65f;
-  if (ladder && feet().GetY() >= w.ladder_under()->stop) velocity.SetY(std::min(0.0f, velocity.GetY()));
+  // Флаг `ladder` взят до смены позы: пловец мог присесть и выйти из коробки лестницы.
+  if (const auto* zone = ladder ? w.ladder_under() : nullptr; zone && feet().GetY() >= zone->stop)
+    velocity.SetY(std::min(0.0f, velocity.GetY()));
   // Своя вертикальная скорость — прыжок и падение — хранится отдельно от того, что добавляет
   // вода: иначе снос копится от шага к шагу и держит человека у потолка.
   const bool on_ground = w.actor->GetGroundState() == JPH::CharacterBase::EGroundState::OnGround;
@@ -1949,7 +2140,17 @@ void lab::step(const controls& input) {
   w.actor->SetLinearVelocity(total);
   w.push_bodies();
   JPH::CharacterVirtual::ExtendedUpdateSettings step;
-  step.mWalkStairsStepUp = Vec3::sZero();
+  // На подвижное тело (ящик) не зашагивают — его толкают, а забраться можно прыжком: шаг
+  // выключен, пока ящик в пределах шага от капсулы.
+  const bool pushing = [&] {
+    if (w.cargo_id.IsInvalid()) return false;
+    JPH::AABox reach = w.physics.GetBodyInterface().GetTransformedShape(w.cargo_id).GetWorldSpaceBounds();
+    reach.ExpandBy(Vec3::sReplicate(actor_radius + .15f));
+    const auto feet = Vec3(w.actor->GetPosition());
+    return reach.Contains(feet + Vec3(0, .1f, 0)) || reach.Contains(feet + Vec3(0, step_up, 0));
+  }();
+  const bool walking_floor = !w.wet && !ladder && !w.swim && !pushing && w.mode == world::stance::upright;
+  step.mWalkStairsStepUp = walking_floor ? Vec3(0, w.low ? low_step_up : step_up, 0) : Vec3::sZero();
   step.mStickToFloorStepDown = w.wet || ladder ? Vec3::sZero() : Vec3(0, -.18f, 0);
   const auto before = Vec3(w.actor->GetPosition());
   w.actor->ExtendedUpdate(tick_seconds, w.wet || ladder ? Vec3::sZero() : gravity, step, {}, {}, w.passing, {}, w.scratch);
@@ -1981,6 +2182,25 @@ void lab::strike(const Vec3 at, const size_t profile, const uint32_t seed, const
 
 std::span<const impact_record> lab::impacts() const { return data->impacts; }
 
+namespace {
+// Номер из публичного вызова вне таблицы — ошибка вызывающего: называем таблицу и её размер.
+template <typename table_type>
+const auto& checked_at(const table_type& table, const size_t index, const std::string_view what) {
+  if (index >= table.size()) utils::error{}("PHY05: {} {} is out of range, the layout has {}", what, index, table.size());
+  return table[index];
+}
+}  // namespace
+
+bool lab::casing_intact(const size_t face) const { return checked_at(data->casing, face, "casing face") != 0; }
+size_t lab::casing_torn() const { return size_t(std::ranges::count(data->casing, uint8_t(0))); }
+
+std::optional<float> lab::ray(const Vec3 from, const Vec3 to) const {
+  JPH::RayCastResult hit;
+  const JPH::SpecifiedObjectLayerFilter solid(fixture_layer);
+  if (!data->physics.GetNarrowPhaseQuery().CastRay({RVec3(from), to - from}, hit, {}, solid)) return std::nullopt;
+  return hit.mFraction * (to - from).Length();
+}
+
 bool lab::operated(const target item, const action operation) {
   auto& w = *data;
   if (w.disabled || w.mode != world::stance::upright) return false;
@@ -2004,7 +2224,8 @@ bool lab::operated(const target item, const action operation) {
   }
 
   const auto fault = [&](bool& working) {
-    if (operation == action::use || (operation == action::repair) == working) return false;
+    // Устройство ломают ударом и чинят; резак его не трогает.
+    if ((operation != action::damage && operation != action::repair) || (operation == action::repair) == working) return false;
     working = operation == action::repair;
     return true;
   };
@@ -2158,13 +2379,13 @@ Vec3 lab::eye() const { return data->raw_eye() + data->eye_offset; }
 bool lab::swimming() const { return data->swim; }
 float lab::pressure(const region where, const float y) const { return data->pressure_at(where, y); }
 float lab::head(const region where) const {
-  return where == region::outside ? data->layout.surface() : data->heads.at(size_t(where));
+  return where == region::outside ? data->layout.surface() : checked_at(data->heads, size_t(where), "compartment");
 }
 float lab::door_difference(const passage which) const {
-  const auto& door = data->layout.passages.at(size_t(which));
+  const auto& door = checked_at(data->layout.passages, size_t(which), "passage");
   return data->pressure_at(door.a, door.sill()) - data->pressure_at(door.b, door.sill());
 }
-float lab::door_flow(const passage which) const { return data->door_flows.at(size_t(which)); }
+float lab::door_flow(const passage which) const { return checked_at(data->door_flows, size_t(which), "passage"); }
 void lab::wear(const std::optional<size_t> suit) {
   if (suit && *suit >= data->layout.suits.size())
     utils::error{}("PHY05: suit {} is not declared, the layout has {}", *suit, data->layout.suits.size());
@@ -2209,7 +2430,7 @@ std::vector<box> lab::doll() const {
 
 float lab::jet_force() const { return data->force; }
 Quat lab::body_rotation() const { return data->actor->GetRotation(); }
-panel_state lab::panel(const size_t which) const { return data->panels.at(which); }
+panel_state lab::panel(const size_t which) const { return checked_at(data->panels, which, "deck panel"); }
 lab::collision_stats lab::plating_collision() const {
   collision_stats result;
   const auto& bodies = data->physics.GetBodyInterface();
@@ -2235,12 +2456,14 @@ std::optional<box> lab::item() const {
   return box{Vec3(bodies.GetPosition(data->item_id)), Vec3::sReplicate(item_radius), 0xd8c25a, bodies.GetRotation(data->item_id)};
 }
 box lab::hull_marker(const patch which) const {
-  auto shape = data->layout.patches[size_t(which)].panel;
+  auto shape = checked_at(data->layout.patches, size_t(which), "hull patch").panel;
   if (const auto stage = damage(which)) shape.rgb = damage_colors[stage];
   return shape;
 }
 box lab::device_marker(const device which) const {
-  auto mark = data->layout.devices[size_t(which)]->model;
+  const auto& entry = checked_at(data->layout.devices, size_t(which), "device");
+  if (!entry) utils::error{}("PHY05: device {} is not declared in layout '{}'", size_t(which), data->layout.name);
+  auto mark = entry->model;
   if (which == device::head) mark.rotation = Quat::sRotation(Vec3::sAxisY(), -optic_heading());
   return mark;
 }
@@ -2283,8 +2506,11 @@ bool lab::light() const { return optic_ready() && data->lamp_on; }
 float lab::optic_heading() const { return data->heading; }
 Vec3 lab::optic_pivot() const { return device_marker(device::head).centre; }
 float lab::level(const region where) const { return data->height(where); }
-uint8_t lab::damage(const patch which) const { return data->cracks[size_t(which)]; }
-float lab::inflow(const patch which) const { return data->inflow(size_t(which)); }
+uint8_t lab::damage(const patch which) const { return checked_at(data->cracks, size_t(which), "hull patch"); }
+float lab::inflow(const patch which) const {
+  checked_at(data->layout.patches, size_t(which), "hull patch");
+  return data->inflow(size_t(which));
+}
 plating lab::state(const tile which) const { return data->plate(which); }
 float lab::inflow(const tile which) const {
   data->collect_leaks();
