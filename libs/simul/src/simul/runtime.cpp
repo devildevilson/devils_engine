@@ -5,7 +5,6 @@
 #include "devils_engine/simul/lifecycle.h"
 #include "devils_engine/simul/main_runtime.h"
 #include "devils_engine/simul/render_runtime.h"
-#include "devils_engine/simul/resource_access_scope.h"
 #include "devils_engine/utils/core.h"
 #include "devils_engine/utils/root.h"
 
@@ -107,12 +106,6 @@ float interpolation_alpha(const size_t elapsed, const size_t frame_time) noexcep
   }
   const auto alpha = float(elapsed) / float(frame_time);
   return alpha < 0.0f ? 0.0f : (alpha > 1.0f ? 1.0f : alpha);
-}
-
-bool resource_is_visible(
-  const std::shared_ptr<const resource_access_scope>& scope,
-  const demiurg::resource_handle handle) noexcept {
-  return scope == nullptr || scope->contains(handle);
 }
 
 namespace instance_layout {

@@ -11,6 +11,7 @@
 
 #include "devils_engine/bindings/critical_error.h"
 #include "devils_engine/bindings/data_conversion.h"
+#include "devils_engine/playground/resource_session.h"
 #include "devils_engine/utils/error.h"
 #include "devils_engine/visage/header.h"
 #include "devils_engine/visage/render_output.h"
@@ -441,7 +442,7 @@ struct cabin_panels::impl {
     commands_object = sol::make_object(lua, &commands);
     commands.limit = settings.commands_per_input;
     cabin.install(panels);
-    // The kit draws the panel's frame itself, edge to edge.
+    // The style module draws the panel's frame itself, edge to edge.
     panels.batch().context().style.window.padding = nk_vec2(0, 0);
   }
 
@@ -460,12 +461,23 @@ struct cabin_panels::impl {
   }
 };
 
-cabin_panels::cabin_panels(const std::span<const visage::world_ui_face> faces, const visage::world_ui_options options,
-                           const cabin_sources& sources)
+cabin_panels::cabin_panels(const std::span<const visage::world_ui_face> faces,
+                           const std::span<const devils_engine::demiurg::resource_handle> face_names,
+                           const visage::world_ui_options options, const cabin_sources& sources)
   : impl_(std::make_unique<impl>(faces, options, sources.settings)) {
   auto& host = *impl_;
-  // A post takes the kit with require; it runs once, in the shared environment of the panels.
-  host.panels.add_module(sources.settings.kit, "@" + sources.kit.name, sources.kit.text);
+  if (sources.resources == nullptr) error{}("submarine_coop screens: the cabin's sources come without their registry");
+  if (face_names.size() != faces.size() || face_names.empty())
+    error{}("submarine_coop screens: {} fonts named for {} faces", face_names.size(), faces.size());
+  // Modules (require) come from the cabin module, fonts (request) from the registry of the named faces.
+  host.panels.use_resources(&sources.resources->registry(), face_names.front().system);
+  for (size_t face = 0; face < face_names.size(); ++face) {
+    if (face_names[face].system != face_names.front().system)
+      error{}("submarine_coop screens: font of face {} comes from another registry", face);
+    host.panels.name_face(uint32_t(face), face_names[face]);
+  }
+  // The operator's press at a post (the left button of the panel pointer, see begin) is the scripts' action click.
+  host.panels.name_action("click", visage::world_ui_button::left);
   for (const auto& source : sources.screens) {
     if (source.post == station_id::none || host.find(source.post) != nullptr)
       error{}("submarine_coop screens: script {} names post '{}' that is absent or already scripted", source.name,

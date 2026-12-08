@@ -17,7 +17,7 @@
 
 #include "lifecycle.h"
 #include "messages.h"
-#include "resource_access_scope.h"
+#include "devils_engine/demiurg/resource_access_scope.h"
 #include "standard_broker.h"
 #include "startup_resources.h"
 
@@ -54,7 +54,7 @@ struct standard_loading_state {
 
   // committed (активный) вид runtime-состояния
   std::vector<resource_ref> ui_resources;
-  std::shared_ptr<resource_access_scope> ui_resource_scope = std::make_shared<resource_access_scope>();
+  std::shared_ptr<demiurg::resource_access_scope> ui_resource_scope = std::make_shared<demiurg::resource_access_scope>();
   std::string ui_entry_script;
   std::string ui_default_font;
   std::string current_scene;
@@ -73,7 +73,7 @@ struct standard_loading_state {
   // pending (целевой) вид, который сейчас готовится
   std::vector<resource_ref> pending_ui_resources;
   std::vector<std::pair<resource_ref, int32_t>> pending_boot_targets;
-  std::shared_ptr<resource_access_scope> pending_ui_scope;
+  std::shared_ptr<demiurg::resource_access_scope> pending_ui_scope;
   std::string pending_ui_entry_script;
   std::string pending_ui_default_font;
   std::string pending_scene;
@@ -302,7 +302,7 @@ inline bool standard_advance_runtime_state(
   s.meta_requested.clear();
   s.pending_ui_resources.clear();
   s.pending_boot_targets.clear();
-  s.pending_ui_scope = std::make_shared<resource_access_scope>();
+  s.pending_ui_scope = std::make_shared<demiurg::resource_access_scope>();
   s.pending_ui_entry_script = cfg.script;
   s.pending_ui_default_font = cfg.default_font;
   s.pending_scene = cfg.scene;

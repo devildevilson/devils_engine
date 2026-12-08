@@ -1,5 +1,5 @@
-#ifndef DEVILS_ENGINE_SIMUL_LUA_SCRIPT_RESOURCE_H
-#define DEVILS_ENGINE_SIMUL_LUA_SCRIPT_RESOURCE_H
+#ifndef DEVILS_ENGINE_BINDINGS_LUA_SCRIPT_RESOURCE_H
+#define DEVILS_ENGINE_BINDINGS_LUA_SCRIPT_RESOURCE_H
 
 // Demiurg resource owning Lua source text and its resolved module-relative identity.
 
@@ -8,7 +8,7 @@
 #include <devils_engine/demiurg/resource_base.h>
 
 namespace devils_engine {
-namespace simul {
+namespace bindings {
 
 class lua_script_resource : public demiurg::resource_interface {
 public:
@@ -25,7 +25,7 @@ public:
   void unload_warm(const utils::safe_handle_t& handle) override;
 };
 
-} // namespace simul
+} // namespace bindings
 } // namespace devils_engine
 
 #endif

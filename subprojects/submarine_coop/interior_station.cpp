@@ -71,8 +71,8 @@ post_table parse_posts(const std::string_view text, const std::string_view sourc
       error{}("{}: post '{}' is missing", source, station_name(station_id(i)));
   }
   const auto& settings = document.screens;
-  if (settings.kit.empty() || settings.instructions_per_call == 0 || settings.commands_per_input == 0)
-    error{}("{}: screens need a kit script, instructions_per_call > 0 and commands_per_input > 0", source);
+  if (settings.instructions_per_call == 0 || settings.commands_per_input == 0)
+    error{}("{}: screens need instructions_per_call > 0 and commands_per_input > 0", source);
   result.layout.settings = settings;
   return result;
 }

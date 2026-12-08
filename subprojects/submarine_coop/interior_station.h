@@ -28,7 +28,6 @@ struct screen_binding {
   std::string script;
 };
 struct screen_settings {
-  std::string kit;
   uint64_t instructions_per_call = 0;
   uint32_t commands_per_input = 0;
 };

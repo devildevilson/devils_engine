@@ -3,13 +3,13 @@
 -- рисует лодка (cabin.sonar_image). Жест оператора (нажатие на плане, рычаги) живёт в таблице operator.
 --
 -- Координаты — доли пульта (x — ширины, y — высоты), размеры шрифтов, скругления и толщины — пиксели пульта высотой
--- 240 (см. kit). Здесь — оформление; где стоят сонары, рычаги, тумблеры и клавиши, задаёт captain.tavl.
-local kit = require("screens/kit")
+-- 240 (см. style). Здесь — оформление; где стоят сонары, рычаги, тумблеры и клавиши, задаёт captain.tavl.
+local style = require("screens/style")
 local L = cabin.layout()
 local plan_area, plan_opening = L.sonar.plan.area, L.sonar.plan.opening
 local profile_area, profile_opening = L.sonar.profile.area, L.sonar.profile.opening
-local R = kit.rect
-local face = kit.face
+local R = style.rect
+local face = style.face
 
 -- Строки пульта (позже — ключи локализации). На индикаторах строка не длиннее их гнёзд (см. lcd).
 local text = {
@@ -159,25 +159,25 @@ local function remainder(x, y)
   if whole - n == 0.5 and whole % 2 ~= 0 then whole = whole - 1 end
   return x - whole * y
 end
-local function inside(r, x, y) return x ~= nil and kit.inside(r, x, y) end
+local function inside(r, x, y) return x ~= nil and style.inside(r, x, y) end
 
 -- Гравированная подпись.
 local function engraved(r, label, align, colour)
-  kit.text(r, label, engraved_size, colour or engraved_ink, align or "centre", engraved_padding, face.engraved)
+  style.text(r, label, engraved_size, colour or engraved_ink, align or "centre", engraved_padding, face.engraved)
 end
 
 -- Клавиша с гравировкой; selected — подсвеченная.
 local function key(r, label, selected)
   local s = key_style
-  kit.fill(R(r.x, r.y + s.shadow_drop, r.w, r.h + s.shadow_grow), s.shadow, s.radius)
-  kit.fill(r, selected and s.body_selected or s.body, s.radius)
-  kit.fill(R(r.x + s.well_x, r.y + s.well_top, r.w - s.well_narrow, r.h - s.well_short), selected and s.well_selected or s.well,
+  style.fill(R(r.x, r.y + s.shadow_drop, r.w, r.h + s.shadow_grow), s.shadow, s.radius)
+  style.fill(r, selected and s.body_selected or s.body, s.radius)
+  style.fill(R(r.x + s.well_x, r.y + s.well_top, r.w - s.well_narrow, r.h - s.well_short), selected and s.well_selected or s.well,
            s.well_radius)
-  kit.line(r.x + s.highlight_inset, r.y + s.highlight_inset, r.x + r.w - s.highlight_inset, r.y + s.highlight_inset,
+  style.line(r.x + s.highlight_inset, r.y + s.highlight_inset, r.x + r.w - s.highlight_inset, r.y + s.highlight_inset,
            s.highlight, s.highlight_weight)
-  kit.text(R(r.x, r.y + s.engraving_drop, r.w, r.h), label, engraved_size, s.engraving_shadow, "centre", s.padding,
+  style.text(R(r.x, r.y + s.engraving_drop, r.w, r.h), label, engraved_size, s.engraving_shadow, "centre", s.padding,
            face.engraved)
-  kit.text(r, label, engraved_size, engraved_ink, "centre", s.padding, face.engraved)
+  style.text(r, label, engraved_size, engraved_ink, "centre", s.padding, face.engraved)
 end
 
 -- Тумблер на два положения с лампами; right — правое положение.
@@ -186,21 +186,21 @@ local function switch(sw, left_label, right_label, right)
   local axis_x = sw.x + sw.w * .5
   local left_x, lamp_y = sw.x + s.lamp_x, sw.y + s.lamp_y
   local right_x = sw.x + sw.w - s.lamp_x
-  kit.fill(R(sw.x, sw.y + s.plate_top, sw.w, sw.h - s.plate_short), s.plate, s.plate_radius)
-  kit.text(R(sw.x + s.left_label_x, sw.y, s.label_w, s.label_h), left_label, s.label_size, engraved_ink, "centre",
+  style.fill(R(sw.x, sw.y + s.plate_top, sw.w, sw.h - s.plate_short), s.plate, s.plate_radius)
+  style.text(R(sw.x + s.left_label_x, sw.y, s.label_w, s.label_h), left_label, s.label_size, engraved_ink, "centre",
            engraved_padding, face.engraved)
-  kit.text(R(sw.x + sw.w - s.right_label_x, sw.y, s.label_w, s.label_h), right_label, s.label_size, engraved_ink, "centre",
+  style.text(R(sw.x + sw.w - s.right_label_x, sw.y, s.label_w, s.label_h), right_label, s.label_size, engraved_ink, "centre",
            engraved_padding, face.engraved)
-  kit.disc(left_x, lamp_y, s.rim_radius, s.left_rim)
-  kit.disc(right_x, lamp_y, s.rim_radius, s.right_rim)
-  kit.disc(left_x, lamp_y, s.glass_radius, right and s.left_off or s.left_on)
-  kit.disc(right_x, lamp_y, s.glass_radius, right and s.right_on or s.right_off)
+  style.disc(left_x, lamp_y, s.rim_radius, s.left_rim)
+  style.disc(right_x, lamp_y, s.rim_radius, s.right_rim)
+  style.disc(left_x, lamp_y, s.glass_radius, right and s.left_off or s.left_on)
+  style.disc(right_x, lamp_y, s.glass_radius, right and s.right_on or s.right_off)
   local pivot_x, pivot_y = axis_x, lamp_y + s.pivot_drop
   local handle_x, handle_y = pivot_x + (right and s.throw or -s.throw), pivot_y - s.lift
-  kit.disc(pivot_x, pivot_y, s.pivot_radius, s.pivot)
-  kit.disc(pivot_x, pivot_y, s.socket_radius, s.socket)
-  kit.line(pivot_x, pivot_y, handle_x, handle_y, s.handle, s.handle_weight)
-  kit.disc(handle_x, handle_y, s.knob_radius, s.knob)
+  style.disc(pivot_x, pivot_y, s.pivot_radius, s.pivot)
+  style.disc(pivot_x, pivot_y, s.socket_radius, s.socket)
+  style.line(pivot_x, pivot_y, handle_x, handle_y, s.handle, s.handle_weight)
+  style.disc(handle_x, handle_y, s.knob_radius, s.knob)
 end
 
 -- 14-сегментный индикатор с жёстким числом гнёзд, как у прибора: в каждом гнезде тускло горят все сегменты и точка
@@ -213,14 +213,14 @@ local function lcd(screen, value, slots)
   local s = lcd_style
   local used = positions(value)
   if used > slots then error(string.format("captain console: '%s' takes %d slots of %d", value, used, slots), 2) end
-  kit.fill(screen, s.bezel, s.bezel_radius)
-  kit.fill(R(screen.x + s.glass_x, screen.y + s.glass_y, screen.w - s.glass_narrow, screen.h - s.glass_short), s.glass,
+  style.fill(screen, s.bezel, s.bezel_radius)
+  style.fill(R(screen.x + s.glass_x, screen.y + s.glass_y, screen.w - s.glass_narrow, screen.h - s.glass_short), s.glass,
            s.glass_radius)
-  kit.line(screen.x + s.glare_x, screen.y + s.glare_y, screen.x + screen.w - s.glare_x, screen.y + s.glare_y, s.glare,
+  style.line(screen.x + s.glare_x, screen.y + s.glare_y, screen.x + screen.w - s.glare_x, screen.y + s.glare_y, s.glare,
            s.glare_weight)
   local lit = string.rep("!", slots - used) .. (value:gsub(" ", "!"))
-  kit.text(screen, string.rep("~.", slots), s.size, s.unlit, "centre", s.padding, face.segments)
-  kit.text(screen, lit, s.size, s.lit, "centre", s.padding, face.segments)
+  style.text(screen, string.rep("~.", slots), s.size, s.unlit, "centre", s.padding, face.segments)
+  style.text(screen, lit, s.size, s.lit, "centre", s.padding, face.segments)
 end
 
 -- Число для индикатора: не помещается в гнёзда — прочерки во всех, как у прибора за пределом шкалы.
@@ -233,29 +233,29 @@ end
 -- Подпись на стекле сонара: плашка шириной в строку, чтобы картинка оставалась видна вокруг.
 local function readout(area, value, paint, align)
   local s = readout_style
-  local w = kit.size()
-  local width = (kit.text_width(value, s.size, face.readout) + 2 * s.padding) * kit.scale() / w
+  local w = style.size()
+  local width = (style.text_width(value, s.size, face.readout) + 2 * s.padding) * style.scale() / w
   local plate = R(area.x, area.y, math.min(area.w, width), area.h)
   if align == "right" then plate.x = area.x + area.w - plate.w end
-  nk.canvas.fill_rect(kit.pixels(plate), s.radius * kit.scale(), s.plate)
-  kit.text(plate, value, s.size, paint, "centre", s.padding, face.readout)
+  style.fill(plate, s.plate, s.radius)
+  style.text(plate, value, s.size, paint, "centre", s.padding, face.readout)
 end
 
 local function thrust_lever(value, engaged)
   local s = thrust_style
   local track = L.thrust
-  kit.fill(track, s.track, s.track_radius)
+  style.fill(track, s.track, s.track_radius)
   local y = track.y + track.h * .5
   local start_x, end_x = track.x, track.x + track.w
-  kit.line(start_x, y, end_x, y, s.slot, s.slot_weight)
+  style.line(start_x, y, end_x, y, s.slot, s.slot_weight)
   for _, fraction in ipairs(s.ticks) do
     local x = start_x + (end_x - start_x) * fraction
-    kit.line(x, y - s.tick_half, x, y + s.tick_half, fraction == .5 and s.middle_tick or s.tick, s.tick_weight)
+    style.line(x, y - s.tick_half, x, y + s.tick_half, fraction == .5 and s.middle_tick or s.tick, s.tick_weight)
   end
   local x = start_x + (end_x - start_x) * (.5 + value * .5)
   local half_x, half_y = s.knob_half_x, s.knob_half_y
-  kit.fill(R(x - half_x, y - half_y, 2 * half_x, 2 * half_y), s.shadow, s.knob_radius)
-  kit.fill(R(x - half_x + s.knob_x, y - half_y, 2 * half_x - s.knob_narrow, 2 * half_y - s.knob_short),
+  style.fill(R(x - half_x, y - half_y, 2 * half_x, 2 * half_y), s.shadow, s.knob_radius)
+  style.fill(R(x - half_x + s.knob_x, y - half_y, 2 * half_x - s.knob_narrow, 2 * half_y - s.knob_short),
            engaged and s.engaged or s.idle, s.knob_radius)
 end
 
@@ -277,21 +277,21 @@ local function depth_control(view)
     local pitch = opening.w / s.dashes
     for i = 0, s.dashes - 1 do
       local x = opening.x + i * pitch
-      kit.line(x, y, x + pitch * s.dash_duty, y, colour, s.dash_weight)
+      style.line(x, y, x + pitch * s.dash_duty, y, colour, s.dash_weight)
     end
   end
-  kit.fill(L.depth_control, s.track, s.track_radius)
+  style.fill(L.depth_control, s.track, s.track_radius)
   local x = track.x + track.w * .5
   local bottom = track.y + track.h
-  kit.line(x, track.y, x, bottom, s.slot, s.slot_weight)
+  style.line(x, track.y, x, bottom, s.slot, s.slot_weight)
   for _, tick in ipairs({ track.y, lerp(track.y, neutral, .5), neutral, lerp(neutral, bottom, .5), bottom }) do
     local length = tick == neutral and s.neutral_tick or s.tick
-    kit.line(track.x + s.tick_x, tick, track.x + s.tick_x + length, tick, s.tick_colour, s.tick_weight)
+    style.line(track.x + s.tick_x, tick, track.x + s.tick_x + length, tick, s.tick_colour, s.tick_weight)
   end
   local grip = clamp(y, track.y, bottom)
-  kit.fill(R(track.x + s.shadow_x, grip - s.shadow_up, track.w - s.shadow_narrow, s.shadow_h), s.grip_shadow, s.shadow_radius)
-  kit.fill(R(track.x + s.grip_x, grip - s.grip_up, track.w - s.grip_narrow, s.grip_h), colour, s.grip_radius)
-  kit.line(track.x + s.grip_line_x, grip, track.x + track.w - s.grip_line_x, grip, s.grip_line, s.grip_line_weight)
+  style.fill(R(track.x + s.shadow_x, grip - s.shadow_up, track.w - s.shadow_narrow, s.shadow_h), s.grip_shadow, s.shadow_radius)
+  style.fill(R(track.x + s.grip_x, grip - s.grip_up, track.w - s.grip_narrow, s.grip_h), colour, s.grip_radius)
+  style.line(track.x + s.grip_line_x, grip, track.x + track.w - s.grip_line_x, grip, s.grip_line, s.grip_line_weight)
 end
 
 -- Жест: курс нажатия в процессе или курс под курсором; вне плана превью нет.
@@ -320,13 +320,13 @@ local function course_preview(view, operator, x, y)
     return area.x + area.w * (ox + distance * math.sin(bearing)), area.y + area.h * (oy - distance * math.cos(bearing))
   end
   local paint = course_ready(view, operator) and sonar_amber or sonar_phosphor
-  local _, h = kit.size()
-  local weight = s.weight * area.h * h / s.texels / kit.scale()
+  local _, h = style.size()
+  local weight = s.weight * area.h * h / s.texels / style.scale()
   local start = 0
   while start < s.bearing_length do
     local x1, y1 = at(angle, start)
     local x2, y2 = at(angle, math.min(start + s.bearing_duty * s.bearing_dash, s.bearing_length))
-    kit.line(x1, y1, x2, y2, paint, weight)
+    style.line(x1, y1, x2, y2, paint, weight)
     start = start + s.bearing_dash
   end
   local span = math.abs(angle)
@@ -338,7 +338,7 @@ local function course_preview(view, operator, x, y)
     for i = 0, pieces - 1 do
       local x1, y1 = at(side * lerp(start, finish, i / pieces), s.arc_radius)
       local x2, y2 = at(side * lerp(start, finish, (i + 1) / pieces), s.arc_radius)
-      kit.line(x1, y1, x2, y2, paint, weight)
+      style.line(x1, y1, x2, y2, paint, weight)
     end
     start = start + s.arc_dash
   end
@@ -357,25 +357,25 @@ local function sonar_plot(view, operator, which, x, y)
   local opening = plan and plan_opening or profile_opening
   local helm = view.helm
   local overhang = L.sonar_frame_overhang
-  kit.fill(R(area.x - overhang, area.y - f.outer_y, area.w + 2 * overhang, area.h + f.outer_h), f.outer, f.outer_radius)
-  kit.fill(R(area.x - f.middle_x, area.y - f.middle_y, area.w + f.middle_w, area.h + f.middle_h), f.middle, f.middle_radius)
-  kit.fill(R(area.x - f.inner_x, area.y - f.inner_y, area.w + f.inner_w, area.h + f.inner_h), f.inner, f.inner_radius)
+  style.fill(R(area.x - overhang, area.y - f.outer_y, area.w + 2 * overhang, area.h + f.outer_h), f.outer, f.outer_radius)
+  style.fill(R(area.x - f.middle_x, area.y - f.middle_y, area.w + f.middle_w, area.h + f.middle_h), f.middle, f.middle_radius)
+  style.fill(R(area.x - f.inner_x, area.y - f.inner_y, area.w + f.inner_w, area.h + f.inner_h), f.inner, f.inner_radius)
   for _, sx in ipairs({ area.x - f.screw_x, area.x + area.w + f.screw_x }) do
     for _, sy in ipairs({ area.y - f.screw_y, area.y + area.h + f.screw_y }) do
-      kit.disc(sx, sy, f.screw_radius, f.screw)
-      kit.line(sx - f.slot, sy + f.slot, sx + f.slot, sy - f.slot, f.slot_colour, f.slot_weight)
+      style.disc(sx, sy, f.screw_radius, f.screw)
+      style.line(sx - f.slot, sy + f.slot, sx + f.slot, sy - f.slot, f.slot_colour, f.slot_weight)
     end
   end
   local image = cabin.sonar_image(which)
-  if image then kit.image(area, image) else kit.fill(area, f.empty) end
+  if image then style.image(area, image) else style.fill(area, f.empty) end
   if plan and operator then course_preview(view, operator, x, y) end
   -- Внутренняя рамка лежит перед картинкой и срезает крайние тексели.
   local lip = L.sonar_rim
   local face_h = lip * L.aspect
-  kit.fill(R(area.x - lip, area.y - face_h, area.w + 2 * lip, 2 * face_h), f.lip_top)
-  kit.fill(R(area.x - lip, area.y + area.h - face_h, area.w + 2 * lip, 2 * face_h), f.lip_bottom)
-  kit.fill(R(area.x - lip, opening.y, 2 * lip, opening.h), f.lip_left)
-  kit.fill(R(opening.x + opening.w, opening.y, 2 * lip, opening.h), f.lip_right)
+  style.fill(R(area.x - lip, area.y - face_h, area.w + 2 * lip, 2 * face_h), f.lip_top)
+  style.fill(R(area.x - lip, area.y + area.h - face_h, area.w + 2 * lip, 2 * face_h), f.lip_bottom)
+  style.fill(R(area.x - lip, opening.y, 2 * lip, opening.h), f.lip_left)
+  style.fill(R(opening.x + opening.w, opening.y, 2 * lip, opening.h), f.lip_right)
   local top = opening.y + readout_rows.inset_y
   local bottom = opening.y + opening.h - readout_rows.inset_y
   local left = opening.x + readout_rows.inset_x
@@ -385,7 +385,7 @@ local function sonar_plot(view, operator, which, x, y)
   if plan then
     if sonar.mark then
       local label = sonar.mark.name == "PORT" and text.port_mark or text.mark
-      readout(R(left, bottom - 2 * row, right - left, row), offsets(label, sonar.mark.position, view.motion), kit.amber, "left")
+      readout(R(left, bottom - 2 * row, right - left, row), offsets(label, sonar.mark.position, view.motion), style.amber, "left")
     end
     if helm.automatic then
       readout(R(left, bottom - row, right - left, row), offsets(text.target, helm.target, view.motion), autopilot_ink, "left")
@@ -395,12 +395,12 @@ local function sonar_plot(view, operator, which, x, y)
       local ready = course_ready(view, operator)
       local message = ready and text.release or operator.press and text.hold or text.preview
       readout(R(left, top, right - left, row), string.format(text.course, message, cabin.degrees(course)),
-              ready and kit.amber or phosphor, "right")
+              ready and style.amber or phosphor, "right")
     end
   else
     depth_control(view)
     if sonar.target_y then
-      readout(R(left, top, right - left, row), string.format(text.depth_mark, -sonar.target_y), kit.amber, "right")
+      readout(R(left, top, right - left, row), string.format(text.depth_mark, -sonar.target_y), style.amber, "right")
     end
     local lift = helm.vertical
     local depth_label
@@ -446,7 +446,7 @@ local function operate(view, operator, cmd, x, y)
   local helm = view.helm
   local sonar = view.sonar
   local powered = view.power.engines
-  if kit.press() then
+  if style.press() then
     operator.press = nil
     operator.dragging = nil
     if inside(L.reset_thrust, x, y) then
@@ -495,7 +495,7 @@ local function operate(view, operator, cmd, x, y)
   if press then
     if not inside(plan_opening, x, y) then
       operator.press = nil
-    elseif not kit.down() then
+    elseif not style.down() then
       if view.tick - press.tick < L.course_hold_ticks then
         cmd:send("mark_plan", press.target[1], press.target[2], press.target[3])
       else
@@ -504,18 +504,18 @@ local function operate(view, operator, cmd, x, y)
       operator.press = nil
     end
   end
-  if not kit.down() then operator.dragging = nil end
+  if not style.down() then operator.dragging = nil end
 end
 
 local function draw(view, operator, cmd)
-  kit.begin(operator, false)
-  local x, y = kit.cursor()
+  style.begin(operator, false)
+  local x, y = style.cursor()
   if operator then operate(view, operator, cmd, x, y) end
   local helm = view.helm
   local powered = view.power.engines
   local motion = view.motion
   local sonar = view.sonar
-  kit.fill(R(0, 0, 1, 1), console_face)
+  style.fill(R(0, 0, 1, 1), console_face)
 
   switch(L.sonar_switch, text.sonar_passive, text.sonar_active, sonar.active)
   local course = course_lcd
@@ -528,7 +528,7 @@ local function draw(view, operator, cmd)
     lcd(R(metric.x, top_lcd_y, metric.w, top_lcd_h), number(formats[i], values[i], metric.slots), metric.slots)
     engraved(R(metric.x, top_label_y, metric.w, top_label_h), metric.label)
   end
-  kit.text(scale_caption, text.sonar_scale, scale_caption_size, engraved_ink, "centre", scale_caption_padding, face.engraved)
+  style.text(scale_caption, text.sonar_scale, scale_caption_size, engraved_ink, "centre", scale_caption_padding, face.engraved)
   for i, range in ipairs(sonar.ranges) do
     key(L.range_buttons[i], string.format(text.range, range), sonar.scale == i)
   end
@@ -569,7 +569,7 @@ local function draw(view, operator, cmd)
   engraved(R(L.thrust.x + L.thrust.w * .5 - thrust_value_half, thrust_label_y, thrust_value_w, thrust_label_h),
            string.format(text.thrust, helm.command_thrust * 100))
   engraved(R(L.thrust.x + L.thrust.w - thrust_end_w, thrust_label_y, thrust_end_w, thrust_label_h), text.ahead, "right")
-  kit.finish()
+  style.finish()
 end
 
 return draw

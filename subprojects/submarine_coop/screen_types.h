@@ -1,9 +1,14 @@
 #pragma once
 
+#include <memory>
 #include <string>
 #include <vector>
 
 #include "interior.h"
+
+namespace devils_engine::playground {
+class resource_session;
+}
 
 namespace submarine_coop::interior {
 
@@ -13,11 +18,12 @@ struct screen_source {
   std::string text;
 };
 
-// The Lua screens of the cabin module: settings from posts/cabin.tavl, the kit and one script per scripted post.
+// The Lua screens of the cabin module: settings from posts/cabin.tavl and one script per scripted post. The module's
+// registry stays open with them: the scripts take Lua modules from it (require) while the panels run.
 struct cabin_sources {
   screen_settings settings;
-  screen_source kit;
   std::vector<screen_source> screens;
+  std::shared_ptr<devils_engine::playground::resource_session> resources;
 
   std::vector<station_id> scripted() const {
     std::vector<station_id> out;

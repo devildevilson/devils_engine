@@ -16,6 +16,7 @@
 #include <string_view>
 #include <vector>
 
+#include "devils_engine/playground/resource_session.h"
 #include "devils_engine/utils/error.h"
 #include "devils_engine/visage/header.h"
 
@@ -24,13 +25,35 @@ namespace {
 
 using devils_engine::utils::error;
 
+// The fonts of the game's modules, registered without loading: the panels need only their handles to name the
+// headless faces, and the scripts request them by the same ids as in the game.
+class headless_fonts {
+public:
+  headless_fonts() : session_(SUBMARINE_DECK_RESOURCES) {
+    session_.register_text("fonts", "ttf,otf,woff2,woff");
+    session_.parse({SUBMARINE_DECK_RESOURCES, PLAYGROUND_COMMON_RESOURCES});
+    for (size_t i = 0; i < cabin_face_ids.size(); ++i) {
+      names_[i] = session_.registry().handle(cabin_face_ids[i]);
+      if (names_[i].get() == nullptr) error{}("screens verify: font '{}' is missing from the game's modules", cabin_face_ids[i]);
+    }
+  }
+  const std::array<devils_engine::demiurg::resource_handle, cabin_face_count>& names() const { return names_; }
+
+private:
+  devils_engine::playground::resource_session session_;
+  std::array<devils_engine::demiurg::resource_handle, cabin_face_count> names_;
+};
+
+const headless_fonts& fonts() {
+  static const headless_fonts instance;
+  return instance;
+}
+
 std::string describe(const std::vector<command>& list) {
   std::string text;
   for (const auto& order : list) text += std::format(" {}[{}]", schema_of(order.what).name, order.index);
   return text.empty() ? " nothing" : text;
 }
-
-constexpr devils_engine::visage::world_ui_options panel_options{.max_font_px = 128, .default_font_px = 24};
 
 // One frame of the operator at post with the pointer at cursor (fractions of the panel).
 std::vector<command> operator_frame(cabin_panels& panels, const station_id post, const glm::vec2 cursor, const bool left,
@@ -130,10 +153,10 @@ void verify_press_edges(cabin_panels& panels) {
   std::cout << "Presses: one command per press, none for a hold or a slide, a press between frames is latched, presses in a row each count, lagging frames see presses and releases where the ticks saw them\n";
 }
 
-cabin_sources inline_sources(const uint64_t instructions, std::vector<screen_source> screens, std::string kit = "return {}") {
-  return {{.kit = "screens/kit", .instructions_per_call = instructions, .commands_per_input = 4},
-          {station_id::none, "inline/kit.lua", std::move(kit)},
-          std::move(screens)};
+// Inline post scripts with the probe module (verify_resources/screens/probe.lua) to require.
+cabin_sources inline_sources(const uint64_t instructions, std::vector<screen_source> screens) {
+  return {{.instructions_per_call = instructions, .commands_per_input = 4}, std::move(screens),
+          load_screen_modules(SUBMARINE_SCREENS_PROBE_RESOURCES)};
 }
 
 screen_source inline_script(const station_id post, std::string text) {
@@ -192,7 +215,7 @@ void verify_vocabulary() {
     return { draw = draw }
   )");
   const auto faces = headless_faces();
-  cabin_panels panels(faces, panel_options, inline_sources(200000, {probe, lever}));
+  cabin_panels panels(faces, fonts().names(), panel_options, inline_sources(200000, {probe, lever}));
   cabin_state state;
   passer_frame(panels, station_id::radio, state);
   auto out = operator_frame(panels, station_id::radio, glm::vec2(.5f), false, state);
@@ -235,13 +258,11 @@ void verify_failures() {
   const auto faces = headless_faces();
   cabin_state state;
   const auto host = [&](screen_source script) {
-    return std::make_unique<cabin_panels>(faces, panel_options,
-                                          inline_sources(5000, {std::move(script)}, "return {rows = {{h = 1}, {h = 2}}, "
-                                                          "call = setmetatable({}, {__call = function(_, x) return x + 1 end})}"));
+    return std::make_unique<cabin_panels>(faces, fonts().names(), panel_options, inline_sources(5000, {std::move(script)}));
   };
   const auto status_draw = [&](const std::string_view body) {
     return critical_message([&] {
-      passer_frame(*host(inline_script(station_id::status, std::format("local kit = require('screens/kit') return function() {} end",
+      passer_frame(*host(inline_script(station_id::status, std::format("local probe = require('screens/probe') return function() {} end",
                                                                        body))),
                    station_id::status, state);
     });
@@ -272,30 +293,37 @@ void verify_failures() {
                   "must return its draw function", "a script that does not return draw");
   // Reading through the read-only wrappers works as with tables; a write at any depth is refused.
   host(inline_script(station_id::status, R"(
-    local kit = require('screens/kit')
+    local probe = require('screens/probe')
     local sum = 0
-    for i, row in ipairs(kit.rows) do sum = sum + i * row.h end
+    for i, row in ipairs(probe.rows) do sum = sum + i * row.h end
     local keys = 0
-    for key in pairs(kit) do keys = keys + 1 end
-    assert(#kit.rows == 2 and sum == 5 and keys == 2 and kit.rows == kit.rows and require('screens/kit') == kit)
-    assert(getmetatable(kit) == false and kit.call(1) == 2)
+    for key in pairs(probe) do keys = keys + 1 end
+    assert(#probe.rows == 2 and sum == 5 and keys == 2 and probe.rows == probe.rows and require('screens/probe') == probe)
+    assert(getmetatable(probe) == false and probe.call(1) == 2)
     return function() end
   )"));
-  for (const auto& [body, what] : {std::pair{"kit.ink = 0", "a write into the kit"},
-                                   std::pair{"kit.rows[1].h = 0", "a write into a table of the kit"},
+  for (const auto& [body, what] : {std::pair{"probe.ink = 0", "a write into a module"},
+                                   std::pair{"probe.rows[1].h = 0", "a write into a table of a module"},
                                    std::pair{"nk.button = nil", "a write into nk"},
                                    std::pair{"cabin.degrees = nil", "a write into cabin"},
                                    std::pair{"cabin.layout().thrust.x = 0", "a write into the console layout"},
                                    std::pair{"string.rep = nil", "a write into a library"}})
     expect_contains(status_draw(body), "shared table is read-only", what);
-  expect_contains(status_draw("rawset(kit.rows, 1, 0)"), "table expected", "rawset on a table of the kit");
-  expect_contains(status_draw("setmetatable(kit, nil)"), "table expected", "setmetatable on the kit");
+  expect_contains(status_draw("rawset(probe.rows, 1, 0)"), "table expected", "rawset on a table of a module");
+  expect_contains(status_draw("setmetatable(probe, nil)"), "table expected", "setmetatable on a module");
   expect_contains(status_draw("for i = 1, 9 do nk.push_font(0, 12) end"), "past the Nuklear font stack", "nine fonts pushed");
-  expect_contains(critical_message([&] { host(inline_script(station_id::radio, "local kit = require('screens/none')")); }),
-                  "require('screens/none'): no such module", "an unknown module");
+  expect_contains(status_draw("panel.pressed('fire')"), "an action the panels do not name", "an action the host did not name");
+  // Scripts read the operator's input as actions only: Nuklear's mouse buttons are not in their nk.
+  passer_frame(*host(inline_script(station_id::status,
+                                   "assert(nk.input == nil and nk.buttons == nil and panel.pressed and panel.down) "
+                                   "return function() end")),
+               station_id::status, state);
+  expect_contains(critical_message([&] { host(inline_script(station_id::radio, "local probe = require('screens/none')")); }),
+                  "require('screens/none'): no such resource", "an unknown module");
   std::cout << "Failures: instruction budget in a draw and at the top level, script error, cmd kept after the operator's "
-               "draw, a script without returned draw, writes at any depth of the kit, nk, cabin and libraries, an "
-               "unknown module and a font stack overflow stop with the script named\n";
+               "draw, a script without returned draw, writes at any depth of a module, nk, cabin and libraries, an "
+               "unknown module, an action the host did not name and a font stack overflow stop with the script named; "
+               "nk has no mouse buttons\n";
 }
 
 // The shipped screens draw in every state they can show without a script error and stay inside their window.
@@ -468,7 +496,7 @@ void verify_captain_drawing(cabin_panels& panels) {
 int main() {
   using namespace submarine_coop::interior;
   const auto faces = headless_faces();
-  cabin_panels panels(faces, panel_options, load_cabin(SUBMARINE_CABIN_RESOURCES));
+  cabin_panels panels(faces, fonts().names(), panel_options, load_cabin(SUBMARINE_CABIN_RESOURCES));
   verify_press_edges(panels);
   verify_drawing(panels);
   verify_captain_drawing(panels);

@@ -32,7 +32,11 @@ Lua/Nuklear UI host и render output. `system.h` — общее состояни
   не возвращать округление до пикселя. Кадр без `convert` сбрасывается в `begin` (`nk_clear`),
   иначе память команд растёт; проверка — случай указателя в `visage_world_ui_test`.
 - World panels: скрипт возвращает draw (функцию или таблицу с `draw`), глобальное имя `draw` не ищется.
-  Общий код — `add_module` + `require(id)`. Модули и общее окружение (`nk`, таблицы хоста) скрипт видит
+  Ресурсы — `use_resources` (до load): `request`/`find`/`filter` из bindings и `require(id)` модуля
+  `lua_script_resource`; шрифт скрипт выбирает хендлом (`name_face`), ввод — действиями (`name_action`,
+  `panel.pressed/down`), кнопок мыши (`nk.input`, `nk.buttons`) у панелей нет. Холст `panel` в долях окна
+  масштабирует пиксельные размеры от `reference_height`; указатель в долях считается в double от
+  позиции мыши Nuklear (float там сдвигал состояние replay). Модули и общее окружение (`nk`, таблицы хоста) скрипт видит
   через `read_only` на всех уровнях (userdata-обёртка, не таблица-прокси: иначе rawset), таблицы, которые хост
   отдаёт своими функциями, он оборачивает сам. Верхний уровень скрипта — под бюджетом draw. Проверки
   отказов — `submarine_coop_screens_verify` (verify_failures).

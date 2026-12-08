@@ -9,7 +9,6 @@ project(
 add_library(devils_simul
   src/simul/interface.cpp
   src/simul/runtime.cpp
-  src/simul/lua_script_resource.cpp
   src/simul/startup_resources.cpp
   src/simul/camera.cpp
   include/devils_engine/simul/camera.h
@@ -21,12 +20,9 @@ add_library(devils_simul
   include/devils_engine/simul/game_host.h
   include/devils_engine/simul/game_state.h
   include/devils_engine/simul/lua_app_bindings.h
-  include/devils_engine/simul/lua_script_resource.h
-  include/devils_engine/simul/lua_resource_bindings.h
   include/devils_engine/simul/lifecycle.h
   include/devils_engine/simul/pause.h
   include/devils_engine/simul/loading_runtime.h
-  include/devils_engine/simul/resource_access_scope.h
   include/devils_engine/simul/instance_layout.h
   include/devils_engine/simul/draw_intent.h
   include/devils_engine/simul/interpolation.h

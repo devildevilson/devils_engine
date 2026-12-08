@@ -22,6 +22,7 @@ set(SRC_LIST
 set(HDR_LIST
   include/devils_engine/demiurg/catalogue_domain.h
   include/devils_engine/demiurg/resource_base.h
+  include/devils_engine/demiurg/resource_access_scope.h
   include/devils_engine/demiurg/resource_manifest.h
   include/devils_engine/demiurg/resource_system.h
   include/devils_engine/demiurg/module_interface.h

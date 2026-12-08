@@ -2,7 +2,8 @@
 
 Общий host/runtime. `game_host.h`, `app_runtime.h`, `main_runtime.h`, `lifecycle.h`
 задают lifetime; `standard_broker.h`/`messages.h` — обмен; `gameplay_timeline.h` — ticks;
-`loading_runtime.h`/`startup_resources.h` — загрузка; `lua_resource_bindings.h` — resources в Lua.
+`loading_runtime.h`/`startup_resources.h` — загрузка; Lua API ресурсов — bindings_base
+(`bindings/resource_bindings.h`), host его только ставит.
 
 Общие правила — [корневой AGENTS.md](../../AGENTS.md). Подробное устройство —
 [README.md](README.md).

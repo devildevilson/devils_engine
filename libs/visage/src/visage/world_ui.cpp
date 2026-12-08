@@ -102,6 +102,9 @@ struct world_ui_batch::impl {
     if (options.max_font_px < 1 || options.default_font_px < 1 || options.default_font_px > options.max_font_px)
       utils::error{}("visage world UI: font sizes 1..{} must contain the default size {}", options.max_font_px,
                      options.default_font_px);
+    if (!(options.reference_height >= 0.0f) || !std::isfinite(options.reference_height))
+      utils::error{}("visage world UI: reference height {} px must be finite and not negative (0 — window pixels)",
+                     options.reference_height);
     if (faces.empty()) utils::error{}("visage world UI: no fonts");
     stride = size_t(options.max_font_px) + 1;
     fonts.reserve(faces.size() * stride);
@@ -141,8 +144,10 @@ struct world_ui_batch::impl {
 };
 
 world_ui_canvas::world_ui_canvas(nk_command_buffer* commands, const world_ui_batch& batch, const float origin_x,
-                                 const glm::vec2 size)
-  : commands_(commands), batch_(&batch), origin_x_(origin_x), size_(size) {}
+                                 const glm::vec2 size, const float scale, const std::optional<glm::dvec2> pointer)
+  : commands_(commands), batch_(&batch), origin_x_(origin_x), size_(size), scale_(scale), pointer_(pointer) {}
+
+int world_ui_canvas::font_px(const float size) const { return int(std::lround(size * scale_)); }
 
 struct nk_rect world_ui_canvas::pixels(const ui_rect area) const {
   return nk_rect(origin_x_ + area.x * size_.x, area.y * size_.y, area.w * size_.x, area.h * size_.y);
@@ -153,28 +158,29 @@ void world_ui_canvas::fill(const ui_rect area, const nk_color paint, const float
   const float y = std::clamp(area.y, 0.0f, 1.0f);
   const float w = std::clamp(area.x + area.w, x, 1.0f) - x;
   const float h = std::clamp(area.y + area.h, y, 1.0f) - y;
-  if (w > 0.0f && h > 0.0f) nk_fill_rect(commands_, pixels({x, y, w, h}), radius, paint);
+  if (w > 0.0f && h > 0.0f) nk_fill_rect(commands_, pixels({x, y, w, h}), radius * scale_, paint);
 }
 
 void world_ui_canvas::stroke(const ui_rect area, const nk_color paint, const float weight, const float radius) const {
-  nk_stroke_rect(commands_, pixels(area), radius, weight, paint);
+  nk_stroke_rect(commands_, pixels(area), radius * scale_, weight * scale_, paint);
 }
 
 void world_ui_canvas::line(const glm::vec2 a, const glm::vec2 b, const nk_color paint, const float weight) const {
   nk_stroke_line(commands_, origin_x_ + a.x * size_.x, a.y * size_.y, origin_x_ + b.x * size_.x, b.y * size_.y,
-                 weight, paint);
+                 weight * scale_, paint);
 }
 
-void world_ui_canvas::disc(const glm::vec2 centre, const float radius_px, const nk_color paint) const {
+void world_ui_canvas::disc(const glm::vec2 centre, const float radius, const nk_color paint) const {
+  const float radius_px = radius * scale_;
   const float x = radius_px / size_.x;
   const float y = radius_px / size_.y;
   nk_fill_circle(commands_, pixels({centre.x - x, centre.y - y, x * 2, y * 2}), paint);
 }
 
-void world_ui_canvas::text(const ui_rect area, const std::string_view value, const int preferred_px,
-                           const nk_color paint, const text_align where, const float padding_px,
+void world_ui_canvas::text(const ui_rect area, const std::string_view value, const float preferred,
+                           const nk_color paint, const text_align where, const float padding,
                            const uint32_t face) const {
-  text_in(pixels(area), value, preferred_px, paint, where, padding_px, face);
+  text_in(pixels(area), value, font_px(preferred), paint, where, padding * scale_, face);
 }
 
 void world_ui_canvas::text_in(struct nk_rect cell, const std::string_view value, const int preferred_px,
@@ -199,10 +205,10 @@ void world_ui_canvas::text_in(struct nk_rect cell, const std::string_view value,
   nk_draw_text(commands_, cell, value.data(), count, &font, nk_rgba(0, 0, 0, 0), paint);
 }
 
-float world_ui_canvas::text_width(const std::string_view value, const int px, const uint32_t face) const {
+float world_ui_canvas::text_width(const std::string_view value, const float size, const uint32_t face) const {
   if (value.empty()) return 0.0f;
-  const auto& font = batch_->font(std::clamp(px, 1, batch_->max_font_px()), face);
-  return font.width(font.userdata, font.height, value.data(), int(value.size()));
+  const auto& font = batch_->font(std::clamp(font_px(size), 1, batch_->max_font_px()), face);
+  return font.width(font.userdata, font.height, value.data(), int(value.size())) / scale_;
 }
 
 void world_ui_canvas::image(const ui_rect area, const uint32_t texture_id, const nk_color tint) const {
@@ -295,7 +301,13 @@ std::optional<world_ui_canvas> world_ui_batch::begin_window(const std::string_vi
     return std::nullopt;
   // Теперь current — это окно: каждая следующая команда получает его userdata.
   nk_set_user_data(&out.context, owner);
-  return world_ui_canvas(nk_window_get_canvas(&out.context), *this, x, size_px);
+  const float scale = out.options.reference_height > 0.0f ? size_px.y / out.options.reference_height : 1.0f;
+  std::optional<glm::dvec2> pointer;
+  if (interactive) {
+    const auto& mouse = out.context.input.mouse.pos;
+    pointer = (glm::dvec2(mouse.x, mouse.y) - glm::dvec2(x, 0.0)) / glm::dvec2(size_px);
+  }
+  return world_ui_canvas(nk_window_get_canvas(&out.context), *this, x, size_px, scale, pointer);
 }
 
 void world_ui_batch::end_window() {
@@ -369,6 +381,7 @@ void world_ui_batch::convert(const uint32_t viewport_width, const uint32_t viewp
 }
 
 nk_context& world_ui_batch::context() noexcept { return state_->context; }
+const nk_context& world_ui_batch::context() const noexcept { return state_->context; }
 
 const nk_user_font& world_ui_batch::font(const int px, const uint32_t face) const {
   if (px < 1 || px > state_->options.max_font_px)

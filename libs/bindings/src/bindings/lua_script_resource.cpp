@@ -2,10 +2,10 @@
 
 #include <devils_engine/demiurg/module_interface.h>
 
-#include "devils_engine/simul/lua_script_resource.h"
+#include "devils_engine/bindings/lua_script_resource.h"
 
 namespace devils_engine {
-namespace simul {
+namespace bindings {
 
 lua_script_resource::lua_script_resource() {
   set_flag(demiurg::resource_flags::warm_and_hot_same, true);
@@ -52,5 +52,5 @@ void lua_script_resource::unload_warm(const utils::safe_handle_t&) {
   drop_text();
 }
 
-} // namespace simul
+} // namespace bindings
 } // namespace devils_engine

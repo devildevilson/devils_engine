@@ -24,4 +24,4 @@ posts = [
 ]
 // Скрипт экрана исполняется не дольше instructions_per_call инструкций Lua за вызов draw, а за один draw
 // выпускает не больше commands_per_input команд.
-screens = { kit = "screens/kit", instructions_per_call = 200000, commands_per_input = 4 }
+screens = { instructions_per_call = 200000, commands_per_input = 4 }

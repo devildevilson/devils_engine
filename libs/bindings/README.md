@@ -57,6 +57,16 @@ objects are written with sorted keys. Duplicate fields, custom operators, dates 
 are refused. This API converts data, not mood/DS programs or arbitrary Lua state. TAVL text obeys
 TAVL's UTF-8/control-character rules; binary strings remain supported by C++/Lua conversion.
 
+# demiurg resources in Lua
+
+`devils_engine/bindings/resource_bindings.h` (bindings_base) exposes demiurg registries to a Lua
+environment. `install_resource_handle_type(lua)` registers the `resource_handle` usertype;
+`install_resource_lookup(env, engine, assets, scope)` sets `request`/`resource` (one handle or nil),
+`find` and `filter` (lists of handles); either registry may be null, `scope` hides resources the
+consumer must not see. `install_resource_lua_bindings` adds `require(id)` over
+`lua_script_resource` (`lua_script_resource.h`, a text-of-Lua resource type) and composes all three.
+A host with its own module rules (visage world_panels) installs the lookup and keeps its require.
+
 # Critical native errors
 
 `utils::error` throws `utils::critical_error` (a `std::runtime_error` subclass). Install

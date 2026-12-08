@@ -5,7 +5,9 @@
 #include <iterator>
 
 #include "devils_engine/bindings/critical_error.h"
+#include "devils_engine/bindings/lua_script_resource.h"
 #include "devils_engine/bindings/nuklear_bindings.h"
+#include "devils_engine/bindings/resource_bindings.h"
 #include "devils_engine/utils/core.h"
 #include "devils_engine/utils/log.h"
 #include "header.h"
@@ -123,6 +125,23 @@ void push_read_only(lua_State* L, int index) {
   lua_remove(L, -2);
 }
 
+text_align panel_align(const sol::object& align, const std::string_view window, const std::string_view function) {
+  if (align.get_type() != sol::type::string) return text_align::left;
+  const auto name = align.as<std::string_view>();
+  if (name == "centre" || name == "center") return text_align::centre;
+  if (name == "right") return text_align::right;
+  if (name != "left") utils::error{}("visage world panel '{}': {} align '{}'", window, function, name);
+  return text_align::left;
+}
+
+float panel_number(const sol::object& value, const float fallback) {
+  return value.get_type() == sol::type::number ? value.as<float>() : fallback;
+}
+
+nk_color panel_tint(const sol::object& colour) {
+  return colour.valid() && colour != sol::nil ? panel_colour(colour) : nk_rgb(255, 255, 255);
+}
+
 sol::object run_chunk(sol::state& lua, sol::environment& env, const std::string_view chunk_name, const std::string_view text,
                       const std::string_view what) {
   const auto result = lua.safe_script(text, env, sol::script_pass_on_error, std::string(chunk_name));
@@ -147,6 +166,23 @@ world_panels::world_panels(system& shared, const std::span<const world_ui_face> 
   nk.set_function("text_box", &world_panels::lua_text_box, this);
   nk.set_function("text_width", &world_panels::lua_text_width, this);
   nk.set_function("font_count", &world_panels::lua_font_count, this);
+  // Кнопок мыши у панелей нет: ввод оператора — действия хоста (panel.pressed/down).
+  nk["input"] = sol::lua_nil;
+  nk["buttons"] = sol::lua_nil;
+  sol::table panel = shared_.script_state().create_table();
+  panel.set_function("fill", &world_panels::lua_panel_fill, this);
+  panel.set_function("stroke", &world_panels::lua_panel_stroke, this);
+  panel.set_function("line", &world_panels::lua_panel_line, this);
+  panel.set_function("disc", &world_panels::lua_panel_disc, this);
+  panel.set_function("text", &world_panels::lua_panel_text, this);
+  panel.set_function("text_width", &world_panels::lua_panel_text_width, this);
+  panel.set_function("image", &world_panels::lua_panel_image, this);
+  panel.set_function("size", &world_panels::lua_panel_size, this);
+  panel.set_function("scale", &world_panels::lua_panel_scale, this);
+  panel.set_function("pointer", &world_panels::lua_panel_pointer, this);
+  panel.set_function("pressed", &world_panels::lua_panel_pressed, this);
+  panel.set_function("down", &world_panels::lua_panel_down, this);
+  env_["panel"] = panel;
   env_.set_function("require", &world_panels::lua_require, this);
   // Скрипты видят общее окружение только через обёртку для чтения (см. script_env).
   shared_env_ = read_only(env_);
@@ -166,23 +202,68 @@ sol::environment& world_panels::script_env() noexcept { return env_; }
 world_ui_batch& world_panels::batch() noexcept { return batch_; }
 const world_ui_batch& world_panels::batch() const noexcept { return batch_; }
 
-void world_panels::add_module(const std::string_view id, const std::string_view chunk_name, const std::string_view text) {
-  for (const auto& module : modules_) {
-    if (module.id == id) utils::error{}("visage world panels: module '{}' ({}) is added twice", id, chunk_name);
+void world_panels::use_resources(const demiurg::resource_system* engine_registry,
+                                 const demiurg::resource_system* assets_registry,
+                                 std::shared_ptr<const demiurg::resource_access_scope> scope) {
+  if (!scripts_.empty()) utils::error{}("visage world panels: resources attached after {} scripts loaded", scripts_.size());
+  engine_registry_ = engine_registry;
+  assets_registry_ = assets_registry;
+  scope_ = std::move(scope);
+  bindings::install_resource_handle_type(shared_.script_state());
+  bindings::install_resource_lookup(env_, engine_registry_, assets_registry_, scope_);
+}
+
+void world_panels::name_action(const std::string_view action, const world_ui_button button) {
+  if (!scripts_.empty()) utils::error{}("visage world panels: action '{}' named after {} scripts loaded", action, scripts_.size());
+  if (action.empty()) utils::error{}("visage world panels: an action with an empty name");
+  for (const auto& [name, named] : named_actions_) {
+    if (name == action) utils::error{}("visage world panels: action '{}' is named twice", action);
   }
-  modules_.push_back({std::string(id), std::string(chunk_name), std::string(text), sol::object(), false});
+  named_actions_.emplace_back(std::string(action), button);
+}
+
+void world_panels::name_face(const uint32_t face, const demiurg::resource_handle& font) {
+  if (face >= batch_.face_count()) utils::error{}("visage world panels: font face {} of {} is named", face, batch_.face_count());
+  if (font.get() == nullptr) utils::error{}("visage world panels: font face {} is named by an empty handle", face);
+  for (const auto& [handle, named] : named_faces_) {
+    if (handle.system == font.system && handle.hash == font.hash)
+      utils::error{}("visage world panels: font '{}' names faces {} and {}", font.get()->id, named, face);
+  }
+  named_faces_.emplace_back(font, face);
+}
+
+uint32_t world_panels::face_of(const sol::object& face) const {
+  if (face.get_type() == sol::type::number) return face.as<uint32_t>();
+  if (!face.is<demiurg::resource_handle>()) return 0u;
+  const auto font = face.as<demiurg::resource_handle>();
+  for (const auto& [handle, named] : named_faces_) {
+    if (handle.system == font.system && handle.hash == font.hash) return named;
+  }
+  auto* resource = font.get();
+  utils::error{}("visage world panel '{}': font '{}' is not a face of the panels", window_,
+                 resource != nullptr ? std::string_view(resource->id) : std::string_view("<empty handle>"));
 }
 
 sol::object world_panels::lua_require(const std::string_view id) {
-  const auto found = std::ranges::find(modules_, id, &module_t::id);
-  if (found == modules_.end()) utils::error{}("visage world panels: require('{}'): no such module", id);
+  auto found = std::ranges::find(modules_, id, &module_t::id);
+  if (found == modules_.end()) {
+    modules_.push_back({std::string(id), sol::object(), false});
+    found = modules_.end() - 1;
+  }
   const auto index = size_t(found - modules_.begin());
   if (modules_[index].value.valid()) return modules_[index].value;
   if (modules_[index].loading) utils::error{}("visage world panels: require('{}') is cyclic", id);
+  if (engine_registry_ == nullptr && assets_registry_ == nullptr)
+    utils::error{}("visage world panels: require('{}') without resources (use_resources)", id);
+  const auto handle = bindings::lookup_resource_handle(engine_registry_, assets_registry_, id, scope_);
+  if (handle.get() == nullptr) utils::error{}("visage world panels: require('{}'): no such resource", id);
+  const auto* script = handle.get<bindings::lua_script_resource>();
+  if (script == nullptr) utils::error{}("visage world panels: require('{}'): '{}' is not a Lua script", id, handle.get()->id);
+  if (!script->usable()) utils::error{}("visage world panels: require('{}'): the script is not loaded", id);
   auto& lua = shared_.script_state();
   modules_[index].loading = true;
-  const auto chunk_name = modules_[index].chunk_name;
-  const sol::object returned = run_chunk(lua, env_, chunk_name, modules_[index].text, "module");
+  const auto chunk_name = "@" + std::string(script->id);
+  const sol::object returned = run_chunk(lua, env_, chunk_name, script->text, "module");
   modules_[index].loading = false;
   if (returned.get_type() != sol::type::table)
     utils::error{}("visage world panels: module '{}' ({}) must return a table, got '{}'", id, chunk_name,
@@ -278,12 +359,12 @@ bool world_panels::close(const script_id id, sol::protected_function_result& res
   return false;
 }
 
-void world_panels::lua_push_font(const uint32_t face, const int px) {
+void world_panels::lua_push_font(const sol::object face, const int px) {
   if (!window_open_) utils::error{}("visage world panels: nk.push_font outside a panel window");
   const auto& fonts = batch_.context().stacks.fonts;
   if (fonts.head >= int(std::size(fonts.elements)))
     utils::error{}("visage world panel '{}': nk.push_font past the Nuklear font stack of {}", window_, std::size(fonts.elements));
-  nk_style_push_font(&batch_.context(), &batch_.font(std::clamp(px, 1, batch_.max_font_px()), face));
+  nk_style_push_font(&batch_.context(), &batch_.font(std::clamp(px, 1, batch_.max_font_px()), face_of(face)));
   ++pushed_fonts_;
 }
 
@@ -297,26 +378,113 @@ void world_panels::lua_text_box(const sol::table& rect, const std::string_view v
                                 const sol::object colour, const sol::object align, const sol::object padding,
                                 const sol::object face) {
   if (!canvas_) utils::error{}("visage world panels: nk.text_box outside a panel window");
-  auto where = text_align::left;
-  if (align.get_type() == sol::type::string) {
-    const auto name = align.as<std::string_view>();
-    if (name == "centre" || name == "center") where = text_align::centre;
-    else if (name == "right") where = text_align::right;
-    else if (name != "left") utils::error{}("visage world panel '{}': nk.text_box align '{}'", window_, name);
-  }
+  const auto where = panel_align(align, window_, "nk.text_box");
   const struct nk_rect cell{rect.get_or(1, 0.0f), rect.get_or(2, 0.0f), rect.get_or(3, 0.0f), rect.get_or(4, 0.0f)};
-  const float pad = padding.get_type() == sol::type::number ? padding.as<float>() : 4.0f;
-  const uint32_t font = face.get_type() == sol::type::number ? face.as<uint32_t>() : 0u;
-  const nk_color paint = colour.valid() && colour != sol::nil ? panel_colour(colour) : nk_rgb(255, 255, 255);
-  canvas_->text_in(cell, value, px, paint, where, pad, font);
+  canvas_->text_in(cell, value, px, panel_tint(colour), where, panel_number(padding, 4.0f), face_of(face));
 }
 
 float world_panels::lua_text_width(const std::string_view value, const int px, const sol::object face) const {
   if (!canvas_) utils::error{}("visage world panels: nk.text_width outside a panel window");
-  return canvas_->text_width(value, px, face.get_type() == sol::type::number ? face.as<uint32_t>() : 0u);
+  if (value.empty()) return 0.0f;
+  const auto& font = batch_.font(std::clamp(px, 1, batch_.max_font_px()), face_of(face));
+  return font.width(font.userdata, font.height, value.data(), int(value.size()));
 }
 
 uint32_t world_panels::lua_font_count() const { return batch_.face_count(); }
+
+const world_ui_canvas& world_panels::lua_canvas(const std::string_view function) const {
+  if (!canvas_) utils::error{}("visage world panels: panel.{} outside a panel window", function);
+  return *canvas_;
+}
+
+namespace {
+
+ui_rect panel_rect(const sol::table& rect) {
+  return {rect.get_or("x", 0.0f), rect.get_or("y", 0.0f), rect.get_or("w", 0.0f), rect.get_or("h", 0.0f)};
+}
+
+}
+
+void world_panels::lua_panel_fill(const sol::table& rect, const sol::object colour, const sol::object radius) {
+  lua_canvas("fill").fill(panel_rect(rect), panel_colour(colour), panel_number(radius, 0.0f));
+}
+
+void world_panels::lua_panel_stroke(const sol::table& rect, const sol::object colour, const sol::object weight,
+                                    const sol::object radius) {
+  lua_canvas("stroke").stroke(panel_rect(rect), panel_colour(colour), panel_number(weight, 1.0f), panel_number(radius, 0.0f));
+}
+
+void world_panels::lua_panel_line(const float x1, const float y1, const float x2, const float y2, const sol::object colour,
+                                  const sol::object weight) {
+  lua_canvas("line").line({x1, y1}, {x2, y2}, panel_colour(colour), panel_number(weight, 2.0f));
+}
+
+void world_panels::lua_panel_disc(const float x, const float y, const float radius, const sol::object colour) {
+  lua_canvas("disc").disc({x, y}, radius, panel_colour(colour));
+}
+
+void world_panels::lua_panel_text(const sol::table& rect, const std::string_view value, const float size,
+                                  const sol::object colour, const sol::object align, const sol::object padding,
+                                  const sol::object face) {
+  const auto& canvas = lua_canvas("text");
+  canvas.text(panel_rect(rect), value, size, panel_tint(colour), panel_align(align, window_, "panel.text"),
+              panel_number(padding, 4.0f), face_of(face));
+}
+
+float world_panels::lua_panel_text_width(const std::string_view value, const float size, const sol::object face) const {
+  return lua_canvas("text_width").text_width(value, size, face_of(face));
+}
+
+void world_panels::lua_panel_image(const sol::table& rect, const uint32_t texture, const sol::object tint) {
+  lua_canvas("image").image(panel_rect(rect), texture, panel_tint(tint));
+}
+
+std::tuple<float, float> world_panels::lua_panel_size() const {
+  const auto size = lua_canvas("size").size();
+  return {size.x, size.y};
+}
+
+float world_panels::lua_panel_scale() const { return lua_canvas("scale").scale(); }
+
+std::tuple<sol::object, sol::object> world_panels::lua_panel_pointer(sol::this_state lua) const {
+  const auto at = lua_canvas("pointer").pointer();
+  if (!at) return {sol::make_object(lua, sol::lua_nil), sol::make_object(lua, sol::lua_nil)};
+  return {sol::make_object(lua, at->x), sol::make_object(lua, at->y)};
+}
+
+int world_panels::action_button(const std::string_view action, const std::string_view function) const {
+  for (const auto& [name, button] : named_actions_) {
+    if (name == action) return button == world_ui_button::left ? NK_BUTTON_LEFT : NK_BUTTON_RIGHT;
+  }
+  utils::error{}("visage world panel '{}': panel.{}('{}'), an action the panels do not name", window_, function, action);
+}
+
+// Окно без указателя кадра ввода не видит. Прямоугольник переводится в пиксели контекста от границ окна в double
+// и только затем во float Nuklear: так же, как скрипт считал его сам через nk.window.get_bounds.
+bool world_panels::lua_panel_pressed(const std::string_view action, const sol::object rect) const {
+  const auto& canvas = lua_canvas("pressed");
+  const auto button = nk_buttons(action_button(action, "pressed"));
+  if (!canvas.pointer()) return false;
+  const auto& context = batch_.context();
+  if (!nk_input_is_mouse_pressed(&context.input, button)) return false;
+  if (rect.get_type() == sol::type::lua_nil) return true;
+  if (rect.get_type() != sol::type::table)
+    utils::error{}("visage world panel '{}': panel.pressed('{}', r) with r of type {}", window_, action,
+                   sol::type_name(rect.lua_state(), rect.get_type()));
+  const auto area = rect.as<sol::table>();
+  const auto bounds = nk_window_get_bounds(&context);
+  const double x = area.get_or("x", 0.0), y = area.get_or("y", 0.0), w = area.get_or("w", 0.0), h = area.get_or("h", 0.0);
+  const struct nk_rect pixels{float(bounds.x + x * bounds.w), float(bounds.y + y * bounds.h), float(w * bounds.w),
+                              float(h * bounds.h)};
+  return nk_input_has_mouse_click_down_in_rect(&context.input, button, pixels, nk_true);
+}
+
+bool world_panels::lua_panel_down(const std::string_view action) const {
+  const auto& canvas = lua_canvas("down");
+  const auto button = nk_buttons(action_button(action, "down"));
+  if (!canvas.pointer()) return false;
+  return nk_input_is_mouse_down(&batch_.context().input, button);
+}
 
 void world_panels::convert(const uint32_t viewport_width, const uint32_t viewport_height) {
   if (window_open_) utils::error{}("visage world panels: convert() inside window '{}'", window_);

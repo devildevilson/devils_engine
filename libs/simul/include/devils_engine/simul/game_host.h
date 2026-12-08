@@ -28,7 +28,7 @@
 #include "lifecycle.h"
 #include "loading_runtime.h"
 #include "lua_app_bindings.h"
-#include "lua_resource_bindings.h"
+#include "devils_engine/bindings/resource_bindings.h"
 #include "main_runtime.h" // frame_time_from_fps + setup_logging
 #include "messages.h"     // generate_task_id + command_sound_devices
 #include "pause.h"
@@ -461,7 +461,7 @@ private:
     auto& lua = c.ui->script_state();
     sol::environment env = c.ui->script_env();
     sol::table app = env["app"].get_or_create<sol::table>();
-    install_resource_lua_bindings(lua, env, nullptr, reg, c.ui_resource_scope);
+    bindings::install_resource_lua_bindings(lua, env, nullptr, reg, c.ui_resource_scope);
     install_sound_lua_bindings(app, c, bootstrap_->settings, systems_.sound);
     install_window_lua_bindings(
       app,

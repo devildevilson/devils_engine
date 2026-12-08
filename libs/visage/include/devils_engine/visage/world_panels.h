@@ -7,10 +7,13 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
 #include "devils_engine/bindings/lua_header.h"
+#include "devils_engine/demiurg/resource_access_scope.h"
+#include "devils_engine/demiurg/resource_system.h"
 #include "budget.h"
 #include "system.h"
 #include "world_ui.h"
@@ -41,17 +44,37 @@ struct panel_settings {
 // только панель в фокусе (одна в кадре, место в кадре любое); у остальных nk.button никогда не нажимается.
 //
 // Общее окружение скрипт видит только для чтения на всех уровнях (read_only): свои глобалы он пишет в собственное
-// окружение, а запись в общую таблицу (nk.button = …, kit.rows[1].h = …, cabin.x = …) — ошибка Lua.
+// окружение, а запись в общую таблицу (nk.button = …, style.rows[1].h = …, cabin.x = …) — ошибка Lua.
 //
-// В окружении панелей: require(id) модулей хоста (add_module), nk из bindings (виджеты, nk.canvas, nk.input,
-// nk.window.get_bounds) плюс
-//   nk.push_font(face, px) / nk.pop_font() — шрифт пакета по номеру и размеру в пикселях;
+// РЕСУРСЫ — через demiurg (use_resources): request/resource, find, filter из bindings::install_resource_lookup и
+// require(id) — модуль lua_script_resource. Модуль исполняется в общем окружении один раз, при первом require, и
+// возвращает таблицу; require отдаёт её read_only, повторный — ту же обёртку. Неизвестный id, не скрипт, скрипт без
+// загруженного текста, цикл require, ошибка исполнения или не таблица — utils::error.
+// Шрифт (face) — хендл шрифта, названного хостом (name_face), или номер в пакете; nil — шрифт 0.
+//
+// В окружении панелей nk из bindings (виджеты, nk.canvas, nk.window.get_bounds) без nk.input и nk.buttons: кнопок мыши
+// скрипты не видят, ввод оператора они читают ДЕЙСТВИЯМИ (panel.pressed, panel.down), плюс
+//   nk.push_font(face, px) / nk.pop_font() — шрифт пакета и размер в пикселях;
 //   nk.text_box({x, y, w, h}, text, px, colour, align, padding, face) — строка, вписанная в ячейку
 //     (размер не больше px, заглавные по центру высоты); align "left" | "centre" | "right";
 //   nk.text_width(text, px, face) — ширина строки шрифтом пакета размера px, до вписывания;
 //   nk.font_count().
-// Координаты — пиксели контекста; прямоугольник окна даёт nk.window.get_bounds(). Цвет — 0xRRGGBB
+// Координаты nk — пиксели контекста; прямоугольник окна даёт nk.window.get_bounds(). Цвет — 0xRRGGBB
 // или {r, g, b, a} в 0..1.
+//
+// ХОЛСТ В ДОЛЯХ ОКНА — таблица panel, тот же world_ui_canvas, которым рисует C++. Прямоугольник — {x =, y =, w =, h =}
+// в долях окна; размеры в пикселях (радиус, толщина, кегль, отступ) заданы для окна высотой
+// world_ui_options::reference_height и масштабируются под настоящее (panel.scale()):
+//   panel.fill(r, colour [, radius]) — обрезается краями окна; panel.stroke(r, colour [, weight [, radius]]);
+//   panel.line(x1, y1, x2, y2, colour [, weight]); panel.disc(x, y, radius, colour);
+//   panel.text(r, text, size [, colour [, align [, padding [, face]]]]) — вписанная строка, как nk.text_box;
+//   panel.text_width(text, size [, face]) — ширина в масштабе холста; panel.image(r, texture [, tint]);
+//   panel.size() — ширина и высота окна в пикселях; panel.scale();
+//   panel.pointer() — указатель оператора в долях окна (x, y) или nil, если окно его не получило;
+//   panel.pressed(action [, r]) — действие нажато в этом кадре (и, с r, нажатие началось внутри r);
+//   panel.down(action) — действие зажато. Действие — имя, которое хост связал с кнопкой указателя (name_action);
+//   окно без указателя кадра действий не видит (false).
+// Вне окна панели вызов panel и действие, которого хост не называл, — критическая ошибка.
 class world_panels {
 public:
   using script_id = uint32_t;
@@ -64,7 +87,7 @@ public:
   system& shared() noexcept;
   sol::state& script_state() noexcept;
   // Общее окружение панелей: хост кладёт сюда свои функции и общие таблицы до load. Скрипты видят его через
-  // read_only, модули (add_module) исполняются в нём самом.
+  // read_only, модули (require) исполняются в нём самом.
   sol::environment& script_env() noexcept;
   // Обёртка таблицы только для чтения на всех уровнях: вложенная таблица читается такой же обёрткой, # и pairs/ipairs
   // работают, вызываемая таблица (__call, как nk.button) вызывается, запись — ошибка Lua, rawset и setmetatable неприменимы (это userdata), getmetatable даёт false. Одна
@@ -72,11 +95,15 @@ public:
   // своими функциями (общие таблицы окружения обёрнуты уже).
   sol::object read_only(const sol::object& value);
 
-  // Общий код панелей (например, набор элементов kit), доступный скриптам как require(id). Модуль исполняется
-  // в script_env() один раз, при первом require, и возвращает таблицу; require отдаёт её read_only, повторный
-  // require — ту же обёртку. Повторный id здесь, неизвестный id, цикл require, ошибка исполнения или не таблица —
-  // utils::error.
-  void add_module(std::string_view id, std::string_view chunk_name, std::string_view text);
+  // Реестры, из которых скрипты берут ресурсы (request/find/filter) и модули (require); вызывается до load. Реестры и
+  // scope живут дольше панелей. Без вызова у скриптов нет ни request, ни require.
+  void use_resources(const demiurg::resource_system* engine_registry, const demiurg::resource_system* assets_registry,
+                     std::shared_ptr<const demiurg::resource_access_scope> scope = {});
+  // Хендл шрифта, которым скрипты выбирают шрифт face пакета. Один хендл — один шрифт; face вне пакета — utils::error.
+  void name_face(uint32_t face, const demiurg::resource_handle& font);
+  // Действие скриптов (panel.pressed/down) — кнопка указателя кадра (world_ui_pointer::left/right). Хост называет
+  // действия до load; повторное имя — utils::error. Что нажимает кнопку указателя, решает хост (своё действие ввода).
+  void name_action(std::string_view action, world_ui_button button);
   // Исполняет текст под бюджетом panel_settings в собственном окружении скрипта, недостающие имена берутся из
   // read_only(script_env()).
   // Скрипт возвращает функцию draw или таблицу с полем draw; иначе, как и при ошибке исполнения, — utils::error.
@@ -107,8 +134,6 @@ public:
 private:
   struct module_t {
     std::string id;
-    std::string chunk_name;
-    std::string text;
     sol::object value; // Прокси после первого require.
     bool loading = false;
   };
@@ -125,12 +150,28 @@ private:
   bool close_unopened();
   bool close(script_id id, sol::protected_function_result& result);
 
-  void lua_push_font(uint32_t face, int px);
+  void lua_push_font(sol::object face, int px);
   void lua_pop_font();
   void lua_text_box(const sol::table& rect, std::string_view value, int px, sol::object colour, sol::object align,
                     sol::object padding, sol::object face);
   float lua_text_width(std::string_view value, int px, sol::object face) const;
+  const world_ui_canvas& lua_canvas(std::string_view function) const;
+  void lua_panel_fill(const sol::table& rect, sol::object colour, sol::object radius);
+  void lua_panel_stroke(const sol::table& rect, sol::object colour, sol::object weight, sol::object radius);
+  void lua_panel_line(float x1, float y1, float x2, float y2, sol::object colour, sol::object weight);
+  void lua_panel_disc(float x, float y, float radius, sol::object colour);
+  void lua_panel_text(const sol::table& rect, std::string_view value, float size, sol::object colour, sol::object align,
+                      sol::object padding, sol::object face);
+  float lua_panel_text_width(std::string_view value, float size, sol::object face) const;
+  void lua_panel_image(const sol::table& rect, uint32_t texture, sol::object tint);
+  std::tuple<float, float> lua_panel_size() const;
+  float lua_panel_scale() const;
+  std::tuple<sol::object, sol::object> lua_panel_pointer(sol::this_state lua) const;
+  bool lua_panel_pressed(std::string_view action, sol::object rect) const;
+  bool lua_panel_down(std::string_view action) const;
+  int action_button(std::string_view action, std::string_view function) const;
   uint32_t lua_font_count() const;
+  uint32_t face_of(const sol::object& face) const;
   sol::object lua_require(std::string_view id);
 
   system& shared_;
@@ -140,6 +181,11 @@ private:
   sol::object shared_env_; // read_only(env_): запасное окружение скриптов.
   std::unique_ptr<bindings::nk_binding> nk_;
   std::vector<module_t> modules_;
+  const demiurg::resource_system* engine_registry_ = nullptr;
+  const demiurg::resource_system* assets_registry_ = nullptr;
+  std::shared_ptr<const demiurg::resource_access_scope> scope_;
+  std::vector<std::pair<demiurg::resource_handle, uint32_t>> named_faces_;
+  std::vector<std::pair<std::string, world_ui_button>> named_actions_;
   std::vector<script_state_t> scripts_;
   std::optional<world_ui_canvas> canvas_;
   std::string window_;

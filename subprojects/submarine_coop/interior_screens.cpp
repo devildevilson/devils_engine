@@ -36,6 +36,7 @@ namespace {
 
 namespace painter = devils_engine::painter;
 namespace visage = devils_engine::visage;
+namespace demiurg = devils_engine::demiurg;
 namespace pg = devils_engine::playground;
 using devils_engine::utils::error;
 
@@ -44,46 +45,40 @@ constexpr uint32_t amber = 0xf4c171;
 constexpr uint32_t panel = 0x101d24;
 constexpr uint32_t selected = 0x355760;
 constexpr float turn = 2 * std::numbers::pi_v<float>;
-constexpr float canvas_height = 240;
 
 nk_color colour(const uint32_t rgb) { return nk_rgb((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255); }
 
 enum class align { left, centre, right };
 
-// The fonts of the screens by their place in the batch. Crimson stays on the post screens; the captain's console
-// engraves its labels in B612, shows numbers on 14-segment LCDs and prints sonar readouts in Share Tech Mono.
+// The fonts of the screens by their place in the batch (cabin_face_ids). Crimson stays on the post screens; the
+// captain's console engraves its labels in B612, shows numbers on 14-segment LCDs and prints sonar readouts in
+// Share Tech Mono.
 enum class typeface : uint32_t { serif, engraved, segments, readout };
-constexpr std::array<std::string_view, 4> typeface_ids{
-  "fonts/crimson.roman", "fonts/B612/B612-Regular", "fonts/dseg14-classic/dseg14-classic-latin-400-normal",
-  "fonts/Share_Tech_Mono/ShareTechMono-Regular"};
 // Tuned for the Crimson atlas before the other fonts came; the others are measured by their capital H.
 constexpr float serif_cap_centre = .69f;
 
 // The native screens left (the optic glass, the console backdrop) draw in fractions of the window through the
-// engine canvas. The adapter keeps the cabin's rect type and 0xRRGGBB colours. Sizes in pixels — radii, weights, fonts, paddings — are given for a window 240 px high
-// (canvas_height); scale turns them into pixels of the actual window, so a full-screen console draws at the
-// resolution of the viewport.
+// engine canvas. The adapter keeps the cabin's rect type and 0xRRGGBB colours. Pixel sizes — radii, weights, fonts,
+// paddings — are given for a window panel_height pixels high (panel_options); the canvas scales them to the actual
+// window, so a full-screen console draws at the resolution of the viewport.
 struct canvas {
   visage::world_ui_canvas surface;
-  float scale;
 
-  explicit canvas(const visage::world_ui_canvas& target) : surface(target), scale(target.size().y / canvas_height) {}
+  explicit canvas(const visage::world_ui_canvas& target) : surface(target) {}
 
   static visage::ui_rect area(const rect value) { return {value.x, value.y, value.w, value.h}; }
-  float px(const float reference) const { return reference * scale; }
   void fill(const rect value, const uint32_t paint, const float radius = 0) const {
-    surface.fill(area(value), colour(paint), px(radius));
+    surface.fill(area(value), colour(paint), radius);
   }
   void line(const glm::vec2 a, const glm::vec2 b, const uint32_t paint, const float weight = 2) const {
-    surface.line(a, b, colour(paint), px(weight));
+    surface.line(a, b, colour(paint), weight);
   }
 
   void text(const rect value, const std::string_view label, const float preferred, const uint32_t paint = ink,
             const align where = align::left, const float padding = 4, const typeface font = typeface::serif) const {
     const auto placement = where == align::centre ? visage::text_align::centre
                          : where == align::right ? visage::text_align::right : visage::text_align::left;
-    surface.text(area(value), label, int(std::lround(px(preferred))), colour(paint), placement, px(padding),
-                 uint32_t(font));
+    surface.text(area(value), label, preferred, colour(paint), placement, padding, uint32_t(font));
   }
 
   void button(const rect value, const std::string_view label, const uint32_t paint = selected, const int size = 27) const {
@@ -93,10 +88,11 @@ struct canvas {
 
   void cursor(const glm::vec2 p) const {
     const auto size = surface.size();
-    const float x = px(9) / size.x;
-    const float y = px(9) / size.y;
+    const float scale = surface.scale();
+    const float x = 9 * scale / size.x;
+    const float y = 9 * scale / size.y;
     fill({p.x - x, p.y - .005f, x * 2, .010f}, amber);
-    fill({p.x - px(1.2f) / size.x, p.y - y, px(2.4f) / size.x, y * 2}, amber);
+    fill({p.x - 1.2f * scale / size.x, p.y - y, 2.4f * scale / size.x, y * 2}, amber);
   }
 };
 
@@ -232,9 +228,10 @@ struct cabin_screens::data {
   const uint32_t sonar_counter;
   std::optional<uint64_t> sonar_sample;
 
-  data(const std::span<const visage::world_ui_face> faces, const cabin_sources& sources,
+  data(const std::span<const visage::world_ui_face> faces, const std::span<const demiurg::resource_handle> names,
+       const cabin_sources& sources,
        const painter::graphics_base& graphics, const uint32_t hz)
-    : panels(faces, {.max_font_px = 128, .default_font_px = 24}, sources), batch(panels.panels().batch()), sonar_hz(hz),
+    : panels(faces, names, panel_options, sources), batch(panels.panels().batch()), sonar_hz(hz),
       sonar_pass(graphics.find_execution_pass("deck_sonar_textures")), sonar_counter(graphics.find_counter("sonar_refresh")) {
     if (sonar_pass == painter::invalid_resource_slot || sonar_counter == painter::invalid_resource_slot)
       error{}("Interior screens: sonar refresh pass or counter is missing");
@@ -274,10 +271,10 @@ struct cabin_screens::data {
     batch.end_window();
   }
 
-  // height is the canvas height in pixels; above canvas_height the canvas scales its pixel sizes up.
+  // height is the canvas height in pixels; above panel_height the canvas scales its pixel sizes up.
   template <class contents>
   void add_surface(const surface& face, const std::string_view title, const operator_state& hands, const contents& draw,
-                   const bool focused, const float height = canvas_height) {
+                   const bool focused, const float height = panel_height) {
     const auto size = panel_size(face, height);
     add(title, size, visage::place_on_surface(face, size), hands, draw, focused);
   }
@@ -294,10 +291,12 @@ struct cabin_screens::data {
 
 cabin_screens::cabin_screens(pg::render_resources& resources, painter::graphics_base& graphics, painter::assets_base& assets,
                              const cabin_sources& sources, const uint32_t sonar_hz) {
-  std::array<visage::world_ui_face, typeface_ids.size()> faces;
-  std::array<uint32_t, typeface_ids.size()> slots;
-  for (size_t i = 0; i < typeface_ids.size(); ++i) {
-    const auto handle = resources.load_overlay_font(assets, typeface_ids[i]);
+  std::array<visage::world_ui_face, cabin_face_count> faces;
+  std::array<demiurg::resource_handle, cabin_face_count> names;
+  std::array<uint32_t, cabin_face_count> slots;
+  for (size_t i = 0; i < cabin_face_ids.size(); ++i) {
+    const auto handle = resources.load_overlay_font(assets, cabin_face_ids[i]);
+    names[i] = handle;
     auto* resource = handle.get<visage::font_resource>();
     auto* font = resource->font();
     font->set_texture_id(resource->gpu_index);
@@ -305,8 +304,7 @@ cabin_screens::cabin_screens(pg::render_resources& resources, painter::graphics_
     faces[i] = {font->nkfont.get(), i == size_t(typeface::serif) ? serif_cap_centre : visage::measure_cap_centre(*font->nkfont)};
   }
   bind_font_atlases(graphics, assets, slots);
-  static_assert(typeface_ids.size() == cabin_face_count);
-  impl_ = std::make_unique<data>(faces, sources, graphics, sonar_hz);
+  impl_ = std::make_unique<data>(faces, names, sources, graphics, sonar_hz);
 }
 
 cabin_screens::~cabin_screens() = default;

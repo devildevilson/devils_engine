@@ -8,10 +8,14 @@
 
 #include <glm/ext/matrix_transform.hpp>
 
+#include <tavl/deserialize.h>
+
+#include "devils_engine/input/bindings.h"
 #include "devils_engine/input/core.h"
 #include "devils_engine/input/events.h"
 #include "devils_engine/playground/cli.h"
 #include "devils_engine/utils/error.h"
+#include "devils_engine/utils/fileio.h"
 
 #include "exterior_view.h"
 #include "interior_demo.h"
@@ -31,16 +35,44 @@ using namespace interior;
 enum class viewpoint { cabin, deck, chase, optics, outpost };
 enum class replay_mode { manual, panel, optics, dock };
 
+// The actions the voyage reads; resources/input/bindings.tavl binds each of them to its keys.
+constexpr std::array voyage_actions{"walk_forward", "walk_back", "walk_left", "walk_right", "use", "leave",
+                                    "quit", "click", "repair", "view", "deck"};
+
+// Called by the viewer after the window exists: key names need a live GLFW to resolve.
 void bind_input() {
-  constexpr std::array keys{std::pair{"voyage_view", "tab"}, std::pair{"voyage_deck", "key_v"},
-                            std::pair{"voyage_exit", "escape"}};
-  for (const auto& [action, key] : keys) {
-    const auto [code, scancode] = input::key_from_canonical(key);
-    if (code < 0 || scancode < 0) devils_engine::utils::error{}("submarine_coop: cannot bind {}", key);
-    input::events::set_key(action, scancode, code);
+  using devils_engine::utils::error;
+  const std::string path = SUBMARINE_INPUT_BINDINGS;
+  const auto text = devils_engine::file_io::read_text(path);
+  if (!text) error{}("submarine_coop: input layout '{}' cannot be read: {}", path, devils_engine::file_io::describe(text.error()));
+  tavl::parser parser;
+  parser.add_default_operator();
+  parser.flush(*text);
+  parser.finish();
+  input::bindings_config layout;
+  tavl::ct_context context;
+  tavl::deserialize(parser, context, layout);
+  if (!context.diagnostics.empty()) {
+    const auto& first = context.diagnostics.front();
+    error{}("submarine_coop: input layout '{}': {} tavl diagnostics, first '{}' at {}:{} field '{}'", path,
+            context.diagnostics.size(), tavl::to_string(first.error.type), first.error.span.line, first.error.span.column,
+            first.field);
   }
-  input::events::set_mouse_button("voyage_click", 0);
-  input::events::set_mouse_button("voyage_repair", 1);
+  for (const std::string_view action : voyage_actions) {
+    const auto found = layout.actions.find(std::string(action));
+    if (found == layout.actions.end() || found->second.empty())
+      error{}("submarine_coop: input layout '{}' binds no key to action '{}'", path, action);
+  }
+  for (const auto& [action, keys] : layout.actions) {
+    if (std::ranges::find(voyage_actions, std::string_view(action)) == voyage_actions.end())
+      error{}("submarine_coop: input layout '{}' binds '{}', which is not an action of the voyage", path, action);
+  }
+  if (!input::validate_bindings(layout)) error{}("submarine_coop: input layout '{}' has a key libs/input does not know", path);
+  input::apply_bindings(layout);
+}
+
+float axis(const std::string_view positive, const std::string_view negative) {
+  return float(input::events::is_pressed(positive)) - float(input::events::is_pressed(negative));
 }
 
 bool just_pressed(const std::string_view action, bool& latch) {
@@ -60,15 +92,15 @@ public:
   voyage_view(voyage& trip, const replay_mode replay) : trip_(trip), chase_(trip.boat, .56f), replay_mode_(replay) {}
 
   chunks::controlled_view frame(const pg::camera_motion& input, const float dt, const float aspect) {
-    const bool change_view = just_pressed("voyage_view", view_latch_);
-    const bool change_deck = just_pressed("voyage_deck", deck_latch_);
-    const bool escape = just_pressed("voyage_exit", exit_latch_);
-    const bool use = just_pressed("camera_up", use_latch_);
-    const bool click = just_pressed("voyage_click", click_latch_);
-    const bool repair = just_pressed("voyage_repair", repair_latch_);
-    const bool back = just_pressed("camera_back", back_latch_);
+    const bool change_view = just_pressed("view", view_latch_);
+    const bool change_deck = just_pressed("deck", deck_latch_);
+    const bool quit_pressed = just_pressed("quit", quit_latch_);
+    const bool use = just_pressed("use", use_latch_);
+    const bool click = just_pressed("click", click_latch_);
+    const bool repair = just_pressed("repair", repair_latch_);
+    const bool leave = just_pressed("leave", leave_latch_);
     const auto& state = trip_.room.state();
-    if (escape && state.crew.focused == station_id::none) {
+    if (quit_pressed && state.crew.focused == station_id::none) {
       chunks::controlled_view quit;
       quit.close = true;
       return quit;
@@ -82,8 +114,8 @@ public:
     actor_input buttons;
     if (replay_mode_ == replay_mode::manual && (trip_.boat.walker() ||
         (view_ == viewpoint::cabin && !change_view && !change_deck))) {
-      buttons.forward = input.forward;
-      buttons.right = input.right;
+      buttons.forward = axis("walk_forward", "walk_back");
+      buttons.right = axis("walk_right", "walk_left");
       buttons.primary_held = click_latch_;
       buttons.aim_held = repair_latch_;
       pending_.turn_delta += input.look_delta.x * .0024f;
@@ -92,8 +124,8 @@ public:
         ? layout::captain_cursor_delta(input.look_delta, aspect) : input.look_delta * .0028f;
       pending_.use |= use;
       pending_.leave |= state.crew.focused != station_id::none && !state.crew.remote &&
-        (escape || back || (state.crew.focused == station_id::rail && use));
-      pending_.optic_back |= state.crew.remote && (escape || back);
+        (leave || (state.crew.focused == station_id::rail && use));
+      pending_.optic_back |= state.crew.remote && leave;
       pending_.primary |= click;
       pending_.repair |= repair;
     }
@@ -249,8 +281,8 @@ private:
   actor_input pending_;
   glm::vec3 eye_{0};
   surface glass_{};
-  bool view_latch_ = false, deck_latch_ = false, exit_latch_ = false;
-  bool use_latch_ = false, click_latch_ = false, repair_latch_ = false, back_latch_ = false;
+  bool view_latch_ = false, deck_latch_ = false, quit_latch_ = false;
+  bool use_latch_ = false, click_latch_ = false, repair_latch_ = false, leave_latch_ = false;
 };
 
 }

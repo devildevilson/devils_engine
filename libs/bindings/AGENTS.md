@@ -20,6 +20,10 @@
 - Nuklear: `nk_binding(env, ctx)` ставит `env.nk`, функции — методы объекта с этим контекстом
   (регистрация `set_function(name, &nk::method, self)`). Глобального контекста нет; C-коллбеки
   Nuklear (фильтры, plot/combobox getters) остаются static. Привязка живёт дольше вызовов из Lua.
+- Ресурсы demiurg в Lua — bindings_base: `resource_bindings.h` (`resource_handle` usertype,
+  `request`/`resource`/`find`/`filter` по engine+assets реестрам и `resource_access_scope`, `require`
+  модулей) и `lua_script_resource.h` (тип ресурса «текст Lua»). Части ставятся по отдельности:
+  world_panels берёт поиск, а require держит свой (одно исполнение в общем окружении, только чтение).
 - Не возвращать `sol::as_table(std::initializer_list{...})`: массив списка умирает с `return`,
   Lua читает висячую память. Брать `std::array`/`std::vector`.
 

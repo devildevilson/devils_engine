@@ -27,7 +27,8 @@ Modules, registry, stable resource handles, staged load/unload. `module_system.h
   ссылки точки сохраняются, `/` задаёт корень модуля, остальные пути считаются от каталога владельца.
 - Module listing/fingerprint уже реализованы в resource_manifest/modules_listing; новый import-rule
   longest-segment matching, migration и persistent artifact cache — отдельные открытые задачи.
-- Lua request/require bindings принадлежат simul/bindings consumer, не самому demiurg.
+- Lua request/require/find/filter и `lua_script_resource` принадлежат bindings_base
+  (`bindings/resource_bindings.h`), не самому demiurg; здесь только видимость `resource_access_scope.h`.
 
 ## Проверка
 

@@ -20,14 +20,17 @@ add_library(devils_bindings_base
   src/bindings/env.cpp
   src/bindings/critical_error.cpp
   src/bindings/data_conversion.cpp
+  src/bindings/lua_script_resource.cpp
   include/devils_engine/bindings/data_conversion.h
+  include/devils_engine/bindings/lua_script_resource.h
+  include/devils_engine/bindings/resource_bindings.h
   include/devils_engine/bindings/critical_error.h
   include/devils_engine/bindings/env.h
   include/devils_engine/bindings/lua_header.h
 )
 
 target_link_libraries(devils_bindings_base
-  PUBLIC sol2::sol2 ${DEVILS_LUA_LIBRARIES} devils_engine::utils devils_engine::options
+  PUBLIC sol2::sol2 ${DEVILS_LUA_LIBRARIES} devils_engine::utils devils_engine::options devils_engine::demiurg
   PRIVATE tavl
 )
 
