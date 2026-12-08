@@ -2,16 +2,19 @@
 
 #include "contacts.h"
 
+#include <Jolt/Jolt.h>
 #include <Jolt/Core/JobSystemThreadPool.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
-#include <Jolt/Physics/Collision/BroadPhase/BroadPhaseLayerInterfaceTable.h>
 #include <Jolt/Physics/Collision/BroadPhase/BroadPhaseQuery.h>
-#include <Jolt/Physics/Collision/BroadPhase/ObjectVsBroadPhaseLayerFilterTable.h>
 #include <Jolt/Physics/Collision/CastResult.h>
 #include <Jolt/Physics/Collision/CollideShape.h>
-#include <Jolt/Physics/Collision/ObjectLayerPairFilterTable.h>
 #include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/PhysicsSystem.h>
+#include <devils_engine/kinesis/bodies.h>
+#include <devils_engine/kinesis/jolt/convert.h>
+#include <devils_engine/kinesis/jolt/shared_jobs.h>
+#include <devils_engine/kinesis/world.h>
+#include <devils_engine/thread/atomic_pool.h>
 
 #include <chrono>
 #include <memory>
@@ -20,15 +23,11 @@ namespace devils_engine::phy02 {
 
 constexpr JPH::ObjectLayer fixed_layer = 0;
 constexpr JPH::ObjectLayer dynamic_layer = 1;
-constexpr JPH::BroadPhaseLayer fixed_broad{0};
-constexpr JPH::BroadPhaseLayer dynamic_broad{1};
+constexpr kinesis::layer world_layers[] = {{"fixed", 0}, {"dynamic", 1}};
+constexpr kinesis::layer_pair world_collisions[] = {{fixed_layer, dynamic_layer}, {dynamic_layer, dynamic_layer}};
 
-struct body_handle {
-  // Owner-local slot in low bits, generation in high bits.
-  uint64_t key = 0;
-  uint64_t world = 0;
-  explicit operator bool() const noexcept { return key != 0; }
-};
+// Место реестра в младших битах ключа, поколение в старших (kinesis::body_registry).
+using body_handle = kinesis::body_handle;
 
 enum class lookup_mode { linear, index, user_data };
 enum class query_kind { ray, overlap };
@@ -107,13 +106,13 @@ struct limits {
 };
 
 struct step_result {
-  JPH::EPhysicsUpdateError solver = JPH::EPhysicsUpdateError::None;
+  kinesis::step_error solver = kinesis::step_error::none;
   contact_status contacts = contact_status::ok;
   double update_us = 0;
   double gather_us = 0;
   double seal_us = 0;
   bool good() const noexcept {
-    return solver == JPH::EPhysicsUpdateError::None && contacts == contact_status::ok;
+    return solver == kinesis::step_error::none && contacts == contact_status::ok;
   }
 };
 
@@ -125,132 +124,48 @@ class world {
 public:
   world(const limits& cap, pair_storage pairs, event_storage events, uint32_t workers,
         bool shared, thread::atomic_pool& pool)
-    : cap_(cap), events_(cap.pairs, cap.events, pairs, events), scratch_(cap.scratch),
-      slots_(cap.bodies), reverse_(cap.bodies) {
-    free_.reserve(cap.bodies);
-    pending_.reserve(cap.commands);
-    batch_.reserve(cap.commands);
-    for (auto i = cap.bodies; i > 0; --i) free_.push_back(uint32_t(i - 1));
-    pair_filter_.EnableCollision(fixed_layer, dynamic_layer);
-    pair_filter_.EnableCollision(dynamic_layer, dynamic_layer);
-    broad_.MapObjectToBroadPhaseLayer(fixed_layer, fixed_broad);
-    broad_.MapObjectToBroadPhaseLayer(dynamic_layer, dynamic_broad);
-    object_filter_ = std::make_unique<JPH::ObjectVsBroadPhaseLayerFilterTable>(broad_, 2, pair_filter_, 2);
-    system_.Init(uint32_t(cap.bodies), 0, cap.solver_pairs, cap.solver_contacts,
-                 broad_, *object_filter_, pair_filter_);
+    : cap_(cap), events_(cap.pairs, cap.events, pairs, events),
+      space_({"PHY02", world_layers, 2, world_collisions,
+              {uint32_t(cap.bodies), 0, cap.solver_pairs, cap.solver_contacts}}),
+      registry_(space_, {uint32_t(cap.bodies), uint32_t(cap.commands)}) {
     system_.SetContactListener(&events_);
     if (shared) {
-      shared_ = std::make_unique<shared_jobs>(pool, workers, JPH::cMaxPhysicsJobs, JPH::cMaxPhysicsBarriers);
+      stepping_ = std::make_unique<kinesis::step_context>(cap.scratch, pool, workers);
     } else {
+      // Штатный пул Jolt — только для сравнения с общим пулом движка.
       stock_ = std::make_unique<JPH::JobSystemThreadPool>();
-      stock_->SetThreadInitFunction([](int i) { contact_lane = uint32_t(i + 1); mark_jolt_thread(); });
+      stock_->SetThreadInitFunction([](int i) { kinesis::set_job_lane(uint32_t(i + 1)); mark_jolt_thread(); });
       stock_->Init(JPH::cMaxPhysicsJobs, JPH::cMaxPhysicsBarriers, int(workers));
+      stepping_ = std::make_unique<kinesis::step_context>(cap.scratch, *stock_);
     }
   }
 
-  ~world() {
-    auto& bodies = system_.GetBodyInterface();
-    for (const auto& slot : slots_) {
-      if (slot.state == state::published) {
-        bodies.RemoveBody(slot.id);
-        bodies.DestroyBody(slot.id);
-      }
-    }
-  }
-
-  enum class command_status { ok, command_capacity, body_capacity, stale };
-  struct admission {
-    command_status status;
-    body_handle handle;
-  };
+  using command_status = kinesis::body_status;
+  using admission = kinesis::body_admission;
 
   admission queue(const JPH::Shape* shape, JPH::RVec3Arg position,
                   JPH::EMotionType motion, bool allow_sleep = true) {
-    if (pending_.size() == cap_.commands) return {command_status::command_capacity, {}};
-    if (free_.empty()) return {command_status::body_capacity, {}};
-    const uint32_t index = free_.back();
-    free_.pop_back();
-    auto& slot = slots_[index];
-    slot.state = state::pending;
-    const uint64_t key = (uint64_t(slot.generation) << 32) | (index + 1);
-    pending_.push_back({shape, position, motion, index, key, allow_sleep});
-    command_peak_ = std::max(command_peak_, pending_.size());
-    return {command_status::ok, {key, token_}};
+    kinesis::body_desc desc;
+    desc.shape = shape;
+    desc.position = kinesis::jolt::to_glm(position);
+    desc.layer = motion == JPH::EMotionType::Static ? fixed_layer : dynamic_layer;
+    desc.kind = kinesis::motion(motion);
+    desc.allow_sleep = allow_sleep;
+    return registry_.queue(desc);
   }
 
-  command_status publish() {
-    if (pending_.empty()) return command_status::ok;
-    batch_.clear();
-    auto& bodies = system_.GetBodyInterface();
-    for (const auto& item : pending_) {
-      const auto layer = item.motion == JPH::EMotionType::Static ? fixed_layer : dynamic_layer;
-      JPH::BodyCreationSettings settings(item.shape, item.position, JPH::Quat::sIdentity(), item.motion, layer);
-      settings.mUserData = item.key;
-      settings.mAllowSleeping = item.allow_sleep;
-      auto* body = bodies.CreateBody(settings);
-      if (!body) {
-        for (auto id : batch_) bodies.DestroyBody(id);
-        for (const auto& queued : pending_) slots_[queued.index].id = {};
-        batch_.clear();
-        return command_status::body_capacity;
-      }
-      slots_[item.index].id = body->GetID();
-      batch_.push_back(body->GetID());
-    }
-    const auto prepared = bodies.AddBodiesPrepare(batch_.data(), int(batch_.size()));
-    bodies.AddBodiesFinalize(batch_.data(), int(batch_.size()), prepared, JPH::EActivation::Activate);
-    // Prepare may permute batch_, but the slot received its ID directly from CreateBody.
-    for (const auto& item : pending_) {
-      auto& slot = slots_[item.index];
-      slot.state = state::published;
-      reverse_[slot.id.GetIndex()] = {slot.id, item.key};
-    }
-    live_ += pending_.size();
-    body_peak_ = std::max(body_peak_, live_);
-    pending_.clear();
-    batch_.clear();
-    return command_status::ok;
-  }
+  command_status publish() { return registry_.publish(); }
+  command_status remove(body_handle handle) { return registry_.remove(handle); }
 
-  command_status remove(body_handle handle) {
-    auto* slot = find(handle);
-    if (!slot) return command_status::stale;
-    const auto index = uint32_t(handle.key) - 1;
-    if (slot->state == state::pending) {
-      const auto found = std::find_if(pending_.begin(), pending_.end(),
-                                      [index](const auto& item) { return item.index == index; });
-      if (found == pending_.end()) utils::error{}("PHY02 remove: missing pending slot {}", index);
-      pending_.erase(found);
-    } else {
-      auto& bodies = system_.GetBodyInterface();
-      bodies.RemoveBody(slot->id);
-      bodies.DestroyBody(slot->id);
-      reverse_[slot->id.GetIndex()] = {};
-      --live_;
-    }
-    slot->id = {};
-    if (slot->generation != UINT32_MAX) {
-      slot->state = state::free;
-      ++slot->generation;
-      free_.push_back(index);
-    } else {
-      slot->state = state::retired;
-    }
-    return command_status::ok;
-  }
-
-  bool published(body_handle handle) const {
-    const auto* slot = find(handle);
-    return slot && slot->state == state::published;
-  }
+  bool published(body_handle handle) const { return registry_.published(handle); }
 
   bool active(body_handle handle) const {
-    return published(handle) && system_.GetBodyInterface().IsActive(find(handle)->id);
+    return published(handle) && system_.GetBodyInterface().IsActive(kinesis::jolt::to_jolt(registry_.id(handle)));
   }
 
   void impulse(body_handle handle, JPH::Vec3Arg amount) {
     if (!published(handle)) utils::error{}("PHY02 impulse: unpublished body key {}", handle.key);
-    system_.GetBodyInterface().AddImpulse(find(handle)->id, amount);
+    system_.GetBodyInterface().AddImpulse(kinesis::jolt::to_jolt(registry_.id(handle)), amount);
   }
 
   void optimize() { system_.OptimizeBroadPhase(); }
@@ -260,15 +175,12 @@ public:
     published_step_ = false;
     step_result result;
     const auto begin = std::chrono::steady_clock::now();
-    if (shared_) shared_->start();
     {
       const backend_allocations scope;
-      JPH::JobSystem* jobs = shared_ ? static_cast<JPH::JobSystem*>(shared_.get()) : stock_.get();
-      result.solver = system_.Update(1.0f / 60.0f, 1, &scratch_, jobs);
+      result.solver = space_.update(*stepping_, 1.0f / 60.0f, 1);
     }
-    if (shared_) shared_->finish();
     const auto updated = std::chrono::steady_clock::now();
-    if (result.solver == JPH::EPhysicsUpdateError::None) {
+    if (result.solver == kinesis::step_error::none) {
       result.contacts = events_.gather();
       const auto gathered = std::chrono::steady_clock::now();
       if (result.contacts == contact_status::ok) result.contacts = events_.seal();
@@ -372,110 +284,68 @@ public:
 
   void append_state(std::vector<uint64_t>& trace) const {
     const auto& bodies = system_.GetBodyInterface();
-    for (size_t i = 0; i < slots_.size(); ++i) {
-      const auto& slot = slots_[i];
-      if (slot.state != state::published) continue;
-      trace.push_back((uint64_t(slot.generation) << 32) | (i + 1));
-      const auto p = bodies.GetPosition(slot.id);
+    for (uint32_t i = 0; i < registry_.capacity(); ++i) {
+      const auto handle = registry_.at(i);
+      if (!handle) continue;
+      const auto id = kinesis::jolt::to_jolt(registry_.id(handle));
+      trace.push_back(handle.key);
+      const auto p = bodies.GetPosition(id);
       trace.push_back(std::bit_cast<uint64_t>(double(p.GetX())));
       trace.push_back(std::bit_cast<uint64_t>(double(p.GetY())));
       trace.push_back(std::bit_cast<uint64_t>(double(p.GetZ())));
-      const auto q = bodies.GetRotation(slot.id);
-      const auto v = bodies.GetLinearVelocity(slot.id);
-      const auto w = bodies.GetAngularVelocity(slot.id);
+      const auto q = bodies.GetRotation(id);
+      const auto v = bodies.GetLinearVelocity(id);
+      const auto w = bodies.GetAngularVelocity(id);
       for (auto x : {q.GetX(), q.GetY(), q.GetZ(), q.GetW(), v.GetX(), v.GetY(), v.GetZ(),
                      w.GetX(), w.GetY(), w.GetZ()}) trace.push_back(std::bit_cast<uint32_t>(x));
-      trace.push_back(bodies.IsActive(slot.id));
+      trace.push_back(bodies.IsActive(id));
     }
   }
 
-  size_t body_peak() const noexcept { return body_peak_; }
+  size_t body_peak() const noexcept { return registry_.body_peak(); }
   const limits& capacity() const noexcept { return cap_; }
-  size_t command_peak() const noexcept { return command_peak_; }
-  size_t scratch_peak() const noexcept { return scratch_.peak(); }
-  bool scratch_empty() const noexcept { return scratch_.empty(); }
+  size_t command_peak() const noexcept { return registry_.command_peak(); }
+  size_t scratch_peak() const noexcept { return stepping_->scratch_peak(); }
+  bool scratch_empty() const noexcept { return stepping_->scratch_empty(); }
   size_t event_peak() const noexcept { return events_.event_peak(); }
   size_t pair_peak() const noexcept { return events_.pair_peak(); }
   size_t pair_bytes() const noexcept { return events_.pair_bytes(); }
-  size_t queue_peak() const noexcept { return shared_ ? shared_->peak() : 0; }
+  size_t queue_peak() const noexcept { return stepping_->queue_peak(); }
   size_t reserved_bytes() const noexcept {
-    return slots_.capacity() * sizeof(body_slot) + reverse_.capacity() * sizeof(reverse_entry)
-      + free_.capacity() * sizeof(uint32_t) + pending_.capacity() * sizeof(command)
-      + batch_.capacity() * sizeof(JPH::BodyID) + events_.reserved_bytes()
-      + (shared_ ? shared_->capacity() * sizeof(void*) : 0);
+    return registry_.reserved_bytes() + events_.reserved_bytes()
+      + stepping_->queue_capacity() * sizeof(void*);
   }
 
 private:
-  enum class state { free, pending, published, retired };
-  struct body_slot {
-    JPH::BodyID id;
-    uint32_t generation = 1;
-    enum state state = state::free;
-  };
-  struct reverse_entry {
-    JPH::BodyID id;
-    uint64_t key = 0;
-  };
-  struct command {
-    JPH::ShapeRefC shape;
-    JPH::RVec3 position;
-    JPH::EMotionType motion;
-    uint32_t index;
-    uint64_t key;
-    bool allow_sleep;
-  };
-
-  const body_slot* find(body_handle handle) const {
-    if (handle.world != token_ || uint32_t(handle.key) == 0 || uint32_t(handle.key) > slots_.size()) return nullptr;
-    const auto& slot = slots_[uint32_t(handle.key) - 1];
-    return slot.generation == uint32_t(handle.key >> 32)
-       && (slot.state == state::pending || slot.state == state::published) ? &slot : nullptr;
-  }
-  body_slot* find(body_handle handle) { return const_cast<body_slot*>(std::as_const(*this).find(handle)); }
-
   uint64_t resolve(JPH::BodyID id, lookup_mode lookup) const {
     switch (lookup) {
       case lookup_mode::linear:
-        for (size_t i = 0; i < slots_.size(); ++i) {
-          const auto& slot = slots_[i];
-          if (slot.state == state::published && slot.id == id) return (uint64_t(slot.generation) << 32) | (i + 1);
+        for (uint32_t i = 0; i < registry_.capacity(); ++i) {
+          const auto handle = registry_.at(i);
+          if (handle && kinesis::jolt::to_jolt(registry_.id(handle)) == id) return handle.key;
         }
         return 0;
-      case lookup_mode::index: {
-        if (id.GetIndex() >= reverse_.size()) return 0;
-        const auto& entry = reverse_[id.GetIndex()];
-        return entry.id == id ? entry.key : 0;
-      }
+      case lookup_mode::index:
+        return registry_.resolve(kinesis::jolt::to_kinesis(id)).key;
       case lookup_mode::user_data: {
-        const auto key = system_.GetBodyInterface().GetUserData(id);
-        const auto* slot = find({key, token_});
-        return slot && slot->state == state::published && slot->id == id ? key : 0;
+        // Реестр пишет ключ ручки в пользовательские данные тела.
+        const body_handle handle{system_.GetBodyInterface().GetUserData(id), registry_.owner()};
+        return kinesis::jolt::to_jolt(registry_.id(handle)) == id ? handle.key : 0;
       }
     }
     return 0;
   }
 
   limits cap_;
-  JPH::ObjectLayerPairFilterTable pair_filter_{2};
-  JPH::BroadPhaseLayerInterfaceTable broad_{2, 2};
-  std::unique_ptr<JPH::ObjectVsBroadPhaseLayerFilterTable> object_filter_;
   contact_log events_;
-  step_scratch scratch_;
-  JPH::PhysicsSystem system_;
-  std::unique_ptr<shared_jobs> shared_;
+  kinesis::world space_;
+  JPH::PhysicsSystem& system_ = space_.system();
+  // Реестр умирает раньше мира: его деструктор убирает опубликованные тела.
+  kinesis::body_registry registry_;
   std::unique_ptr<JPH::JobSystemThreadPool> stock_;
-  std::vector<body_slot> slots_;
-  std::vector<reverse_entry> reverse_;
-  std::vector<uint32_t> free_;
-  std::vector<command> pending_;
-  std::vector<JPH::BodyID> batch_;
-  size_t live_ = 0;
-  size_t body_peak_ = 0;
-  size_t command_peak_ = 0;
+  std::unique_ptr<kinesis::step_context> stepping_;
   bool published_step_ = false;
   bool poisoned_ = false;
-  inline static std::atomic<uint64_t> next_token_{1};
-  const uint64_t token_ = next_token_.fetch_add(1, std::memory_order_relaxed);
 };
 
 } // namespace devils_engine::phy02

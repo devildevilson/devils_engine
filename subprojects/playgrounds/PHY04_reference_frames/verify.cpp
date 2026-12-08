@@ -1,4 +1,5 @@
 #include "frames.h"
+#include "physics_world.h"
 #include "server_zones.h"
 
 #include <algorithm>
@@ -6,6 +7,11 @@
 #include <iostream>
 #include <numbers>
 
+#include <Jolt/Jolt.h>
+#include <Jolt/Physics/Character/CharacterVirtual.h>
+#include <Jolt/Physics/Collision/Shape/BoxShape.h>
+
+#include "devils_engine/kinesis/character.h"
 #include "devils_engine/utils/error.h"
 
 namespace devils_engine::phy04 {
@@ -20,8 +26,8 @@ void require(const bool valid, const std::string_view reason) {
 void verify_coordinates() {
   const RVec3 point(-.5f, -16, 16);
   const auto address = point_in_chunks(point, first_chunk);
-  require(address.key == chunk_key{first_chunk[0] - 1, -1, first_chunk[2] + 1} &&
-          address.offset == Vec3(15.5f, 0, 0), "negative coordinates or exact chunk edges");
+  require(address.key == chunk_key{first_chunk.x - 1, -1, first_chunk.z + 1} &&
+          address.position == glm::dvec3(15.5, 0, 0), "negative coordinates or exact chunk edges");
   require(point_in_zone(address, first_chunk) == point && point_in_zone(address, second_chunk) == RVec3(-16.5f, -16, 16),
           "chunk round trip with large signed keys");
 
@@ -97,10 +103,48 @@ void verify_replay(const bool turning) {
             << ", maximum observed joint gap " << worst_joint_gap << " m\n";
 }
 
+// Смена начала мира не двигает ничего в большом мире: ни тела, ни персонажа вместе с его
+// внутренним телом (kinesis::world помнит своих персонажей). После сдвига персонаж стоит на том же полу.
+void verify_character_shift() {
+  physics_world outside{"PHY04 character shift", kinesis::chunk_frame{first_chunk, chunk_size}};
+  kinesis::step_context stepping{256 * 1024};
+  const auto floor = outside.add(new JPH::BoxShape(Vec3(8, .2f, 8), .02f), RVec3(8, -.2f, 8), false);
+  kinesis::character_desc desc;
+  desc.name = "PHY04 walker";
+  desc.shape = kinesis::capsule_at_feet(player_radius, player_half_cylinder, player_radius + player_half_cylinder);
+  desc.inner_shape = desc.shape;
+  desc.inner_layer = dynamic_layer;
+  desc.layer = dynamic_layer;
+  desc.support_height = player_radius;
+  kinesis::character walker(outside.space, desc, glm::vec3(15.5f, 0, 8), to_glm(JPH::Quat::sIdentity()), stepping);
+  const auto same_place = [](const chunk_point& a, const chunk_point& b) {
+    const auto gap = a.position - b.position;
+    return a.key == b.key && std::abs(gap.x) < 1e-6 && std::abs(gap.y) < 1e-6 && std::abs(gap.z) < 1e-6;
+  };
+  const auto feet = outside.space.address(to_glm(walker->GetPosition()));
+  const auto floor_at = outside.space.address(to_glm(outside.bodies().GetPosition(floor)));
+  // Внутреннее тело стоит над персонажем на его отступ (padding): сверяется это смещение.
+  const auto inner_offset = [&] { return outside.bodies().GetPosition(walker->GetInnerBodyID()) - walker->GetPosition(); };
+  const auto inner_before = inner_offset();
+  const auto shift = outside.space.shift_origin(second_chunk);
+  require(shift == glm::vec3(chunk_size, 0, 0) && outside.space.frame().origin == second_chunk,
+          "a world origin moves by whole chunks");
+  require(same_place(outside.space.address(to_glm(walker->GetPosition())), feet) &&
+          same_place(outside.space.address(to_glm(outside.bodies().GetPosition(floor))), floor_at),
+          "an origin shift must not move the character or the floor in the large world");
+  // Тело хранит центр масс: позиция, пересчитанная через него, теряет последние биты.
+  require((inner_offset() - inner_before).Length() < tolerance,
+          "the character's inner body follows the character across an origin shift");
+  walker.update(stepping, phy03::tick_seconds, to_glm(outside.system.GetGravity()), 0, .2f);
+  require(walker.grounded() && std::abs(walker->GetPosition().GetY()) < tolerance,
+          "the character stands on the same floor after an origin shift");
+}
+
 }
 
 void verify() {
   verify_coordinates();
+  verify_character_shift();
   verify_replay(false);
   verify_replay(true);
 }
@@ -109,7 +153,7 @@ void verify_zones() {
   server_experiment sim;
   const auto initial = sim.current();
   require(initial.active_zones == std::array{true, true, false} &&
-          initial.origins[0][0] == first_chunk[0] && initial.origins[1][0] == right_start_chunk_x &&
+          initial.origins[0].x == first_chunk.x && initial.origins[1].x == right_start_chunk_x &&
           (initial.actors[2].motion.pose.position - initial.actors[0].motion.pose.position).Length() == 128,
           "two separated server worlds must start eight chunks apart");
   bool left_changed_chunk = false;
@@ -133,7 +177,7 @@ void verify_zones() {
       require((point_in_zone(actor.address, first_chunk) - actor.motion.pose.position).Length() < tolerance,
               "published server body lost its chunk address");
       const auto tile = std::find_if(now.floors.begin(), now.floors.end(), [&](const auto& floor) {
-        return floor.chunk_x == actor.address.key[0];
+        return floor.chunk_x == actor.address.key.x;
       });
       require(tile != now.floors.end() && (tile->owners & (1u << size_t(actor.owner))) != 0,
               "server body stepped outside its loaded floor");
@@ -142,8 +186,8 @@ void verify_zones() {
       require(now.active_zones == initial.active_zones && now.first_contact_tick == 0 &&
               now.zone_steps == std::array<uint32_t, zone_count>{now.tick, now.tick, 0},
               "separate zone clocks or contacts differ before the merge");
-      left_changed_chunk |= now.actors[0].address.key[0] > initial.actors[0].address.key[0];
-      right_changed_chunk |= now.actors[2].address.key[0] < initial.actors[2].address.key[0];
+      left_changed_chunk |= now.actors[0].address.key.x > initial.actors[0].address.key.x;
+      right_changed_chunk |= now.actors[2].address.key.x < initial.actors[2].address.key.x;
     } else {
       require(now.active_zones == std::array{false, false, true} &&
               now.zone_steps == std::array<uint32_t, zone_count>{

@@ -1,12 +1,10 @@
 #include "memory.h"
 
-#include <Jolt/Core/Factory.h>
-#include <Jolt/Core/Memory.h>
-#include <Jolt/RegisterTypes.h>
+#include <Jolt/Jolt.h>
+#include <devils_engine/kinesis/jobs.h>
 
 #include <algorithm>
 #include <atomic>
-#include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
 #include <limits>
@@ -36,9 +34,6 @@ constinit counters engine_allocations;
 constinit counters jolt_allocations;
 thread_local bool in_jolt = false;
 thread_local bool solver_limit_expected = false;
-JPH::AllocateFunction default_allocate = nullptr;
-JPH::ReallocateFunction default_reallocate = nullptr;
-JPH::AlignedAllocateFunction default_aligned_allocate = nullptr;
 
 void* cpp_allocate(size_t size, size_t alignment) {
   const size_t actual = std::max(size, size_t{1});
@@ -51,35 +46,13 @@ void* cpp_allocate(size_t size, size_t alignment) {
   size_t space = block_size - sizeof(void*);
   std::align(alignment, actual, result, space);
   static_cast<void**>(result)[-1] = block;
-  (in_jolt ? jolt_allocations : engine_allocations).add(size);
+  // Насосы общего пула kinesis — потоки Jolt на время шага.
+  (in_jolt || kinesis::job_lane() != 0 ? jolt_allocations : engine_allocations).add(size);
   return result;
 }
 
 void cpp_free(void* ptr) noexcept {
   if (ptr) std::free(static_cast<void**>(ptr)[-1]);
-}
-
-void* jolt_allocate(size_t size) {
-  jolt_allocations.add(size);
-  return default_allocate(size);
-}
-
-void* jolt_reallocate(void* ptr, size_t previous, size_t size) {
-  jolt_allocations.add(size);
-  return default_reallocate(ptr, previous, size);
-}
-
-void* jolt_allocate_aligned(size_t size, size_t alignment) {
-  jolt_allocations.add(size);
-  return default_aligned_allocate(size, alignment);
-}
-
-void trace(const char* format, ...) {
-  std::va_list args;
-  va_start(args, format);
-  std::vfprintf(stderr, format, args);
-  va_end(args);
-  std::fputc('\n', stderr);
 }
 
 #ifdef JPH_ENABLE_ASSERTS
@@ -109,7 +82,10 @@ void operator delete[](void* ptr, size_t, std::align_val_t) noexcept { cpp_free(
 namespace devils_engine::phy02 {
 
 allocation_sample allocation_totals() noexcept {
-  return {engine_allocations.sample(), jolt_allocations.sample()};
+  // Выделения через распределитель Jolt считает kinesis; operator new на потоках Jolt — здесь.
+  const auto local = jolt_allocations.sample();
+  const auto backend = kinesis::jolt_allocations();
+  return {engine_allocations.sample(), {local.calls + backend.calls, local.bytes + backend.bytes}};
 }
 
 allocation_sample allocation_delta(allocation_sample before, allocation_sample after) noexcept {
@@ -125,48 +101,15 @@ expect_solver_limit::expect_solver_limit() noexcept : previous_(solver_limit_exp
 expect_solver_limit::~expect_solver_limit() { solver_limit_expected = previous_; }
 
 jolt_runtime::jolt_runtime() {
-  JPH::RegisterDefaultAllocator();
-  default_allocate = JPH::Allocate;
-  default_reallocate = JPH::Reallocate;
-  default_aligned_allocate = JPH::AlignedAllocate;
-  JPH::Allocate = jolt_allocate;
-  JPH::Reallocate = jolt_reallocate;
-  JPH::AlignedAllocate = jolt_allocate_aligned;
-  JPH::Trace = trace;
 #ifdef JPH_ENABLE_ASSERTS
   JPH::AssertFailed = assertion_failed;
 #endif
-  JPH::Factory::sInstance = new JPH::Factory;
-  JPH::RegisterTypes();
 }
 
 jolt_runtime::~jolt_runtime() {
-  JPH::UnregisterTypes();
-  delete JPH::Factory::sInstance;
-  JPH::Factory::sInstance = nullptr;
-  JPH::Trace = nullptr;
 #ifdef JPH_ENABLE_ASSERTS
   JPH::AssertFailed = nullptr;
 #endif
-  JPH::Allocate = default_allocate;
-  JPH::Reallocate = default_reallocate;
-  JPH::AlignedAllocate = default_aligned_allocate;
 }
-
-step_scratch::step_scratch(size_t capacity) : arena_(capacity) {}
-
-void* step_scratch::Allocate(JPH::uint size) {
-  if (!arena_.CanAllocate(size)) {
-    std::fprintf(stderr, "PHY02 solver scratch: used %zu + request %u bytes exceeds limit %zu\n",
-                 arena_.GetUsage(), size, arena_.GetSize());
-    std::fflush(stderr);
-    std::abort();
-  }
-  void* result = arena_.Allocate(size);
-  peak_ = std::max(peak_, arena_.GetUsage());
-  return result;
-}
-
-void step_scratch::Free(void* address, JPH::uint size) { arena_.Free(address, size); }
 
 } // namespace devils_engine::phy02

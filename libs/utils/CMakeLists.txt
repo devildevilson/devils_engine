@@ -34,6 +34,7 @@ endif()
 
 set(SRC_LIST
   src/utils/core.cpp
+  src/utils/chunk_address.cpp
   src/utils/block_allocator.cpp
   src/utils/stack_allocator.cpp
   src/thread/pool.cpp
@@ -110,6 +111,7 @@ set(HDR_LIST
   include/devils_engine/utils/event_consumer.h
   include/devils_engine/utils/shared.h
   include/devils_engine/utils/world_surface.h
+  include/devils_engine/utils/chunk_address.h
   include/devils_engine/utils/kd_tree.h
  "include/devils_engine/utils/string_id.h")
 

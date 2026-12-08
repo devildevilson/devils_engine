@@ -5,8 +5,7 @@
 #include <iostream>
 #include <numbers>
 
-#include <Jolt/Core/JobSystemSingleThreaded.h>
-#include <Jolt/Core/TempAllocator.h>
+#include <Jolt/Jolt.h>
 #include <Jolt/Physics/Collision/CastResult.h>
 #include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
@@ -15,6 +14,7 @@
 #include <Jolt/Physics/Ragdoll/Ragdoll.h>
 
 #include "devils_engine/aesthetics/world.h"
+#include "devils_engine/kinesis/prototype_doll.h"
 #include "devils_engine/utils/error.h"
 
 namespace devils_engine::phy04 {
@@ -22,20 +22,14 @@ namespace devils_engine::phy04 {
 using JPH::Quat;
 using JPH::RVec3Arg;
 
+
 RVec3 point_in_zone(const chunk_point& point, const chunk_key& origin) {
-  RVec3 result(point.offset);
-  for (size_t i = 0; i < origin.size(); ++i)
-    result.SetComponent(i, result[i] + JPH::Real(point.key[i] - origin[i]) * chunk_size);
-  return result;
+  return to_rvec(utils::chunk_offset(point.key, origin, chunk_size) + glm::vec3(point.position));
 }
 
 chunk_point point_in_chunks(const RVec3Arg in_zone, const chunk_key& origin) {
-  chunk_point result{origin, Vec3::sZero()};
-  for (size_t i = 0; i < origin.size(); ++i) {
-    const auto chunk = int64_t(std::floor(in_zone[i] / chunk_size));
-    result.key[i] += chunk;
-    result.offset.SetComponent(i, float(in_zone[i] - JPH::Real(chunk) * chunk_size));
-  }
+  chunk_point result{origin, glm::dvec3(to_glm(in_zone))};
+  utils::rebase(result, chunk_size);
   return result;
 }
 
@@ -98,11 +92,10 @@ bool is_in_cabin(const phase stage) { return stage == phase::cabin || stage == p
 }
 
 struct experiment::world {
-  JPH::TempAllocatorImpl scratch{2 * 1024 * 1024};
-  JPH::JobSystemSingleThreaded jobs{JPH::cMaxPhysicsJobs};
-  physics_world exterior;
-  physics_world interior;
-  JPH::Ref<JPH::RagdollSettings> recipe = phy03::make_recipe(dynamic_layer);
+  kinesis::step_context stepping{2 * 1024 * 1024};
+  physics_world exterior{"PHY04 outside", kinesis::chunk_frame{first_chunk, chunk_size}};
+  physics_world interior{"PHY04 cabin"};
+  JPH::Ref<JPH::RagdollSettings> recipe = kinesis::prototype_doll::recipe(dynamic_layer).get();
   aesthetics::world ecs;
   const aesthetics::entityid_t entity = ecs.gen_entityid();
   std::array<JPH::BodyID, outside.size()> terrain;
@@ -180,12 +173,11 @@ void experiment::world::move_hull() {
   const auto x = std::min(stop_x, float(start_hull.GetX()) + cruise_speed * seconds);
   const auto turn_age = after.kick_tick != 0 ? after.tick - after.kick_tick : 0;
   const auto yaw = turning ? max_turn_speed * std::min(110u, turn_age) * phy03::tick_seconds : 0.0f;
-  const auto position = RVec3(x, start_hull.GetY(), start_hull.GetZ()) - point_in_zone({after.origin, Vec3::sZero()}, first_chunk);
+  const auto position = RVec3(x, start_hull.GetY(), start_hull.GetZ()) - point_in_zone({after.origin, {}}, first_chunk);
   exterior.bodies().MoveKinematic(hull, position, Quat::sRotation(Vec3::sAxisY(), yaw), phy03::tick_seconds);
 }
 
 void experiment::world::shift_origin() {
-  const RVec3 delta = point_in_zone({after.origin, Vec3::sZero()}, second_chunk);
   auto& bodies = exterior.bodies();
   JPH::BodyIDVector ids;
   exterior.system.GetBodies(ids);
@@ -196,21 +188,20 @@ void experiment::world::shift_origin() {
       utils::error{}("PHY04 rebase: missed first chunk floor from ({}, {}, {})", start.GetX(), start.GetY(), start.GetZ());
     return hit.mFraction;
   };
-  const auto ray_start = point_in_zone({first_chunk, Vec3(2, .7f, 2)}, after.origin);
+  const auto ray_start = point_in_zone({first_chunk, glm::dvec3(2, .7f, 2)}, after.origin);
   const auto height = floor_contact(ray_start);
-  for (const auto id : ids) {
-    const auto old = read_body(bodies, id);
-    JPH::RVec3 position;
-    Quat rotation;
-    bodies.GetPositionAndRotation(id, position, rotation);
-    bodies.SetPositionAndRotation(id, position + delta, rotation, JPH::EActivation::DontActivate);
-    auto next = read_body(bodies, id);
+  std::vector<body_state> old(ids.size());
+  for (size_t i = 0; i < ids.size(); ++i) old[i] = read_body(bodies, ids[i]);
+  // kinesis сдвигает все тела мира; здесь только сверка, что в большом мире ничто не сдвинулось.
+  const RVec3 delta = -to_rvec(exterior.space.shift_origin(second_chunk));
+  for (size_t i = 0; i < ids.size(); ++i) {
+    auto next = read_body(bodies, ids[i]);
     next.pose.position -= delta;
-    accumulate(after.rebase_error, old, next);
+    accumulate(after.rebase_error, old[i], next);
   }
   if (std::abs(floor_contact(ray_start + delta) - height) > continuity_tolerance)
     utils::error{}("PHY04 rebase: a floor ray changed its hit distance after translating both endpoints");
-  after.origin = second_chunk;
+  after.origin = exterior.space.frame().origin;
   after.rebase_tick = after.tick;
   require_continuous(after.rebase_error, "zone rebase");
 }
@@ -264,7 +255,7 @@ void experiment::world::check_owner() const {
 void experiment::world::publish() {
   check_owner();
   const auto frame = hull_frame();
-  const auto display_offset = point_in_zone({after.origin, Vec3::sZero()}, first_chunk);
+  const auto display_offset = point_in_zone({after.origin, {}}, first_chunk);
   after.entity = entity;
   after.hull = frame;
   after.hull.pose.position += display_offset;
@@ -277,7 +268,7 @@ void experiment::world::publish() {
   const auto motion = read_rig();
   after.pelvis_zone = inside ? to_outer(frame, motion[0]) : motion[0];
   after.pelvis_cabin = inside ? motion[0] : to_cabin(frame, motion[0]);
-  after.pelvis_address = point_in_chunks(after.pelvis_zone.pose.position, after.origin);
+  after.pelvis_address = exterior.space.address(to_glm(after.pelvis_zone.pose.position));
   for (size_t i = 0; i < after.parts.size(); ++i) {
     after.parts[i] = inside ? to_outer(frame, motion[i]).pose : motion[i].pose;
     after.parts[i].position += display_offset;
@@ -299,8 +290,8 @@ void experiment::world::step() {
   before = after;
   ++after.tick;
   move_hull();
-  exterior.step(scratch, jobs, after.tick, "outside");
-  interior.step(scratch, jobs, after.tick, "cabin");
+  exterior.step(stepping);
+  interior.step(stepping);
 
   if (after.stage == phase::approach) {
     if (rebase && after.rebase_tick == 0 && exterior.bodies().GetPosition(rig->GetBodyID(0)).GetX() >= chunk_size)
@@ -358,9 +349,10 @@ std::string_view phase_name(const phase value) {
 
 void print_sample(const snapshot& sample) {
   const auto& key = sample.pelvis_address.key;
+  const auto& offset = sample.pelvis_address.position;
   std::cout << "tick " << sample.tick << " " << phase_name(sample.stage)
-            << " origin " << sample.origin[0] << " chunk (" << key[0] << ',' << key[1] << ',' << key[2]
-            << ") + (" << sample.pelvis_address.offset << ")"
+            << " origin " << sample.origin.x << " chunk (" << key.x << ',' << key.y << ',' << key.z
+            << ") + (" << offset.x << ", " << offset.y << ", " << offset.z << ")"
             << " | zone " << sample.pelvis_zone.pose.position << " v " << sample.pelvis_zone.linear
             << " | cabin " << sample.pelvis_cabin.pose.position << " v " << sample.pelvis_cabin.linear
             << " | hull " << sample.hull.pose.position << " omega " << sample.hull.angular
@@ -368,13 +360,15 @@ void print_sample(const snapshot& sample) {
 }
 
 void print_points(const snapshot& sample) {
-  const auto shift = point_in_zone({sample.origin, Vec3::sZero()}, first_chunk);
+  const auto shift = point_in_zone({sample.origin, {}}, first_chunk);
   const auto print = [&](const std::string_view label, const RVec3Arg display_position) {
     const auto zone = display_position - shift;
     const auto address = point_in_chunks(zone, sample.origin);
     const auto local = to_cabin(sample.hull, {{display_position}}).pose.position;
-    std::cout << "  " << label << " chunk (" << address.key[0] << ',' << address.key[1] << ',' << address.key[2]
-              << ") + (" << address.offset << ") | zone " << zone << " | cabin " << local << '\n';
+    const auto& offset = address.position;
+    std::cout << "  " << label << " chunk (" << address.key.x << ',' << address.key.y << ',' << address.key.z
+              << ") + (" << offset.x << ", " << offset.y << ", " << offset.z << ") | zone " << zone << " | cabin " << local
+              << '\n';
   };
   print("first chunk", point_in_zone({first_chunk, chunk_marker}, first_chunk));
   print("second chunk", point_in_zone({second_chunk, chunk_marker}, first_chunk));

@@ -1,17 +1,12 @@
 #include "lab.h"
 
-#include <Jolt/Core/Factory.h>
-#include <Jolt/Core/JobSystemSingleThreaded.h>
-#include <Jolt/Core/TempAllocator.h>
+#include <Jolt/Jolt.h>
 #include <Jolt/Geometry/ClosestPoint.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
-#include <Jolt/Physics/Body/BodyFilter.h>
 #include <Jolt/Physics/Character/CharacterVirtual.h>
+#include <Jolt/Physics/Body/BodyFilter.h>
 #include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/Collision/CastResult.h>
-#include <Jolt/Physics/Collision/BroadPhase/BroadPhaseLayerInterfaceTable.h>
-#include <Jolt/Physics/Collision/BroadPhase/ObjectVsBroadPhaseLayerFilterTable.h>
-#include <Jolt/Physics/Collision/ObjectLayerPairFilterTable.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
@@ -23,7 +18,10 @@
 #include <Jolt/Physics/Collision/CollisionDispatch.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 #include <Jolt/Physics/Ragdoll/Ragdoll.h>
-#include <Jolt/RegisterTypes.h>
+
+#include "devils_engine/kinesis/character.h"
+#include "devils_engine/kinesis/jolt/convert.h"
+#include "devils_engine/kinesis/world.h"
 
 #include <algorithm>
 #include <cfloat>
@@ -108,6 +106,10 @@ constexpr size_t piece_limit = 4096;
 constexpr JPH::ObjectLayer fixture_layer = 0;
 constexpr JPH::ObjectLayer cargo_layer = 1;
 constexpr JPH::ObjectLayer ragdoll_layer = 2;
+constexpr kinesis::layer world_layers[] = {{"fixture", 0}, {"cargo", 0}, {"ragdoll", 0}};
+constexpr kinesis::layer_pair world_collisions[] = {
+  {fixture_layer, cargo_layer}, {cargo_layer, cargo_layer}, {fixture_layer, ragdoll_layer},
+  {cargo_layer, ragdoll_layer}, {ragdoll_layer, ragdoll_layer}};
 using JPH::RVec3;
 
 constexpr std::array leak_rate{0.0f, .20f, .60f, 1.55f};
@@ -155,8 +157,7 @@ private:
 
 JPH::RefConst<JPH::Shape> capsule(const float height) {
   const float half_height = height / 2;
-  return new JPH::RotatedTranslatedShape(Vec3(0, half_height, 0), Quat::sIdentity(),
-    new JPH::CapsuleShape(half_height - actor_radius, actor_radius));
+  return kinesis::capsule_at_feet(actor_radius, half_height - actor_radius, half_height).get();
 }
 
 // Затягивание к устью со стороны, откуда вода уходит: направление и скорость потока в точке.
@@ -242,28 +243,12 @@ Vec3 jet::centre(const float along) const {
   return point;
 }
 
-runtime::runtime() {
-  if (JPH::Factory::sInstance) utils::error{}("PHY05: Jolt factory already exists");
-  JPH::RegisterDefaultAllocator();
-  JPH::Factory::sInstance = new JPH::Factory;
-  JPH::RegisterTypes();
-}
-
-runtime::~runtime() {
-  JPH::UnregisterTypes();
-  delete JPH::Factory::sInstance;
-  JPH::Factory::sInstance = nullptr;
-}
-
 struct lab::world {
   const boat_layout& layout;
-  JPH::BroadPhaseLayerInterfaceTable broad{3, 1};
-  JPH::ObjectLayerPairFilterTable pairs{3};
-  std::unique_ptr<JPH::ObjectVsBroadPhaseLayerFilterTable> layers;
-  JPH::PhysicsSystem physics;
+  kinesis::world space;
+  JPH::PhysicsSystem& physics = space.system();
   // Временная память шага Jolt растёт с числом тел: куски обшивки — сотни тел.
-  JPH::TempAllocatorImpl scratch{16 * 1024 * 1024};
-  JPH::JobSystemSingleThreaded jobs{JPH::cMaxPhysicsJobs};
+  kinesis::step_context stepping{16 * 1024 * 1024};
   std::vector<JPH::BodyID> fixed;
   std::vector<JPH::BodyID> shutters;
   std::vector<std::vector<JPH::BodyID>> aperture_bodies;
@@ -287,7 +272,7 @@ struct lab::world {
   int upright_hold = 0;
   std::vector<JPH::BodyID> panel_bodies;
   std::vector<panel_state> panels;
-  JPH::Ref<JPH::CharacterVirtual> actor;
+  kinesis::character actor;
   std::vector<float> water;
   std::vector<uint8_t> cracks;
   // Состояние ячеек обшивки — по 2 бита, четыре ячейки в байте.
@@ -312,7 +297,7 @@ struct lab::world {
   // Человек стоит (идёт, плывёт), лежит куклой или встаёт.
   enum class stance : uint8_t { upright, fallen, rising };
   stance mode = stance::upright;
-  JPH::Ref<JPH::RagdollSettings> recipe = make_ragdoll(ragdoll_layer);
+  JPH::Ref<JPH::RagdollSettings> recipe = kinesis::prototype_doll::recipe(ragdoll_layer).get();
   JPH::Ref<JPH::Ragdoll> doll;
   // Покой куклы: шаг последнего толчка, спокойные шаги подряд, прошлые скорости таза и груди.
   uint64_t last_impact = 0, next_try = 0;
@@ -365,8 +350,16 @@ struct lab::world {
   float desired_heading = 0;
   uint64_t tick = 0;
 
+  // Тела: неподвижная обстановка с запасом, куски обшивки и кожуха, листы настила, звенья куклы.
+  static kinesis::world_desc describe(const boat_layout& design) {
+    const size_t faces = design.casing ? design.casing->faces.size() : 0;
+    const auto bodies = 512 + design.plating.chunks + uint32_t((faces + casing_chunk - 1) / casing_chunk) +
+                        uint32_t(design.panels.size()) + uint32_t(limb_count);
+    return {"PHY05", world_layers, 1, world_collisions, {bodies, 0, 4096, 4096}};
+  }
+
   explicit world(const boat_layout& design)
-    : layout(design), shutters(layout.passages.size()), aperture_bodies(layout.patches.size()),
+    : layout(design), space(describe(design)), shutters(layout.passages.size()), aperture_bodies(layout.patches.size()),
       chunk_bodies(layout.plating.chunks),
       casing(layout.casing ? layout.casing->faces.size() : 0, 1),
       casing_bodies((casing.size() + casing_chunk - 1) / casing_chunk), panel_bodies(layout.panels.size()), panels(layout.panels.size(), panel_state::laid),
@@ -383,16 +376,6 @@ struct lab::world {
     relay_ok = working(device::relay);
     local_ok = working(device::local);
     head_ok = working(device::head);
-    broad.MapObjectToBroadPhaseLayer(fixture_layer, JPH::BroadPhaseLayer(0));
-    broad.MapObjectToBroadPhaseLayer(cargo_layer, JPH::BroadPhaseLayer(0));
-    broad.MapObjectToBroadPhaseLayer(ragdoll_layer, JPH::BroadPhaseLayer(0));
-    pairs.EnableCollision(fixture_layer, cargo_layer);
-    pairs.EnableCollision(cargo_layer, cargo_layer);
-    pairs.EnableCollision(fixture_layer, ragdoll_layer);
-    pairs.EnableCollision(cargo_layer, ragdoll_layer);
-    pairs.EnableCollision(ragdoll_layer, ragdoll_layer);
-    layers = std::make_unique<JPH::ObjectVsBroadPhaseLayerFilterTable>(broad, 1, pairs, 3);
-    physics.Init(512 + layout.plating.chunks + uint32_t(casing_bodies.size()) + uint32_t(layout.panels.size()) + uint32_t(limb_count), 0, 4096, 4096, broad, *layers, pairs);
     JPH::TriangleList triangles;
     const auto collide = [&](const shell_face& face) {
       for (const auto indices : {std::array{0, 1, 2}, std::array{0, 2, 3}}) {
@@ -470,13 +453,15 @@ struct lab::world {
       if (item_id.IsInvalid()) utils::error{}("PHY05: no body slot for the loose item");
       passing.skipped = item_id;
     }
-    JPH::CharacterVirtualSettings setting;
-    setting.mShape = standing;
-    setting.mCharacterPadding = .015f;
-    setting.mSupportingVolume = JPH::Plane(Vec3::sAxisY(), -actor_radius);
-    setting.mMaxStrength = 220.0f;
-    actor = new JPH::CharacterVirtual(&setting, RVec3(layout.spawn), Quat::sIdentity(), 0, &physics);
-    actor->RefreshContacts({}, {}, {}, {}, scratch);
+    kinesis::character_desc setting;
+    setting.name = "PHY05 crew";
+    setting.shape = standing.GetPtr();
+    setting.padding = .015f;
+    setting.support_height = actor_radius;
+    setting.max_strength = 220.0f;
+    setting.body_filter = &passing;
+    actor = kinesis::character(space, setting, kinesis::jolt::to_glm(RVec3(layout.spawn)),
+                               kinesis::jolt::to_glm(Quat::sIdentity()), stepping);
     // Кукла живёт всё время, а в мире — только пока человек лежит.
     doll = recipe->CreateRagdoll(1, 0, &physics);
     if (doll == nullptr || doll->GetBodyCount() != limb_count)
@@ -486,7 +471,7 @@ struct lab::world {
   ~world() {
     if (mode == stance::fallen) doll->RemoveFromPhysicsSystem();
     doll = nullptr;
-    actor = nullptr;
+    actor.reset();
     for (const auto body : fixed) {
       remove(body);
     }
@@ -1712,9 +1697,9 @@ struct lab::world {
       quiet = 0;
       actor->SetPosition(RVec3(position));
       actor->SetRotation(rotation);
-      actor->SetShape(shape, FLT_MAX, {}, {}, {}, {}, scratch);
+      actor.set_shape(stepping, shape, FLT_MAX);
       actor->SetLinearVelocity(Vec3::sZero());
-      actor->RefreshContacts({}, {}, {}, {}, scratch);
+      actor.refresh(stepping);
       swim = shape == swimming.GetPtr();
       low = shape == crouching.GetPtr();
       eye_offset += seen - raw_eye();
@@ -2008,9 +1993,7 @@ void lab::step(const controls& input) {
   if (in_room && w.water[size_t(place)] >= handling.open_sea_p / 100 * w.full(size_t(place))) settle = 0;
   w.eye_offset *= std::exp(-tick_seconds / w.eye_tau);
   const auto advance_physics = [&] {
-    const auto result = w.physics.Update(tick_seconds, 1, &w.scratch, &w.jobs);
-    if (result != JPH::EPhysicsUpdateError::None)
-      utils::error{}("PHY05: Jolt update flags {} at tick {}", uint32_t(result), w.tick);
+    w.space.step(w.stepping, tick_seconds, 1);
   };
   // Кукла: вода и удары двигают звенья; успокоившись, человек встаёт или всплывает пловцом.
   const auto lie = [&] {
@@ -2055,7 +2038,7 @@ void lab::step(const controls& input) {
     const auto seen = w.raw_eye();
     w.actor->SetPosition(position + RVec3(shift));
     w.actor->SetRotation(rotation);
-    if (w.actor->SetShape(shape, .041f, {}, {}, w.passing, {}, w.scratch)) {
+    if (w.actor.set_shape(w.stepping, shape, .041f)) {
       // Тело сменилось мгновенно, взгляд — нет: смещение глаза гаснет за несколько кадров.
       w.eye_offset += seen - w.raw_eye();
       return true;
@@ -2098,7 +2081,7 @@ void lab::step(const controls& input) {
     }
   } else if (!w.swim && input.crouch != w.low) {
     const auto seen = w.raw_eye();
-    if (w.actor->SetShape(input.crouch ? w.crouching.GetPtr() : w.standing.GetPtr(), .041f, {}, {}, w.passing, {}, w.scratch)) {
+    if (w.actor.set_shape(w.stepping, input.crouch ? w.crouching.GetPtr() : w.standing.GetPtr(), .041f)) {
       w.low = input.crouch;
       w.eye_offset += seen - w.raw_eye();
     }
@@ -2112,7 +2095,7 @@ void lab::step(const controls& input) {
     velocity.SetY(std::min(0.0f, velocity.GetY()));
   // Своя вертикальная скорость — прыжок и падение — хранится отдельно от того, что добавляет
   // вода: иначе снос копится от шага к шагу и держит человека у потолка.
-  const bool on_ground = w.actor->GetGroundState() == JPH::CharacterBase::EGroundState::OnGround;
+  const bool on_ground = w.actor.grounded();
   if (w.wet || ladder) {
     w.climb = 0;
   } else {
@@ -2139,7 +2122,6 @@ void lab::step(const controls& input) {
   }
   w.actor->SetLinearVelocity(total);
   w.push_bodies();
-  JPH::CharacterVirtual::ExtendedUpdateSettings step;
   // На подвижное тело (ящик) не зашагивают — его толкают, а забраться можно прыжком: шаг
   // выключен, пока ящик в пределах шага от капсулы.
   const bool pushing = [&] {
@@ -2150,10 +2132,11 @@ void lab::step(const controls& input) {
     return reach.Contains(feet + Vec3(0, .1f, 0)) || reach.Contains(feet + Vec3(0, step_up, 0));
   }();
   const bool walking_floor = !w.wet && !ladder && !w.swim && !pushing && w.mode == world::stance::upright;
-  step.mWalkStairsStepUp = walking_floor ? Vec3(0, w.low ? low_step_up : step_up, 0) : Vec3::sZero();
-  step.mStickToFloorStepDown = w.wet || ladder ? Vec3::sZero() : Vec3(0, -.18f, 0);
+  const float rise = walking_floor ? (w.low ? low_step_up : step_up) : 0;
+  const float stick = w.wet || ladder ? 0 : .18f;
   const auto before = Vec3(w.actor->GetPosition());
-  w.actor->ExtendedUpdate(tick_seconds, w.wet || ladder ? Vec3::sZero() : gravity, step, {}, {}, w.passing, {}, w.scratch);
+  w.actor.update(w.stepping, tick_seconds, kinesis::jolt::to_glm(w.wet || ladder ? Vec3::sZero() : gravity), rise,
+                 stick);
   // Упёрся головой — подъём кончился.
   if (w.climb > 0) w.climb = std::min(w.climb, std::max(0.0f, w.actor->GetLinearVelocity().GetY()));
   if (w.swim && moving) {
@@ -2469,7 +2452,7 @@ box lab::device_marker(const device which) const {
 }
 bool lab::crouched() const { return data->low; }
 bool lab::grounded() const {
-  return data->mode != world::stance::fallen && data->actor->GetGroundState() == JPH::CharacterBase::EGroundState::OnGround;
+  return data->mode != world::stance::fallen && data->actor.grounded();
 }
 bool lab::immersed() const { return data->wet; }
 bool lab::on_ladder() const { return data->mode != world::stance::fallen && data->ladder_under(); }

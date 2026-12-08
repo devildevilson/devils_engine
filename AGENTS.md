@@ -23,6 +23,7 @@
 - `aesthetics` — ECS; `act` — функции и intents; `mood` — FSM; `acumen` — GOAP;
   `resolve` — порядок массовых взаимодействий; `prefab` — construction рецепты.
 - `demiurg` — modules/resources и staged lifecycle; `simul` — host, broker, время и publication.
+- `kinesis` — физика поверх Jolt: runtime, миры, scratch/задания шага; предметная физика у consumer.
 - `flow` — animation sampling; `input` — устройства/события; `sound` — miniaudio;
   `painter` — rendering; `visage`/`bindings` — Lua/Nuklear UI и отдельно базовая Lua-среда.
 - `originator` — typed generation, tools, chains, fields; `network` — caller-driven bounded protocols.

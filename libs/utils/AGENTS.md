@@ -25,6 +25,11 @@
 - `simulation_time.h`, `timeline.h` — integer gameplay time; presentation/wall time не источник
   authoritative ticks. Шаги симуляции нумеруются с 1: `simulation_now() == 0` значит «ни одного
   шага ещё не было» (начальное состояние), и ни событие, ни действие не адресует тик 0. `prng.h`/`shared.h` — единые hash/random primitives.
+- `chunk_address.h` — адрес большого мира: ключ чанка (int64×3) плюс метры внутри (double).
+  `rebase` округляет ВНИЗ (не усечение к нулю), `chunk_offset` считает разность в целых ключах.
+  Один адрес на генерацию (`originator::chunk_key` — псевдоним), поток чанков (`gn03::local_frame`),
+  физику (`kinesis::world::local/address`). Хеш ключа менять нельзя без проверки потребителей:
+  от него зависит порядок обхода `unordered_map` по ключам (в `submarine_coop` — порядок тел).
 - `world_surface.h` — прямоугольник в мире (`top_left + across*u + down*v`) и луч → uv с лица. Его
   берут и модель (выбор поста), и `visage` (окно на той же поверхности); UI в utils не тянуть.
 - `shared.h` — общий для C++ и GLSL заголовок: `world_ui_transform` и `world_ui_clip_position` считают

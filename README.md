@@ -32,6 +32,8 @@ Gameplay / simulation:
 - `mood` - маленькая FSM-система.
 - `aesthetics` - ECS и снапшоты мира.
 - `simul` - базовый update-loop для крупных симуляций.
+- [`kinesis`](libs/kinesis/README.md) — физика поверх Jolt: владелец Jolt на процесс, миры
+  с таблицей слоёв, scratch и задания шага через общий пул движка.
 - `flow` - первый слой 2D/2.5D/UV presentation-анимаций.
 - `catalogue` - utility-слой для трассировки, dry-run, timing и статистики
   вокруг вызовов функций.

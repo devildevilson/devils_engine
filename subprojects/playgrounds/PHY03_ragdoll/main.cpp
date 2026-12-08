@@ -22,7 +22,7 @@ int main(const int argc, const char* const* argv) {
   if (const auto exit = playground::parse_cli(app, argc, argv)) return *exit;
 
   try {
-    phy03::jolt_runtime runtime;
+    kinesis::runtime runtime;
     if (verify) {
       phy03::verify();
     } else {

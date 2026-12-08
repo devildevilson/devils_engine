@@ -1,22 +1,18 @@
 #include <Jolt/Jolt.h>
 
-#include <Jolt/Core/Factory.h>
-#include <Jolt/Core/JobSystemThreadPool.h>
-#include <Jolt/Core/TempAllocator.h>
 #include <Jolt/Math/Trigonometry.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
-#include <Jolt/Physics/Collision/BroadPhase/BroadPhaseLayerInterfaceTable.h>
-#include <Jolt/Physics/Collision/BroadPhase/ObjectVsBroadPhaseLayerFilterTable.h>
 #include <Jolt/Physics/Collision/CastResult.h>
 #include <Jolt/Physics/Collision/CollidePointResult.h>
 #include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
-#include <Jolt/Physics/Collision/ObjectLayerPairFilterTable.h>
 #include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
 #include <Jolt/Physics/PhysicsSystem.h>
-#include <Jolt/RegisterTypes.h>
 
+#include "devils_engine/kinesis/runtime.h"
+#include "devils_engine/kinesis/world.h"
+#include "devils_engine/thread/atomic_pool.h"
 #include "devils_engine/utils/deterministic_math.h"
 #include "devils_engine/utils/deterministic_sort.h"
 
@@ -26,7 +22,6 @@
 #include <bit>
 #include <charconv>
 #include <cmath>
-#include <cstdarg>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -49,69 +44,15 @@ constexpr JPH::ObjectLayer moving_body = 1;
 constexpr JPH::uint count = 2;
 }
 
+constexpr devils_engine::kinesis::layer world_layers[] = {{"static", 0}, {"moving", 1}};
+constexpr devils_engine::kinesis::layer_pair world_collisions[] = {
+    {layers::static_body, layers::moving_body}, {layers::moving_body, layers::moving_body}};
+
 namespace broad_phase_layers {
 constexpr JPH::BroadPhaseLayer static_body{0};
 constexpr JPH::BroadPhaseLayer moving_body{1};
 constexpr JPH::uint count = 2;
 }
-
-void trace(const char* format, ...) {
-  std::va_list args;
-  va_start(args, format);
-  std::vfprintf(stderr, format, args);
-  va_end(args);
-  std::fputc('\n', stderr);
-}
-
-#ifdef JPH_ENABLE_ASSERTS
-bool assertion_failed(
-    const char* expression,
-    const char* message,
-    const char* file,
-    JPH::uint line) {
-  std::fprintf(
-      stderr,
-      "%s:%u: Jolt assertion `%s`: %s\n",
-      file,
-      line,
-      expression,
-      message == nullptr ? "" : message);
-  return true;
-}
-#endif
-
-// Jolt's allocator hooks, Factory and type registry are process-wide. An engine
-// integration needs one owner above all physics worlds, rather than repeating
-// HelloWorld initialization in each scene.
-class jolt_runtime final {
-public:
-  jolt_runtime() {
-    JPH::RegisterDefaultAllocator();
-    JPH::Trace = trace;
-#ifdef JPH_ENABLE_ASSERTS
-    JPH::AssertFailed = assertion_failed;
-#endif
-    if (JPH::Factory::sInstance != nullptr) {
-      std::fputs("PHY01: a Jolt factory already exists\n", stderr);
-      std::abort();
-    }
-    JPH::Factory::sInstance = new JPH::Factory();
-    JPH::RegisterTypes();
-  }
-
-  ~jolt_runtime() {
-    JPH::UnregisterTypes();
-    delete JPH::Factory::sInstance;
-    JPH::Factory::sInstance = nullptr;
-    JPH::Trace = nullptr;
-#ifdef JPH_ENABLE_ASSERTS
-    JPH::AssertFailed = nullptr;
-#endif
-  }
-
-  jolt_runtime(const jolt_runtime&) = delete;
-  jolt_runtime& operator=(const jolt_runtime&) = delete;
-};
 
 struct body_handle {
   uint32_t value = 0;
@@ -366,8 +307,8 @@ struct ray_hit {
 
 // This is deliberately a playground-local seam. It hides Jolt body IDs from
 // callers, owns every object whose address PhysicsSystem retains and makes the
-// fixed-step/job-system boundary explicit. It is evidence for a future
-// libs/physics API, not that API guessed in advance.
+// fixed-step/job-system boundary explicit. The world, layer tables, scratch and
+// jobs come from libs/kinesis; the handle and shape catalog seam is still local.
 class physics_world final {
 public:
   enum class mode { queries_only, simulation };
@@ -382,45 +323,28 @@ public:
       const shape_catalog& shapes,
       const uint32_t max_bodies,
       const mode world_mode,
+      devils_engine::thread::atomic_pool* pool,
       const uint32_t worker_threads)
       : shapes_(shapes),
-        pair_filter_(layers::count),
-        broad_phase_(layers::count, broad_phase_layers::count),
-        contacts_(std::max<JPH::uint>(1024, max_bodies * 4)) {
-    pair_filter_.EnableCollision(layers::static_body, layers::moving_body);
-    pair_filter_.EnableCollision(layers::moving_body, layers::moving_body);
-    broad_phase_.MapObjectToBroadPhaseLayer(
-        layers::static_body, broad_phase_layers::static_body);
-    broad_phase_.MapObjectToBroadPhaseLayer(
-        layers::moving_body, broad_phase_layers::moving_body);
-    // This table snapshots both source tables in its constructor. Constructing
-    // it before the mappings above silently disables all broadphase pairs.
-    object_vs_broad_phase_ = std::make_unique<JPH::ObjectVsBroadPhaseLayerFilterTable>(
-        broad_phase_, broad_phase_layers::count, pair_filter_, layers::count);
-
+        contacts_(std::max<JPH::uint>(1024, max_bodies * 4)),
+        space_(describe(max_bodies)) {
     if (world_mode == mode::simulation) {
-      temp_allocator_ = std::make_unique<JPH::TempAllocatorImpl>(8 * 1024 * 1024);
-      job_system_ = std::make_unique<JPH::JobSystemThreadPool>();
-      job_system_->SetThreadInitFunction([this](int) {
-        worker_starts_.fetch_add(1, std::memory_order_relaxed);
-      });
-      job_system_->Init(
-          JPH::cMaxPhysicsJobs,
-          JPH::cMaxPhysicsBarriers,
-          static_cast<int>(worker_threads));
+      constexpr size_t scratch_bytes = 8 * 1024 * 1024;
+      if (worker_threads == 0) {
+        stepping_ = std::make_unique<devils_engine::kinesis::step_context>(scratch_bytes);
+      } else {
+        if (pool == nullptr) std::abort();
+        stepping_ = std::make_unique<devils_engine::kinesis::step_context>(scratch_bytes, *pool, worker_threads);
+      }
     }
+    system_.SetContactListener(&contacts_);
+  }
 
+  static devils_engine::kinesis::world_desc describe(const uint32_t max_bodies) {
     const JPH::uint max_pairs = std::max<JPH::uint>(1024, max_bodies * 8);
     const JPH::uint max_contacts = std::max<JPH::uint>(1024, max_bodies * 4);
-    system_.Init(
-        max_bodies,
-        0,
-        max_pairs,
-        max_contacts,
-        broad_phase_,
-        *object_vs_broad_phase_,
-        pair_filter_);
-    system_.SetContactListener(&contacts_);
+    return {"PHY01", world_layers, broad_phase_layers::count, world_collisions,
+            {max_bodies, 0, max_pairs, max_contacts}};
   }
 
   ~physics_world() {
@@ -551,17 +475,12 @@ public:
   void optimize() { system_.OptimizeBroadPhase(); }
 
   std::vector<contact_event> step(float delta_time) {
-    if (temp_allocator_ == nullptr || job_system_ == nullptr) {
+    if (stepping_ == nullptr) {
       std::fputs("PHY01: a queries-only world cannot be stepped\n", stderr);
       std::abort();
     }
     constexpr int collision_steps = 1;
-    const JPH::EPhysicsUpdateError error =
-        system_.Update(delta_time, collision_steps, temp_allocator_.get(), job_system_.get());
-    if (error != JPH::EPhysicsUpdateError::None) {
-      std::fprintf(stderr, "PHY01: PhysicsSystem::Update error 0x%x\n", unsigned(error));
-      std::abort();
-    }
+    space_.step(*stepping_, delta_time, collision_steps);
     return contacts_.drain(world_token_);
   }
 
@@ -624,8 +543,9 @@ public:
     return bytes;
   }
 
-  uint32_t worker_starts() const noexcept {
-    return worker_starts_.load(std::memory_order_relaxed);
+  // Jolt jobs that went through the shared ready queue: zero means the pool never took part.
+  size_t shared_queue_peak() const noexcept {
+    return stepping_ ? stepping_->queue_peak() : 0;
   }
 
   uint64_t unresolved_removed_contacts() const noexcept {
@@ -687,14 +607,10 @@ private:
   }
 
   const shape_catalog& shapes_;
-  JPH::ObjectLayerPairFilterTable pair_filter_;
-  JPH::BroadPhaseLayerInterfaceTable broad_phase_;
-  std::unique_ptr<JPH::ObjectVsBroadPhaseLayerFilterTable> object_vs_broad_phase_;
   contact_collector contacts_;
-  JPH::PhysicsSystem system_;
-  std::atomic<uint32_t> worker_starts_{0};
-  std::unique_ptr<JPH::TempAllocatorImpl> temp_allocator_;
-  std::unique_ptr<JPH::JobSystemThreadPool> job_system_;
+  devils_engine::kinesis::world space_;
+  JPH::PhysicsSystem& system_ = space_.system();
+  std::unique_ptr<devils_engine::kinesis::step_context> stepping_;
   std::vector<body_slot> body_slots_;
   std::vector<uint32_t> free_slots_;
   std::vector<pending_body> pending_;
@@ -792,7 +708,7 @@ struct run_result {
   std::vector<std::byte> state;
   std::vector<std::byte> contact_stream;
   ray_hit ray;
-  uint32_t workers_started = 0;
+  size_t shared_queue_peak = 0;
   uint64_t contacts_added = 0;
   size_t published = 0;
 };
@@ -817,10 +733,13 @@ run_result run_scene(
     const options& opts,
     const fixture_shapes& shapes,
     uint32_t worker_threads) {
+  std::unique_ptr<devils_engine::thread::atomic_pool> pool;
+  if (worker_threads != 0) pool = std::make_unique<devils_engine::thread::atomic_pool>(worker_threads);
   physics_world world(
       shapes.catalog,
       opts.bodies + 8,
       physics_world::mode::simulation,
+      pool.get(),
       worker_threads);
   world.queue_body(shapes.floor, JPH::RVec3(0.0f, -1.0f, 0.0f), JPH::EMotionType::Static);
 
@@ -856,7 +775,7 @@ run_result run_scene(
   }
   result.ray = world.cast_ray(JPH::RVec3(0.0f, 20.0f, 0.0f), JPH::Vec3(0.0f, -40.0f, 0.0f));
   result.state = world.snapshot();
-  result.workers_started = world.worker_starts();
+  result.shared_queue_peak = world.shared_queue_peak();
   result.published = publication.count;
   if (world.unresolved_removed_contacts() != 0 || world.contact_overflow() != 0) std::abort();
   return result;
@@ -869,7 +788,7 @@ struct query_probe {
 };
 
 query_probe probe_query_only(const fixture_shapes& shapes) {
-  physics_world world(shapes.catalog, 8, physics_world::mode::queries_only, 0);
+  physics_world world(shapes.catalog, 8, physics_world::mode::queries_only, nullptr, 0);
   world.queue_body(
       shapes.query_box, JPH::RVec3(0.0f, 0.0f, 0.0f), JPH::EMotionType::Static);
   const ray_hit before =
@@ -894,7 +813,7 @@ struct lifecycle_probe {
 };
 
 lifecycle_probe probe_lifecycle(const fixture_shapes& shapes) {
-  physics_world world(shapes.catalog, 2, physics_world::mode::queries_only, 0);
+  physics_world world(shapes.catalog, 2, physics_world::mode::queries_only, nullptr, 0);
   const body_handle first = world.queue_body(
       shapes.query_box, JPH::RVec3(-4.0f, 0.0f, 0.0f), JPH::EMotionType::Static);
   world.queue_body(
@@ -936,7 +855,7 @@ struct removed_contact_probe {
 };
 
 removed_contact_probe probe_removed_contact(const fixture_shapes& shapes) {
-  physics_world world(shapes.catalog, 4, physics_world::mode::simulation, 0);
+  physics_world world(shapes.catalog, 4, physics_world::mode::simulation, nullptr, 0);
   const body_handle floor = world.queue_body(
       shapes.floor, JPH::RVec3(0.0f, -1.0f, 0.0f), JPH::EMotionType::Static);
   const body_handle falling = world.queue_body(
@@ -993,7 +912,7 @@ math_probe probe_math() {
 
 int main(int argc, const char** argv) {
   const options opts = parse_options(argc, argv);
-  jolt_runtime runtime;
+  devils_engine::kinesis::runtime runtime;
   const fixture_shapes shapes;
 
   const math_probe math = probe_math();
@@ -1012,7 +931,7 @@ int main(int argc, const char** argv) {
             << "  scene.steps=" << opts.steps
             << " bodies=" << opts.bodies
             << " workers=" << opts.threads
-            << " workers_started=" << threaded.workers_started << '\n'
+            << " shared_queue_peak=" << threaded.shared_queue_peak << '\n'
             << "  scene.state_hash=0x" << std::hex << hash_bytes(threaded.state) << std::dec
             << " contacts_added=" << threaded.contacts_added
             << " batch_published=" << threaded.published << '\n'
@@ -1039,7 +958,7 @@ int main(int argc, const char** argv) {
 
   if (!threaded.ray.body || threaded.contacts_added == 0
       || threaded.published != size_t(opts.bodies) + 1
-      || threaded.workers_started != opts.threads || !math.matches_jolt
+      || (opts.threads != 0 && threaded.shared_queue_peak == 0) || !math.matches_jolt
       || !queries.invisible_before_commit || !queries.visible_after_commit
       || queries.overlap_count != 1 || !lifecycle.failed_batch_invisible
       || !lifecycle.retry_published || !lifecycle.slot_reused_with_new_generation

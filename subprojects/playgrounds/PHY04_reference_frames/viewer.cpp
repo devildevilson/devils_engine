@@ -60,7 +60,7 @@ struct scene_mesh {
         now.fixtures[i].shape.color, i < 2);
     for (size_t i = 0; i < parts.size(); ++i)
       append(vertices, parts[i], phy03::interpolate(old.parts[i], now.parts[i], alpha), phy03::ragdoll_geometry()[i].color);
-    const auto column = point_in_zone({now.pelvis_address.key, Vec3(chunk_size * .5f, 1.25f, chunk_size * .5f)}, first_chunk);
+    const auto column = point_in_zone({now.pelvis_address.key, glm::dvec3(chunk_size * .5f, 1.25f, chunk_size * .5f)}, first_chunk);
     append(vertices, chunk_column, {column}, 0xf377dd);
     const auto solid_count = uint32_t(vertices.size());
 
@@ -158,8 +158,8 @@ struct cabin_scene {
   std::string title(const bool paused, const bool follow) const {
     const auto& state = sim.current();
     return std::format("PHY04 | {} #{}{} | origin {} | {} view | chunk X {} + {:.2f} | zone X {:.2f} | deck X {:.2f}",
-      phase_name(state.stage), state.tick, paused ? " [paused]" : "", state.origin[0], follow ? "deck" : "world",
-      state.pelvis_address.key[0], state.pelvis_address.offset.GetX(), state.pelvis_zone.pose.position.GetX(),
+      phase_name(state.stage), state.tick, paused ? " [paused]" : "", state.origin.x, follow ? "deck" : "world",
+      state.pelvis_address.key.x, state.pelvis_address.position.x, state.pelvis_zone.pose.position.GetX(),
       state.pelvis_cabin.pose.position.GetX());
   }
 
@@ -189,7 +189,7 @@ struct zone_scene {
     const auto& state = sim.current();
     return std::format("PHY04 zones | {} #{}{} | {} view | players in {} and {} | merge {} | cargo hit {} | player hit {}",
       state.merged_tick != 0 ? "common" : "separate", state.tick, paused ? " [paused]" : "",
-      follow ? "follow" : "world", state.actors[0].address.key[0], state.actors[2].address.key[0],
+      follow ? "follow" : "world", state.actors[0].address.key.x, state.actors[2].address.key.x,
       state.merged_tick, state.cargo_contact_tick, state.player_contact_tick);
   }
 
@@ -198,7 +198,7 @@ struct zone_scene {
     const auto& old = sim.previous();
     vertices.clear();
     for (const auto& cell : now.floors) {
-      const auto offset = float(cell.chunk_x - first_chunk[0]) * chunk_size;
+      const auto offset = float(cell.chunk_x - first_chunk.x) * chunk_size;
       constexpr std::array<uint32_t, 5> floor_colors{0, 0x46617b, 0x765545, 0x686574, 0x4f7569};
       append(vertices, floor, {RVec3(offset + 8, -.20f, 8)}, floor_colors[cell.owners], true);
     }
@@ -209,14 +209,14 @@ struct zone_scene {
       poses[i] = phy03::interpolate(old.actors[i].motion.pose, actor.motion.pose, alpha);
       append(vertices, actor.player ? player : cargo, poses[i], colors[i]);
       if (actor.player && (i == 0 || actor.address.key != now.actors[0].address.key)) {
-        const auto center = point_in_zone({actor.address.key, Vec3(8, 1.25f, 8)}, first_chunk);
+        const auto center = point_in_zone({actor.address.key, glm::dvec3(8, 1.25f, 8)}, first_chunk);
         const bool shared = now.actors[0].address.key == now.actors[2].address.key;
         append(vertices, column, {center}, shared ? 0xc3f587 : colors[i]);
       }
     }
     const auto solid_count = uint32_t(vertices.size());
     for (const auto& cell : now.floors) {
-      const auto x = float(cell.chunk_x - first_chunk[0]) * chunk_size;
+      const auto x = float(cell.chunk_x - first_chunk.x) * chunk_size;
       segment(vertices, Vec3(x, .025f, 0), Vec3(x, .025f, chunk_size), 0xaeb2aa);
     }
     for (size_t i = 0; i < now.active_zones.size(); ++i) {
@@ -224,7 +224,7 @@ struct zone_scene {
       const auto origin = point_in_zone({now.origins[i], chunk_marker}, first_chunk);
       axes(vertices, {origin}, 2.2f);
     }
-    constexpr float middle = float(right_start_chunk_x - first_chunk[0]) * chunk_size * .5f + 8;
+    constexpr float middle = float(right_start_chunk_x - first_chunk.x) * chunk_size * .5f + 8;
     glm::vec3 target(middle, 0, 8);
     glm::vec3 offset(0, 65, 88);
     if (follow) {
@@ -300,7 +300,7 @@ int main(const int argc, const char* const* argv) {
   if (const auto result = playground::parse_cli(app, argc, argv)) return *result;
 
   try {
-    const phy03::jolt_runtime runtime;
+    const kinesis::runtime runtime;
     if (options.zones) phy04::run_viewer<phy04::zone_scene>(options);
     else phy04::run_viewer<phy04::cabin_scene>(options);
     return 0;

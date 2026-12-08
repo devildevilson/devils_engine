@@ -83,7 +83,7 @@ private:
 
 class sailing_fixture {
 public:
-  sailing_fixture(const jolt_runtime& physics, gn09_next::runtime& world, const launch_site& start, const bool delay = false)
+  sailing_fixture(const devils_engine::kinesis::runtime& physics, gn09_next::runtime& world, const launch_site& start, const bool delay = false)
     : boat(physics, world, seed, start, {start.position.key, 2, 2}), collision_(boat, start, delay) {
     boat.tick({});
     if (!boat.stats().launched) error{}("seed {}: unable to launch with the initial collision window", seed);
@@ -104,7 +104,7 @@ private:
   ready_collision collision_;
 };
 
-void verify_streaming_and_seam(const jolt_runtime& physics, gn09_next::runtime& world, const launch_site& start) {
+void verify_streaming_and_seam(const devils_engine::kinesis::runtime& physics, gn09_next::runtime& world, const launch_site& start) {
   sailing_fixture sail(physics, world, start, true);
   for (int i = 0; i < 720; ++i) sail.step({1.0f});
   const auto stopped = sail.position();
@@ -168,7 +168,7 @@ void verify_turning_frame() {
 int main() {
   using namespace submarine_coop;
   gn09_next::runtime world;
-  const jolt_runtime physics;
+  const devils_engine::kinesis::runtime physics;
   const auto start = starting_site(world, seed);
   verify_streaming_and_seam(physics, world, start);
   verify_turning_frame();

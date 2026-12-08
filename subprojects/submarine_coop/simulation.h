@@ -14,7 +14,7 @@
 #include "helm.h"
 #include "fixture.h"
 #include "frame.h"
-#include "jolt_runtime.h"
+#include "devils_engine/kinesis/runtime.h"
 
 namespace gn09_next { class runtime; }
 
@@ -63,7 +63,7 @@ launch_site starting_site(gn09_next::runtime& world, uint64_t seed);
 
 class simulation {
 public:
-  simulation(const jolt_runtime&, gn09_next::runtime& world, uint64_t seed, const launch_site& start,
+  simulation(const devils_engine::kinesis::runtime&, gn09_next::runtime& world, uint64_t seed, const launch_site& start,
              chunks::chunk_window window);
   ~simulation();
 

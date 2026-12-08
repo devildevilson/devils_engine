@@ -22,7 +22,7 @@ int main(const int argc, const char* const* argv) {
   if (const auto result = playground::parse_cli(app, argc, argv)) return *result;
 
   try {
-    const phy03::jolt_runtime runtime;
+    const kinesis::runtime runtime;
     if (verify) {
       if (zones) phy04::verify_zones();
       else phy04::verify();

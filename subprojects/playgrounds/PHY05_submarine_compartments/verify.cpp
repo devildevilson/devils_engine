@@ -1631,7 +1631,7 @@ int main(const int argc, const char* const* argv) {
   const auto sail = parse_layout(read_layout_source(argv[5]), argv[5]);
   const auto towered_source = read_layout_source(argv[6]);
   const auto towered = parse_layout(towered_source, argv[6]);
-  const runtime jolt;
+  const devils_engine::kinesis::runtime jolt;
   geometry(design);
   flood_and_power(design);
   lock_cycles(design);

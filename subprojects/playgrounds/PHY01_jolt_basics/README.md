@@ -86,10 +86,12 @@ kinematic target входят в command stream, и когда результа�
 batch removal и политика 32-bit generation wrap; текущий handle гарантирует отказ старого поколения,
 но после полного оборота счётчика прежнее значение математически повторится.
 
-Площадка использует `JPH::JobSystemThreadPool`. Отдельный адаптер к `thread::atomic_pool` с
-`JobSystemWithBarrier` проверен в PHY02 вместе с зависимостями jobs, заполнением очереди и
-добавлением задач в действующий барьер. Штатная очередь Jolt служит базой, общий пул выбирается
-по измерениям у потребителя. [PHY02](../PHY02_bounded_physics/README.md)
+С 2026-12-08 владелец Jolt, мир, scratch и задания берутся из [`libs/kinesis`](../../../libs/kinesis/README.md);
+handle и каталог форм остаются у площадки. Задания идут через общий `thread::atomic_pool`
+(`kinesis::shared_jobs`, проверен в PHY02): `--threads` — число насосов, вызывающий поток тоже
+исполняет задания. Вместо `workers_started` отчёт печатает `shared_queue_peak`: при `--threads` > 0
+нулевой пик значит, что пул в шаге не участвовал, и это отказ проверки.
+[PHY02](../PHY02_bounded_physics/README.md)
 
 Abseil остаётся vendored dependency protobuf. `absl::InlinedVector` реален, но один контейнер не
 оправдывает второй публичный vocabulary type рядом с `std::vector` и GTL; flat hash/btree containers

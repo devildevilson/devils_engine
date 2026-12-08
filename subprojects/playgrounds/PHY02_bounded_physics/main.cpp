@@ -1,5 +1,6 @@
 #include "world.h"
 
+#include <Jolt/Jolt.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
 #include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
@@ -56,7 +57,7 @@ void publish(world& physics) {
 
 step_result advance(world& physics, uint32_t tick) {
   const auto result = physics.step();
-  if (result.solver != JPH::EPhysicsUpdateError::None) {
+  if (result.solver != kinesis::step_error::none) {
     utils::error{}("PHY02 solver at tick {}: Update flags {}, limits {} body pairs / {} contact constraints",
                    tick, uint32_t(result.solver), physics.capacity().solver_pairs, physics.capacity().solver_contacts);
   }
@@ -567,7 +568,7 @@ void verify_overflows(const shapes& cooked) {
   publish(physics);
   const expect_solver_limit expected;
   const auto step = physics.step();
-  if (step.solver == JPH::EPhysicsUpdateError::None || !physics.contacts().empty()) {
+  if (step.solver == kinesis::step_error::none || !physics.contacts().empty()) {
     utils::error{}("PHY02 solver overflow: expected failure flags and no publication, got flags {} and {} events",
                    uint32_t(step.solver), physics.contacts().size());
   }
@@ -619,7 +620,7 @@ void verify_pair_storage() {
 void verify_adapter() {
   constexpr uint32_t capacity = 64;
   thread::atomic_pool pool(3);
-  shared_jobs jobs(pool, 2, capacity, 1);
+  kinesis::shared_jobs jobs(pool, 2, capacity, 1);
   auto* barrier = jobs.CreateBarrier();
   std::atomic<uint32_t> done{0};
   std::atomic<uint32_t> background{0};
@@ -639,6 +640,7 @@ void verify_adapter() {
   jobs.WaitForJobs(barrier);
   jobs.DestroyBarrier(barrier);
   jobs.finish();
+  pool.wait(); // finish ждёт только свои насосы; фоновую работу пула ждём отдельно.
   if (done != capacity || background != 1) {
     utils::error{}("PHY02 jobs saturation: completed {}/{} Jolt jobs and {}/1 background jobs",
                    done.load(std::memory_order_relaxed), capacity, background.load(std::memory_order_relaxed));

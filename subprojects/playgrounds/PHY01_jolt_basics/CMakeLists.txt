@@ -4,7 +4,7 @@ project(PHY01_jolt_basics VERSION 0.1.0 LANGUAGES CXX)
 
 add_executable(PHY01_jolt_basics main.cpp)
 target_link_libraries(PHY01_jolt_basics PRIVATE
-  Jolt::Jolt
+  devils_engine::kinesis Jolt::Jolt
   devils_engine::utils
   devils_engine::options)
 

@@ -66,7 +66,7 @@ interior::cabin_motion cabin_sample(const hull_state& before, const hull_state& 
   };
 }
 
-voyage::voyage(const jolt_runtime& physics, gn09_next::runtime& world, const interior::cabin_sources& sources, const uint64_t seed,
+voyage::voyage(const devils_engine::kinesis::runtime& physics, gn09_next::runtime& world, const interior::cabin_sources& sources, const uint64_t seed,
                const launch_site& start, const chunks::chunk_window window, std::optional<outpost_dock> dock)
     : boat(physics, world, seed, start, window), room(physics, cabin_sample(boat.hull(), boat.hull()), cargo_friction),
       desk(sources.scripted()),

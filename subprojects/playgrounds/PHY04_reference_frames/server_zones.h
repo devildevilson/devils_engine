@@ -13,7 +13,7 @@ constexpr uint32_t zone_step_budget = 570;
 constexpr float player_radius = .30f;
 constexpr float player_half_cylinder = .55f;
 constexpr float cargo_radius = .45f;
-constexpr int64_t right_start_chunk_x = first_chunk[0] + 8;
+constexpr int64_t right_start_chunk_x = first_chunk.x + 8;
 
 struct zone_actor_snapshot {
   aesthetics::entityid_t entity = aesthetics::invalid_entityid;

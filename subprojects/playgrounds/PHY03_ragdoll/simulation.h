@@ -9,6 +9,8 @@
 #include <Jolt/Jolt.h>
 
 #include "devils_engine/aesthetics/common.h"
+#include "devils_engine/kinesis/prototype_doll.h"
+#include "devils_engine/kinesis/runtime.h"
 
 namespace devils_engine::phy03 {
 
@@ -25,12 +27,9 @@ constexpr float push_speed(const uint32_t tenths) noexcept { return float(tenths
 enum class movement_mode { walking, staggering, falling, recovering };
 enum class brake_test { none, weak, strong };
 enum class camera_mode { level, head, overview };
-enum class part : size_t {
-  pelvis, chest, head, left_arm, left_forearm, right_arm, right_forearm,
-  left_thigh, left_shin, right_thigh, right_shin, count
-};
-
-constexpr size_t part_count = size_t(part::count);
+// Части куклы — прототипной куклы kinesis.
+using part = kinesis::prototype_doll::part;
+constexpr size_t part_count = kinesis::prototype_doll::part_count;
 
 struct intent {
   float forward = 0;
@@ -112,13 +111,6 @@ struct camera_pose {
   JPH::RVec3 position;
   JPH::Quat rotation;
   bool clipped = false;
-};
-
-struct jolt_runtime {
-  jolt_runtime();
-  ~jolt_runtime();
-  jolt_runtime(const jolt_runtime&) = delete;
-  jolt_runtime& operator=(const jolt_runtime&) = delete;
 };
 
 // One world on the calling thread. Presentation reads the last two fixed-tick snapshots.

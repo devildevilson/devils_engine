@@ -4,6 +4,8 @@
 #include <Jolt/Math/Quat.h>
 #include <Jolt/Math/Vec3.h>
 
+#include "devils_engine/kinesis/runtime.h"
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -455,13 +457,6 @@ struct hull_leak {
   float area, low, high;
   Vec3 centre, normal;
   float flow = 0;  // положительный — в сторону `inner`
-};
-
-struct runtime {
-  runtime();
-  ~runtime();
-  runtime(const runtime&) = delete;
-  runtime& operator=(const runtime&) = delete;
 };
 
 class lab {

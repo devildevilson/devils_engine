@@ -11,6 +11,8 @@
 #include <string_view>
 #include <vector>
 
+#include "devils_engine/utils/chunk_address.h"
+
 #include "buffer.h"
 #include "tools.h"
 
@@ -43,15 +45,9 @@ class atomic_pool;
 
 namespace originator {
 
-// Ключ чанка. Три координаты покрывают и плоскую сетку (x, y), и объём (x, y, z), и кубосферу
-// (грань, i, j).
-struct chunk_key {
-  int64_t x = 0;
-  int64_t y = 0;
-  int64_t z = 0;
-
-  bool operator==(const chunk_key& other) const noexcept = default;
-};
+// Ключ чанка — общий ключ движка (utils/chunk_address.h): плоская сетка (x, y), объём (x, y, z)
+// или кубосфера (грань, i, j).
+using chunk_key = utils::chunk_key;
 
 // Объявление буфера из конфига.
 struct buffer_description {

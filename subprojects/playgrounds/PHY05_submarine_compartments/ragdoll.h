@@ -1,27 +1,20 @@
 #pragma once
 
 #include <Jolt/Jolt.h>
-#include <Jolt/Core/Reference.h>
-#include <Jolt/Physics/Collision/ObjectLayer.h>
 
 #include <array>
 #include <cstddef>
 
-namespace JPH {
-class RagdollSettings;
-}
+#include "devils_engine/kinesis/prototype_doll.h"
 
 namespace devils_engine::phy05 {
 
-// Кукла — копия рецепта PHY03: 11 тел, 10 суставов, 70 кг. Общим механизмом станет, когда
-// граница проверится на обоих потребителях.
-enum class limb : size_t {
-  pelvis, chest, head, left_arm, left_forearm, right_arm, right_forearm,
-  left_thigh, left_shin, right_thigh, right_shin, count
-};
-inline constexpr size_t limb_count = size_t(limb::count);
+// Кукла — прототипная кукла kinesis: 11 тел, 10 суставов, 70 кг. Своё у PHY05 — только
+// плотности звеньев для воды.
+using limb = kinesis::prototype_doll::part;
+inline constexpr size_t limb_count = kinesis::prototype_doll::part_count;
+using limb_form = kinesis::prototype_doll::form;
 
-enum class limb_form { box, sphere, capsule };
 struct limb_shape {
   limb_form form;
   // Половины сторон коробки или (радиус, половина цилиндра, радиус).
@@ -39,6 +32,5 @@ struct limb_pose {
 const std::array<limb_shape, limb_count>& limb_shapes();
 // Стоячая поза: стопы в `feet`, лицо по +X, повёрнутое на `yaw` вокруг вертикали.
 std::array<limb_pose, limb_count> standing_pose(JPH::Vec3 feet, float yaw);
-JPH::Ref<JPH::RagdollSettings> make_ragdoll(JPH::ObjectLayer layer);
 
 }

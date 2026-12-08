@@ -1,10 +1,7 @@
-add_library(submarine_coop_jolt STATIC jolt_runtime.cpp)
-target_link_libraries(submarine_coop_jolt PRIVATE Jolt::Jolt devils_engine::options devils_engine::utils)
-
 add_library(submarine_coop_simulation STATIC simulation.cpp)
 # simulation.h exposes the chunk streamer's types (devils_engine/playground/chunk_streaming.h).
-target_link_libraries(submarine_coop_simulation PUBLIC gn09_world devils_engine::playground_streaming glm::glm submarine_coop_jolt
-  PRIVATE Jolt::Jolt devils_engine::options devils_engine::utils)
+target_link_libraries(submarine_coop_simulation PUBLIC gn09_world devils_engine::playground_streaming glm::glm devils_engine::kinesis Jolt::Jolt
+  PRIVATE devils_engine::options devils_engine::utils)
 
 add_library(submarine_coop_exterior_view STATIC exterior_view.cpp)
 target_link_libraries(submarine_coop_exterior_view PUBLIC submarine_coop_simulation devils_engine::playground_chunk_viewer)
@@ -13,8 +10,8 @@ set(submarine_coop_bin_dir "${devils_engine_BINARY_DIR}/subprojects/submarine_co
 
 add_library(submarine_coop_interior_model STATIC ship.cpp interior.cpp interior_station.cpp cabin_geometry.cpp console.cpp
   interior_demo.cpp sonar.cpp)
-target_link_libraries(submarine_coop_interior_model PUBLIC glm::glm submarine_coop_jolt devils_engine::utils
-  PRIVATE Jolt::Jolt devils_engine::options devils_engine::bindings_base)
+target_link_libraries(submarine_coop_interior_model PUBLIC glm::glm devils_engine::kinesis Jolt::Jolt devils_engine::utils
+  PRIVATE devils_engine::options devils_engine::bindings_base)
 
 # The cabin module: post table and screen scripts, read through the playground resource registry.
 add_library(submarine_coop_cabin STATIC cabin_resources.cpp)

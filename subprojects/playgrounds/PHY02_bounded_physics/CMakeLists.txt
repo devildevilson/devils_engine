@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.30)
 
 add_executable(PHY02_bounded_physics main.cpp memory.cpp)
 target_link_libraries(PHY02_bounded_physics PRIVATE
-  Jolt::Jolt
+  devils_engine::kinesis Jolt::Jolt
   devils_engine::thread
   devils_engine::options
   devils_engine::playground_cli)

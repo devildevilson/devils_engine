@@ -25,7 +25,7 @@ launch_site dock_approach(const outpost_dock&);
 
 class voyage {
 public:
-  voyage(const jolt_runtime&, gn09_next::runtime&, const interior::cabin_sources&, uint64_t seed, const launch_site&,
+  voyage(const devils_engine::kinesis::runtime&, gn09_next::runtime&, const interior::cabin_sources&, uint64_t seed, const launch_site&,
          chunks::chunk_window, std::optional<outpost_dock> dock = std::nullopt);
   void tick(const interior::actor_input&);
   glm::dvec3 to_world(glm::vec3 cabin_point) const;

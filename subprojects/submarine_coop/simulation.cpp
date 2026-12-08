@@ -7,26 +7,22 @@
 #include <utility>
 
 #include <Jolt/Jolt.h>
-#include <Jolt/Core/JobSystemSingleThreaded.h>
-#include <Jolt/Core/TempAllocator.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Body/BodyFilter.h>
 #include <Jolt/Physics/Character/CharacterVirtual.h>
-#include <Jolt/Physics/Collision/BroadPhase/BroadPhaseLayerInterfaceTable.h>
-#include <Jolt/Physics/Collision/BroadPhase/ObjectVsBroadPhaseLayerFilterTable.h>
 #include <Jolt/Physics/Collision/CastResult.h>
 #include <Jolt/Physics/Collision/CollideShape.h>
 #include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
 #include <Jolt/Physics/Collision/ContactListener.h>
-#include <Jolt/Physics/Collision/ObjectLayerPairFilterTable.h>
 #include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
-#include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
-#include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 
+#include "devils_engine/kinesis/character.h"
+#include "devils_engine/kinesis/jolt/convert.h"
+#include "devils_engine/kinesis/world.h"
 #include "devils_engine/utils/error.h"
 #include "runtime.h"
 
@@ -37,8 +33,12 @@ namespace originator = devils_engine::originator;
 namespace utils = devils_engine::utils;
 using originator::chunk_key;
 
+namespace kinesis = devils_engine::kinesis;
+
 constexpr JPH::ObjectLayer rock_layer = 0;
 constexpr JPH::ObjectLayer hull_layer = 1;
+constexpr kinesis::layer exterior_layers[] = {{"rock", 0}, {"hull", 1}};
+constexpr kinesis::layer_pair exterior_collisions[] = {{rock_layer, hull_layer}};
 constexpr float mass_kg = 12000.0f;
 constexpr float brake_acceleration = 6.0f;
 constexpr float mesh_margin = 0.4f;
@@ -176,15 +176,11 @@ struct simulation::implementation {
   gn09_next::runtime& world;
   uint64_t seed;
   chunks::chunk_window window;
-  chunk_key origin;
 
-  JPH::BroadPhaseLayerInterfaceTable broad{2, 2};
-  JPH::ObjectLayerPairFilterTable pairs{2};
-  std::unique_ptr<JPH::ObjectVsBroadPhaseLayerFilterTable> broad_filter;
   contacts contact;
-  JPH::PhysicsSystem physics;
-  JPH::JobSystemSingleThreaded jobs{JPH::cMaxPhysicsJobs};
-  JPH::TempAllocatorImpl scratch{8 * 1024 * 1024};
+  kinesis::world space;
+  JPH::PhysicsSystem& physics = space.system();
+  kinesis::step_context stepping{8 * 1024 * 1024};
 
   JPH::RefConst<JPH::ConvexHullShape> shape = build_hull();
   float hull_radius = 0.0f;
@@ -204,21 +200,15 @@ struct simulation::implementation {
   };
   std::optional<capture> docking;
   std::vector<JPH::BodyID> berth_fixtures;
-  JPH::Ref<JPH::CharacterVirtual> pedestrian;
+  kinesis::character pedestrian;
   std::optional<outpost_walker> walker;
 
   implementation(gn09_next::runtime& world, const uint64_t seed, const launch_site& start,
                  const chunks::chunk_window window)
-      : world(world), seed(seed), window(window), origin(start.position.key) {
-    this->window.centre = origin;
+      : world(world), seed(seed), window(window), space(world_desc(window, start.position.key)) {
+    this->window.centre = space.frame().origin;
     state.position = start.position;
     state.rotation = heading_rotation(start.heading);
-    broad.MapObjectToBroadPhaseLayer(rock_layer, JPH::BroadPhaseLayer(0));
-    broad.MapObjectToBroadPhaseLayer(hull_layer, JPH::BroadPhaseLayer(1));
-    pairs.EnableCollision(rock_layer, hull_layer);
-    broad_filter = std::make_unique<JPH::ObjectVsBroadPhaseLayerFilterTable>(broad, 2, pairs, 2);
-    const auto body_capacity = uint32_t(window.volume() + 1 + berth_fixture_slots);
-    physics.Init(body_capacity, 0, body_capacity, 1024, broad, *broad_filter, pairs);
     physics.SetContactListener(&contact);
     resident.reserve(window.volume());
     for (uint32_t i = 0; i < shape->GetNumPoints(); ++i) {
@@ -232,6 +222,14 @@ struct simulation::implementation {
         triangles.push_back({a, vector(shape->GetPoint(indices[j])), vector(shape->GetPoint(indices[j + 1]))});
       }
     }
+  }
+
+  // One body per resident chunk, the hull and the berth fixtures. The world counts from the hull's
+  // starting chunk; shift_origin moves that start along with the hull.
+  static kinesis::world_desc world_desc(const chunks::chunk_window& window, const chunk_key& origin) {
+    const auto body_capacity = uint32_t(window.volume() + 1 + berth_fixture_slots);
+    return {"submarine exterior", exterior_layers, 2, exterior_collisions, {body_capacity, 0, body_capacity, 1024},
+            kinesis::chunk_frame{origin, chunk_span}};
   }
 
   ~implementation() {
@@ -248,7 +246,7 @@ struct simulation::implementation {
   }
 
   glm::vec3 local(const chunks::local_frame& p) const {
-    return chunks::chunk_offset(p.key, origin, chunk_span) + glm::vec3(p.position);
+    return space.local(p);
   }
 
   chunk_key stream_centre() const { return walker ? walker->feet.key : state.position.key; }
@@ -302,7 +300,7 @@ struct simulation::implementation {
       if (!window.contains(chunk.key) || resident.contains(chunk.key)) continue;
       JPH::BodyID id;
       if (chunk.shape != nullptr) {
-        const auto p = fp(chunks::chunk_offset(chunk.key, origin, chunk_span));
+        const auto p = fp(space.local({chunk.key, {}}));
         JPH::BodyCreationSettings settings(chunk.shape, p, JPH::Quat::sIdentity(), JPH::EMotionType::Static, rock_layer);
         settings.mFriction = 0.4f;
         id = bodies().CreateAndAddBody(settings, JPH::EActivation::DontActivate);
@@ -406,16 +404,9 @@ struct simulation::implementation {
   }
 
   void shift_origin() {
-    const auto shift = chunks::chunk_offset(state.position.key, origin, chunk_span);
+    const auto shift = chunks::chunk_offset(state.position.key, space.frame().origin, chunk_span);
     if (std::max({std::abs(shift.x), std::abs(shift.y), std::abs(shift.z)}) < origin_radius_chunks * chunk_span) return;
-    origin = state.position.key;
-    const auto move = [&](const JPH::BodyID id) {
-      bodies().SetPosition(id, bodies().GetPosition(id) - fp(shift), JPH::EActivation::DontActivate);
-    };
-    for (const auto& [key, id] : resident) {
-      if (!id.IsInvalid()) move(id);
-    }
-    move(hull_id);
+    space.shift_origin(state.position.key);
     ++stats.origin_shifts;
   }
 
@@ -461,15 +452,11 @@ struct simulation::implementation {
     bodies().AddTorque(hull_id, JPH::Vec3(0, std::clamp(yaw_change * (coasting ? .85f : 4.0f), -1.8f, 1.8f) * yaw_inertia, 0));
 
     contact.touched = false;
-    const auto result = physics.Update(tick_seconds, 1, &scratch, &jobs);
-    if (result != JPH::EPhysicsUpdateError::None) {
-      utils::error{}("submarine_coop physics tick {}: Jolt update flags {}", state.tick + 1, uint32_t(result));
-    }
+    space.step(stepping, tick_seconds, 1);
     ++state.tick;
     if (contact.touched) ++stats.contact_ticks;
     const auto pose = bodies().GetCenterOfMassTransform(hull_id);
-    state.position = {origin, glm::dvec3(vector(pose.GetTranslation()))};
-    chunks::rebase(state.position, chunk_span);
+    state.position = space.address(vector(pose.GetTranslation()));
     state.rotation = rotation(pose.GetQuaternion());
     state.linear_velocity = vector(bodies().GetLinearVelocity(hull_id));
     state.angular_velocity = vector(bodies().GetAngularVelocity(hull_id));
@@ -586,28 +573,29 @@ struct simulation::implementation {
   bool enter_outpost(const outpost_walker& pose) {
     if (!berthed || walker || !ready(pose.feet, 2.0)) return false;
     constexpr float radius = .29f, cylinder = .58f;
-    const JPH::RotatedTranslatedShapeSettings capsule(JPH::Vec3(0, radius + cylinder, 0), JPH::Quat::sIdentity(),
-                                                      new JPH::CapsuleShape(cylinder, radius));
-    const auto shape = capsule.Create();
-    if (shape.HasError()) utils::error{}("submarine_coop outpost walker capsule: {}", shape.GetError().c_str());
+    const auto shape = kinesis::capsule_at_feet(radius, cylinder, radius + cylinder);
     const auto broad_filter = physics.GetDefaultBroadPhaseLayerFilter(hull_layer);
     const auto layer_filter = physics.GetDefaultLayerFilter(hull_layer);
     const auto p = fp(local(pose.feet));
     JPH::AllHitCollisionCollector<JPH::CollideShapeCollector> overlap;
-    physics.GetNarrowPhaseQuery().CollideShape(shape.Get(), JPH::Vec3::sOne(),
-        JPH::RMat44::sTranslation(p + shape.Get()->GetCenterOfMass()), {}, p, overlap, broad_filter, layer_filter);
+    physics.GetNarrowPhaseQuery().CollideShape(shape.get(), JPH::Vec3::sOne(),
+        JPH::RMat44::sTranslation(p + shape->GetCenterOfMass()), {}, p, overlap, broad_filter, layer_filter);
     // The capsule may already share a contact with the matching threshold floor.
     // Jolt's skin allows that shallow contact on either side of the handoff.
     for (const auto& hit : overlap.mHits) {
       if (hit.mPenetrationDepth > .026f) return false;
     }
-    JPH::CharacterVirtualSettings settings;
-    settings.mShape = shape.Get();
-    settings.mCharacterPadding = .018f;
-    settings.mSupportingVolume = JPH::Plane(JPH::Vec3::sAxisY(), -radius);
-    pedestrian = new JPH::CharacterVirtual(&settings, p, JPH::Quat::sIdentity(), 0, &physics);
+    kinesis::character_desc settings;
+    settings.name = "outpost walker";
+    settings.shape = shape;
+    settings.layer = hull_layer;
+    settings.padding = .018f;
+    settings.support_height = radius;
+    pedestrian = kinesis::character(space, settings, kinesis::jolt::to_glm(p), kinesis::jolt::to_glm(JPH::Quat::sIdentity()),
+                                    stepping);
+    // Контакты заново — уже с направлением хода, с которым он вошёл.
     pedestrian->SetLinearVelocity(fp(pose.velocity));
-    pedestrian->RefreshContacts(broad_filter, layer_filter, {}, {}, scratch);
+    pedestrian.refresh(stepping);
     walker = pose;
     return true;
   }
@@ -633,18 +621,13 @@ struct simulation::implementation {
     const float fall_speed = pedestrian->IsSupported() ? pedestrian->GetGroundVelocity().GetY() :
                                                         pedestrian->GetLinearVelocity().GetY();
     pedestrian->SetLinearVelocity(fp(velocity) + JPH::Vec3(0, fall_speed + gravity.GetY() * tick_seconds, 0));
-    JPH::CharacterVirtual::ExtendedUpdateSettings step;
-    step.mWalkStairsStepUp = JPH::Vec3(0, .34f, 0);
-    step.mStickToFloorStepDown = JPH::Vec3(0, -.3f, 0);
-    pedestrian->ExtendedUpdate(tick_seconds, gravity, step, physics.GetDefaultBroadPhaseLayerFilter(hull_layer),
-                               physics.GetDefaultLayerFilter(hull_layer), {}, {}, scratch);
-    walker->feet = {origin, glm::dvec3(vector(JPH::Vec3(pedestrian->GetPosition())))};
-    chunks::rebase(walker->feet, chunk_span);
+    pedestrian.update(stepping, tick_seconds, kinesis::jolt::to_glm(gravity), .34f, .3f);
+    walker->feet = space.address(vector(JPH::Vec3(pedestrian->GetPosition())));
     walker->velocity = vector(pedestrian->GetLinearVelocity());
   }
 };
 
-simulation::simulation(const jolt_runtime&, gn09_next::runtime& world, const uint64_t seed, const launch_site& start,
+simulation::simulation(const devils_engine::kinesis::runtime&, gn09_next::runtime& world, const uint64_t seed, const launch_site& start,
                        const chunks::chunk_window window)
     : impl_(std::make_unique<implementation>(world, seed, start, window)) {}
 simulation::~simulation() = default;
@@ -672,7 +655,7 @@ void simulation::install_berth_fixtures(const std::span<const fixture> items, co
 }
 bool simulation::enter_outpost(const outpost_walker& pose) { return impl_->enter_outpost(pose); }
 void simulation::leave_outpost() {
-  impl_->pedestrian = nullptr;
+  impl_->pedestrian.reset();
   impl_->walker.reset();
 }
 void simulation::walk_outpost(const float forward, const float right, const float turn_delta, const float pitch_delta) {

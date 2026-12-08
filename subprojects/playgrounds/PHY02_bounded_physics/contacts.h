@@ -1,7 +1,11 @@
 #pragma once
 
-#include "jobs.h"
+#include "memory.h"
 
+#include <devils_engine/kinesis/jobs.h>
+#include <devils_engine/utils/error.h>
+
+#include <Jolt/Jolt.h>
 #include <Jolt/Physics/Body/Body.h>
 #include <Jolt/Physics/Collision/ContactListener.h>
 #include <devils_engine/utils/deterministic_sort.h>
@@ -237,7 +241,7 @@ private:
       const auto index = offered_.fetch_add(1, std::memory_order_relaxed);
       if (index < nodes_.size()) {
         // Each executor has one private lane, backed by the whole bounded arena.
-        auto& head = heads_[contact_lane];
+        auto& head = heads_[kinesis::job_lane()];
         nodes_[index] = {event, head};
         head = index;
       }

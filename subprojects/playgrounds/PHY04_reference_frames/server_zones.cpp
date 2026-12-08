@@ -6,8 +6,7 @@
 #include <limits>
 #include <optional>
 
-#include <Jolt/Core/JobSystemSingleThreaded.h>
-#include <Jolt/Core/TempAllocator.h>
+#include <Jolt/Jolt.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Body/BodyLock.h>
 #include <Jolt/Physics/Collision/ContactListener.h>
@@ -37,7 +36,7 @@ using entities = std::array<aesthetics::entityid_t, zone_actor_count>;
 bool is_player(const size_t actor) { return actor % 2 == 0; }
 bool starts_on_left(const size_t actor) { return actor < 2; }
 
-chunk_key at_x(const int64_t x) { return {x, first_chunk[1], first_chunk[2]}; }
+chunk_key at_x(const int64_t x) { return {x, first_chunk.y, first_chunk.z}; }
 
 struct chunk_range {
   int64_t first = std::numeric_limits<int64_t>::max();
@@ -67,27 +66,29 @@ struct arrivals final : JPH::ContactListener {
   }
 };
 
+// Начало зоны — начало её мира физики (kinesis::chunk_frame).
 struct zone {
-  const chunk_key origin;
   arrivals contacts;
   std::optional<chunk_range> resident;
   JPH::BodyID floor;
   physics_world physics;
 
-  zone(const chunk_key& origin, const entities& ids) : origin(origin), contacts(ids) {
+  zone(const std::string_view name, const chunk_key& origin, const entities& ids)
+    : contacts(ids), physics(name, kinesis::chunk_frame{origin, chunk_size}) {
     physics.system.SetContactListener(&contacts);
   }
+
+  const chunk_key& origin() const { return physics.space.frame().origin; }
 
   void load_floor(const chunk_range& range) {
     if (resident == range) return;
     if (range.last < range.first || range.last - range.first >= 8)
-      utils::error{}("PHY04 zone {}: floor range {}..{} exceeds 8 chunks", origin[0], range.first, range.last);
+      utils::error{}("PHY04 zone {}: floor range {}..{} exceeds 8 chunks", origin().x, range.first, range.last);
     // The flat resident corridor is one surface. Chunk edges only affect its address and extent.
     constexpr float half_depth = .20f;
     constexpr float half_width = chunk_size * .5f;
     const float half_length = float(range.last - range.first + 1) * half_width;
-    const auto center = point_in_zone({at_x(range.first), Vec3::sZero()}, origin) +
-      Vec3(half_length, -half_depth, half_width);
+    const auto center = to_rvec(physics.space.local({at_x(range.first), {}})) + Vec3(half_length, -half_depth, half_width);
     const auto next = physics.add(new JPH::BoxShape(Vec3(half_length, half_depth, half_width), .02f), center, false);
     if (!floor.IsInvalid()) {
       physics.bodies().RemoveBody(floor);
@@ -106,8 +107,7 @@ struct body_slot {
 }
 
 struct server_experiment::server {
-  JPH::TempAllocatorImpl scratch{2 * 1024 * 1024};
-  JPH::JobSystemSingleThreaded jobs{JPH::cMaxPhysicsJobs};
+  kinesis::step_context stepping{2 * 1024 * 1024};
   JPH::RefConst<JPH::Shape> player = new JPH::CapsuleShape(player_half_cylinder, player_radius);
   JPH::RefConst<JPH::Shape> cargo = new JPH::SphereShape(cargo_radius);
   aesthetics::world ecs;
@@ -130,8 +130,8 @@ struct server_experiment::server {
 
 server_experiment::server::server() {
   for (auto& entity : ids) entity = ecs.gen_entityid();
-  zones[size_t(zone_id::left)] = std::make_unique<zone>(first_chunk, ids);
-  zones[size_t(zone_id::right)] = std::make_unique<zone>(at_x(right_start_chunk_x), ids);
+  zones[size_t(zone_id::left)] = std::make_unique<zone>(zone_name(zone_id::left), first_chunk, ids);
+  zones[size_t(zone_id::right)] = std::make_unique<zone>(zone_name(zone_id::right), at_x(right_start_chunk_x), ids);
   for (size_t i = 0; i < slots.size(); ++i) {
     const bool left = starts_on_left(i);
     const bool avatar = is_player(i);
@@ -166,7 +166,7 @@ server_experiment::server::server() {
 body_state server_experiment::server::display_motion(const size_t actor) const {
   const auto& zone = owner(actor);
   auto result = read_body(zone.physics.bodies(), slots[actor].body);
-  result.pose.position += point_in_zone({zone.origin, Vec3::sZero()}, first_chunk);
+  result.pose.position += point_in_zone({zone.origin(), {}}, first_chunk);
   return result;
 }
 
@@ -175,7 +175,7 @@ void server_experiment::server::load_residency() {
   for (size_t i = 0; i < slots.size(); ++i) {
     const auto& region = owner(i);
     const auto x = region.physics.bodies().GetPosition(slots[i].body).GetX();
-    const auto key = point_in_chunks(RVec3(x, 0, 0), region.origin).key[0];
+    const auto key = region.physics.space.address(glm::vec3(x, 0, 0)).key.x;
     ranges[size_t(slots[i].owner)].include(key - 1, key + 1);
   }
   for (size_t i = 0; i < zones.size(); ++i)
@@ -187,8 +187,8 @@ void server_experiment::server::merge(const float gap) {
     utils::error{}("PHY04 server tick {}: merge gap {} m is inside one tick's reach of {} m", after.tick, gap, step_reach);
   const auto a = display_motion(1).pose.position;
   const auto b = display_motion(3).pose.position;
-  const auto origin = at_x(point_in_chunks((a + b) * .5f, first_chunk).key[0]);
-  auto combined = std::make_unique<zone>(origin, ids);
+  const auto origin = at_x(point_in_chunks((a + b) * .5f, first_chunk).key.x);
+  auto combined = std::make_unique<zone>(zone_name(zone_id::common), origin, ids);
   std::array<JPH::BodyID, zone_actor_count> staged;
   std::array<body_state, zone_actor_count> before_merge;
   chunk_range range;
@@ -198,9 +198,9 @@ void server_experiment::server::merge(const float gap) {
     JPH::BodyLockRead lock(source.physics.system.GetBodyLockInterface(), slots[i].body);
     if (!lock.Succeeded()) utils::error{}("PHY04 server tick {}: missing source entity {}", after.tick, ids[i]);
     auto settings = lock.GetBody().GetBodyCreationSettings();
-    const auto address = point_in_chunks(settings.mPosition, source.origin);
-    settings.mPosition = point_in_zone(address, origin);
-    range.include(address.key[0] - 1, address.key[0] + 1);
+    const auto address = source.physics.space.address(to_glm(settings.mPosition));
+    settings.mPosition = to_rvec(combined->physics.space.local(address));
+    range.include(address.key.x - 1, address.key.x + 1);
     const auto* body = combined->physics.bodies().CreateBody(settings);
     if (body == nullptr) utils::error{}("PHY04 server tick {}: common zone cannot stage entity {}", after.tick, ids[i]);
     staged[i] = body->GetID();
@@ -241,7 +241,7 @@ void server_experiment::server::publish() {
     after.active_zones[i] = zones[i] != nullptr;
     if (!zones[i]) continue;
     const auto& region = *zones[i];
-    after.origins[i] = region.origin;
+    after.origins[i] = region.origin();
     const auto assigned = std::count_if(slots.begin(), slots.end(), [&](const auto& slot) { return size_t(slot.owner) == i; });
     if (!region.resident || !region.physics.bodies().IsAdded(region.floor) ||
         region.physics.system.GetNumBodies() != 1 + size_t(assigned))
@@ -285,7 +285,7 @@ void server_experiment::server::step() {
     if (!zones[i]) continue;
     auto& region = *zones[i];
     region.contacts.pairs = 0;
-    region.physics.step(scratch, jobs, after.tick, zone_name(zone_id(i)));
+    region.physics.step(stepping);
     ++after.zone_steps[i];
     for (size_t k = 0; k < slots.size(); ++k)
       if (size_t(slots[k].owner) == i && region.physics.bodies().IsAdded(slots[k].body)) ++after.actors[k].steps;
@@ -320,7 +320,7 @@ std::string_view zone_name(const zone_id id) {
 void print_zones(const server_snapshot& sample) {
   std::cout << "tick " << sample.tick << " | zones";
   for (size_t i = 0; i < sample.active_zones.size(); ++i)
-    if (sample.active_zones[i]) std::cout << ' ' << zone_name(zone_id(i)) << '@' << sample.origins[i][0];
+    if (sample.active_zones[i]) std::cout << ' ' << zone_name(zone_id(i)) << '@' << sample.origins[i].x;
   std::cout << " | merge " << sample.merged_tick << " gap " << sample.merge_gap
             << " m | cargo contact " << sample.cargo_contact_tick << " player contact " << sample.player_contact_tick << '\n';
   if (sample.merged_tick != 0)
@@ -328,7 +328,7 @@ void print_zones(const server_snapshot& sample) {
               << ", linear " << sample.merge_error.linear << ", angular " << sample.merge_error.angular << '\n';
   for (const auto& actor : sample.actors)
     std::cout << "  " << (actor.player ? "player " : "cargo ") << actor.entity << " [" << zone_name(actor.owner)
-              << "] chunk " << actor.address.key[0] << " + " << actor.address.offset.GetX()
+              << "] chunk " << actor.address.key.x << " + " << actor.address.position.x
               << " m | scene " << actor.motion.pose.position << " | v " << actor.motion.linear
               << " | steps " << actor.steps << '\n';
 }

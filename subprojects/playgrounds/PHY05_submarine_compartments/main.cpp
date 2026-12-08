@@ -35,7 +35,7 @@ int main(const int argc, const char* const* argv) {
   }
   if (layout_report) phy05::print_layout_report(layout);
   if (verify) {
-    const phy05::runtime jolt;
+    const kinesis::runtime jolt;
     phy05::verify_layout(layout);
     return 0;
   }
@@ -45,6 +45,6 @@ int main(const int argc, const char* const* argv) {
     if (found == layout.decks.end()) utils::error{}("PHY05: layout '{}' has no deck '{}'", layout.name, deck);
     options.deck = size_t(found - layout.decks.begin());
   }
-  const phy05::runtime jolt;
+  const kinesis::runtime jolt;
   phy05::run_viewer(options, layout);
 }

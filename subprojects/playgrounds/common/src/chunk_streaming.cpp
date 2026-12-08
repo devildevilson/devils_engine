@@ -41,37 +41,6 @@ int64_t squared_distance(const originator::chunk_key& a, const originator::chunk
 
 } // namespace
 
-void rebase(local_frame& frame, const double span) noexcept {
-  if (span <= 0.0) {
-    return;
-  }
-  std::array<double*, 3> local{&frame.position.x, &frame.position.y, &frame.position.z};
-  std::array<int64_t*, 3> key{&frame.key.x, &frame.key.y, &frame.key.z};
-  for (uint32_t axis = 0; axis < 3; ++axis) {
-    const double value = *local[axis];
-    const int64_t steps = int64_t(std::floor(value / span));
-    if (steps == 0) {
-      continue;
-    }
-    *key[axis] += steps;
-    // Вычитание ЦЕЛОГО числа размеров чанка: в double оно точно, пока и `span`, и произведение
-    // представимы, поэтому перенос не вносит своей ошибки поверх накопленной.
-    *local[axis] = value - double(steps) * span;
-  }
-}
-
-glm::dvec3 absolute_position(const local_frame& frame, const double span) noexcept {
-  return glm::dvec3(double(frame.key.x) * span + frame.position.x,
-                    double(frame.key.y) * span + frame.position.y,
-                    double(frame.key.z) * span + frame.position.z);
-}
-
-glm::vec3 chunk_offset(const originator::chunk_key& key, const originator::chunk_key& origin,
-                       const double span) noexcept {
-  return glm::vec3(float(double(key.x - origin.x) * span), float(double(key.y - origin.y) * span),
-                   float(double(key.z - origin.z) * span));
-}
-
 bool chunk_window::contains(const originator::chunk_key& key) const noexcept {
   return std::abs(key.x - centre.x) <= horizontal_radius && std::abs(key.z - centre.z) <= horizontal_radius &&
          std::abs(key.y - centre.y) <= vertical_radius;
@@ -86,10 +55,6 @@ size_t chunk_window::volume() const noexcept {
 uint32_t prop_spin_bits(const originator::chunk_key& key, const uint32_t origin) noexcept {
   const uint64_t hashed = mix(uint64_t(key.x) ^ mix(uint64_t(key.y) ^ mix(uint64_t(key.z) ^ mix(origin))));
   return uint32_t(hashed >> 40) & 0xffu;
-}
-
-size_t chunk_key_hash::operator()(const originator::chunk_key& key) const noexcept {
-  return size_t(mix(uint64_t(key.x) ^ mix(uint64_t(key.y) ^ mix(uint64_t(key.z)))));
 }
 
 size_t chunk_streamer::key_hash::operator()(const originator::chunk_key& key) const noexcept {

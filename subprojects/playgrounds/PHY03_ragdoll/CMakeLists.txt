@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.30)
 
 add_library(phy03_simulation STATIC simulation.cpp recipe.cpp replay.cpp)
-target_link_libraries(phy03_simulation PUBLIC Jolt::Jolt devils_engine::aesthetics
+target_link_libraries(phy03_simulation PUBLIC devils_engine::kinesis Jolt::Jolt devils_engine::aesthetics
   PRIVATE devils_engine::options devils_engine::utils)
 
 add_executable(PHY03_ragdoll main.cpp)

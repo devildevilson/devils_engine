@@ -1,7 +1,6 @@
 #pragma once
 
-#include <Jolt/Jolt.h>
-#include <Jolt/Core/TempAllocator.h>
+#include <devils_engine/kinesis/runtime.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -42,26 +41,16 @@ private:
   bool previous_;
 };
 
+// kinesis::runtime плюс обработчик assert, который пропускает ожидаемое переполнение решателя.
 class jolt_runtime {
 public:
   jolt_runtime();
   ~jolt_runtime();
   jolt_runtime(const jolt_runtime&) = delete;
   jolt_runtime& operator=(const jolt_runtime&) = delete;
-};
-
-class step_scratch final : public JPH::TempAllocator {
-public:
-  explicit step_scratch(size_t capacity);
-  void* Allocate(JPH::uint size) override;
-  void Free(void* address, JPH::uint size) override;
-  size_t peak() const noexcept { return peak_; }
-  size_t capacity() const noexcept { return arena_.GetSize(); }
-  bool empty() const noexcept { return arena_.IsEmpty(); }
 
 private:
-  JPH::TempAllocatorImpl arena_;
-  size_t peak_ = 0;
+  kinesis::runtime runtime_;
 };
 
 } // namespace devils_engine::phy02

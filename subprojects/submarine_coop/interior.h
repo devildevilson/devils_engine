@@ -11,7 +11,7 @@
 #include "cabin_geometry.h"
 #include "frame.h"
 #include "interior_station.h"
-#include "jolt_runtime.h"
+#include "devils_engine/kinesis/runtime.h"
 
 namespace submarine_coop::interior {
 
@@ -57,7 +57,7 @@ glm::vec3 cargo_half_extent();
 
 class cabin {
 public:
-  cabin(const jolt_runtime&, const cabin_motion& initial, float cargo_friction);
+  cabin(const devils_engine::kinesis::runtime&, const cabin_motion& initial, float cargo_friction);
   ~cabin();
 
   // Commands come from the console of the crew member and are checked here against the reachable post.

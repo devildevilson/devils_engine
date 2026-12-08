@@ -5,30 +5,25 @@
 #include <numbers>
 #include <optional>
 
-#include <Jolt/Core/Factory.h>
-#include <Jolt/Core/JobSystemSingleThreaded.h>
-#include <Jolt/Core/TempAllocator.h>
+#include <Jolt/Jolt.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Body/BodyFilter.h>
 #include <Jolt/Physics/Character/CharacterVirtual.h>
-#include <Jolt/Physics/Collision/BroadPhase/BroadPhaseLayerInterfaceTable.h>
-#include <Jolt/Physics/Collision/BroadPhase/ObjectVsBroadPhaseLayerFilterTable.h>
 #include <Jolt/Physics/Collision/CastResult.h>
 #include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
-#include <Jolt/Physics/Collision/ObjectLayerPairFilterTable.h>
 #include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
-#include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
-#include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
 #include <Jolt/Physics/Collision/ShapeCast.h>
 #include <Jolt/Physics/Constraints/HingeConstraint.h>
 #include <Jolt/Physics/Constraints/SwingTwistConstraint.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 #include <Jolt/Physics/Ragdoll/Ragdoll.h>
-#include <Jolt/RegisterTypes.h>
 
 #include "devils_engine/aesthetics/world.h"
+#include "devils_engine/kinesis/character.h"
+#include "devils_engine/kinesis/jolt/convert.h"
+#include "devils_engine/kinesis/world.h"
 #include "devils_engine/utils/error.h"
 
 #include "recipe.h"
@@ -47,6 +42,12 @@ constexpr JPH::ObjectLayer fixed_layer = 0;
 constexpr JPH::ObjectLayer moving_layer = 1;
 constexpr JPH::ObjectLayer ragdoll_layer = 2;
 constexpr JPH::ObjectLayer capsule_layer = 3;
+constexpr kinesis::layer world_layers[] = {{"fixed", 0}, {"moving", 1}, {"ragdoll", 1}, {"capsule", 1}};
+// Upright capsule pairs are handled by the scene after their ordinary movement.
+constexpr kinesis::layer_pair world_collisions[] = {
+  {fixed_layer, moving_layer}, {fixed_layer, ragdoll_layer}, {fixed_layer, capsule_layer},
+  {moving_layer, moving_layer}, {moving_layer, ragdoll_layer}, {moving_layer, capsule_layer},
+  {ragdoll_layer, ragdoll_layer}, {capsule_layer, ragdoll_layer}};
 
 constexpr float standing_radius = .30f;
 constexpr float standing_half_cylinder = .59f;
@@ -87,10 +88,6 @@ const std::array<solid, fixture_count> room{{
 struct recipe_ref {
   const JPH::RagdollSettings* value;
 };
-
-bool grounded(const JPH::CharacterVirtual& character) {
-  return character.GetGroundState() == JPH::CharacterBase::EGroundState::OnGround;
-}
 
 class room_filter final : public JPH::ObjectLayerFilter {
 public:
@@ -198,11 +195,6 @@ transform body_pose(const JPH::BodyInterface& bodies, const BodyID id) {
   return result;
 }
 
-JPH::RefConst<JPH::Shape> capsule_shape(const float radius, const float half_cylinder, const float center) {
-  return new JPH::RotatedTranslatedShape(Vec3(0, center, 0), Quat::sIdentity(),
-                                       new JPH::CapsuleShape(half_cylinder, radius));
-}
-
 }
 
 const geometry& query_capsule_geometry() {
@@ -220,7 +212,7 @@ struct simulation::world {
   struct character_actor {
     world& scene;
     JPH::Ref<JPH::Ragdoll> ragdoll;
-    JPH::Ref<JPH::CharacterVirtual> character;
+    kinesis::character character;
     std::array<BodyID, part_count> actor_bodies;
     aesthetics::entityid_t actor = aesthetics::invalid_entityid;
     actor_snapshot after;
@@ -270,16 +262,13 @@ struct simulation::world {
     void check_collision_owner();
   };
 
-  JPH::BroadPhaseLayerInterfaceTable broad{4, 2};
-  JPH::ObjectLayerPairFilterTable pairs{4};
-  std::unique_ptr<JPH::ObjectVsBroadPhaseLayerFilterTable> broad_filter;
-  JPH::TempAllocatorImpl scratch{2 * 1024 * 1024};
-  JPH::JobSystemSingleThreaded jobs{JPH::cMaxPhysicsJobs};
-  JPH::PhysicsSystem physics;
-  JPH::RefConst<JPH::Shape> standing = capsule_shape(standing_radius, standing_half_cylinder, standing_center);
-  JPH::RefConst<JPH::Shape> inner = capsule_shape(inner_radius, inner_half_cylinder, standing_center);
+  kinesis::world space{{"PHY03", world_layers, 2, world_collisions, {64, 0, 512, 256}}};
+  JPH::PhysicsSystem& physics = space.system();
+  kinesis::step_context stepping{2 * 1024 * 1024};
+  JPH::RefConst<JPH::Shape> standing = kinesis::capsule_at_feet(standing_radius, standing_half_cylinder, standing_center).get();
+  JPH::RefConst<JPH::Shape> inner = kinesis::capsule_at_feet(inner_radius, inner_half_cylinder, standing_center).get();
   JPH::RefConst<JPH::Shape> camera_sphere = new JPH::SphereShape(.085f);
-  JPH::Ref<JPH::RagdollSettings> recipe = make_recipe(ragdoll_layer);
+  JPH::Ref<JPH::RagdollSettings> recipe = kinesis::prototype_doll::recipe(ragdoll_layer).get();
   std::array<BodyID, fixture_count> fixtures;
   aesthetics::world ecs;
   character_actor player{*this};
@@ -307,21 +296,6 @@ struct simulation::world {
 };
 
 simulation::world::world() {
-  broad.MapObjectToBroadPhaseLayer(fixed_layer, JPH::BroadPhaseLayer(0));
-  for (const auto layer : {moving_layer, ragdoll_layer, capsule_layer})
-    broad.MapObjectToBroadPhaseLayer(layer, JPH::BroadPhaseLayer(1));
-  pairs.EnableCollision(fixed_layer, moving_layer);
-  pairs.EnableCollision(fixed_layer, ragdoll_layer);
-  pairs.EnableCollision(fixed_layer, capsule_layer);
-  pairs.EnableCollision(moving_layer, moving_layer);
-  pairs.EnableCollision(moving_layer, ragdoll_layer);
-  pairs.EnableCollision(moving_layer, capsule_layer);
-  pairs.EnableCollision(ragdoll_layer, ragdoll_layer);
-  pairs.EnableCollision(capsule_layer, ragdoll_layer);
-  // The scene handles upright capsule pairs after their ordinary movement.
-
-  broad_filter = std::make_unique<JPH::ObjectVsBroadPhaseLayerFilterTable>(broad, 2, pairs, 4);
-  physics.Init(64, 0, 512, 256, broad, *broad_filter, pairs);
   auto settings = physics.GetPhysicsSettings();
   settings.mNumVelocitySteps = 16;
   settings.mNumPositionSteps = 8;
@@ -387,28 +361,28 @@ simulation::world::character_actor::~character_actor() {
 
 void simulation::world::character_actor::despawn() {
   if (ragdoll != nullptr && bodies().IsAdded(actor_bodies[0])) ragdoll->RemoveFromPhysicsSystem();
-  character = nullptr;
+  character.reset();
   ragdoll = nullptr;
 }
 
 bool simulation::world::character_actor::on_platform() const {
-  return character != nullptr && grounded(*character) && character->GetGroundBodyID() == scene.body(fixture::platform);
+  return character && character.grounded() && character->GetGroundBodyID() == scene.body(fixture::platform);
 }
 
 void simulation::world::character_actor::create_controller(const JPH::RVec3Arg feet) {
-  JPH::CharacterVirtualSettings settings;
-  settings.mShape = scene.standing;
-  settings.mInnerBodyShape = scene.inner;
-  settings.mInnerBodyLayer = capsule_layer;
-  settings.mCharacterPadding = standing_padding;
-  settings.mSupportingVolume = JPH::Plane(Vec3::sAxisY(), -standing_radius);
-  settings.mMass = 70;
-  settings.mMaxStrength = 100;
-  character = new JPH::CharacterVirtual(&settings, feet, Quat::sIdentity(), actor, &scene.physics);
-  if (character->GetInnerBodyID().IsInvalid())
-    utils::error{}("PHY03 actor {}: exhausted capacity allocating capsule body", actor);
-  character->RefreshContacts(scene.physics.GetDefaultBroadPhaseLayerFilter(capsule_layer),
-    scene.physics.GetDefaultLayerFilter(capsule_layer), {}, {}, scene.scratch);
+  kinesis::character_desc settings;
+  settings.name = this == &scene.player ? "PHY03 player" : "PHY03 dummy";
+  settings.shape = scene.standing.GetPtr();
+  settings.inner_shape = scene.inner.GetPtr();
+  settings.inner_layer = capsule_layer;
+  settings.layer = capsule_layer;
+  settings.padding = standing_padding;
+  settings.support_height = standing_radius;
+  settings.mass = 70;
+  settings.max_strength = 100;
+  settings.user_data = actor;
+  character = kinesis::character(scene.space, settings, kinesis::jolt::to_glm(feet),
+                                 kinesis::jolt::to_glm(Quat::sIdentity()), scene.stepping);
 }
 
 void simulation::world::move_platform(const brake_test brake) {
@@ -443,13 +417,13 @@ void simulation::world::push_room(const uint32_t tenths) {
 Vec3 simulation::world::character_actor::inherited_velocity() const {
   if (on_platform()) return locomotion + external_velocity + Vec3(scene.platform_speed, 0, 0);
   auto velocity = controller_velocity;
-  if (grounded(*character)) velocity.SetY(0);
+  if (character.grounded()) velocity.SetY(0);
   return velocity;
 }
 
 void simulation::world::character_actor::push(const uint32_t tenths) {
   const auto delta = Vec3(push_speed(tenths), 0, 0);
-  if (character == nullptr) {
+  if (!character) {
     ragdoll->AddLinearVelocity(delta);
     if (tenths >= fall_threshold) {
       after.last_impact_tick = scene.after.tick;
@@ -480,7 +454,7 @@ void simulation::world::character_actor::advance(const intent& input) {
     after.yaw = std::remainder(fall_yaw + offset, 2 * pi);
     after.pitch = std::clamp(after.pitch, -1.0f, 1.0f);
   }
-  if (character != nullptr) move_character(controls);
+  if (character) move_character(controls);
 }
 
 void simulation::world::character_actor::move_character(const intent& input) {
@@ -492,7 +466,7 @@ void simulation::world::character_actor::move_character(const intent& input) {
   locomotion = approach(locomotion, desired / std::max(1.0f, desired.Length()) * speed, 13 * tick_seconds);
 
   character->UpdateGroundVelocity();
-  auto support = grounded(*character) ? character->GetGroundVelocity() : Vec3(0, controller_velocity.GetY(), 0);
+  auto support = character.grounded() ? character->GetGroundVelocity() : Vec3(0, controller_velocity.GetY(), 0);
   if (on_platform())
     support = Vec3(scene.platform_speed, 0, 0);
   controller_velocity = locomotion + external_velocity + support + scene.physics.GetGravity() * tick_seconds;
@@ -502,13 +476,8 @@ void simulation::world::character_actor::move_character(const intent& input) {
     advance_step();
   } else {
     const auto start = character->GetPosition();
-    const bool supported = grounded(*character);
-    JPH::CharacterVirtual::ExtendedUpdateSettings update;
-    update.mWalkStairsStepUp = Vec3::sZero();
-    update.mStickToFloorStepDown = Vec3(0, -.37f, 0);
-    character->ExtendedUpdate(tick_seconds, scene.physics.GetGravity(), update,
-      scene.physics.GetDefaultBroadPhaseLayerFilter(capsule_layer), scene.physics.GetDefaultLayerFilter(capsule_layer),
-      {}, {}, scene.scratch);
+    const bool supported = character.grounded();
+    character.update(scene.stepping, tick_seconds, kinesis::jolt::to_glm(scene.physics.GetGravity()), 0, .37f);
     const auto heading = locomotion.NormalizedOr(Vec3::sZero());
     const auto travel = Vec3(character->GetPosition() - start) - support * tick_seconds;
     if (supported && !heading.IsNearZero() && travel.Dot(heading) < .75f * locomotion.Length() * tick_seconds)
@@ -569,7 +538,7 @@ bool simulation::world::character_actor::capsule_path_clear(const RVec3Arg start
 }
 
 bool simulation::world::character_actor::at_rest() const {
-  return grounded(*character) && !step && (locomotion + external_velocity).LengthSq() <= rest_speed * rest_speed;
+  return character.grounded() && !step && (locomotion + external_velocity).LengthSq() <= rest_speed * rest_speed;
 }
 
 float simulation::world::character_actor::shift_capsule(const Vec3Arg direction, const float distance,
@@ -595,8 +564,7 @@ float simulation::world::character_actor::shift_capsule(const Vec3Arg direction,
   }
   if (accepted < .0001f) return 0;
   character->SetPosition(start + direction * accepted);
-  character->RefreshContacts(scene.physics.GetDefaultBroadPhaseLayerFilter(capsule_layer),
-    scene.physics.GetDefaultLayerFilter(capsule_layer), {}, {}, scene.scratch);
+  character.refresh(scene.stepping);
   if (stop_inward_motion) {
     const auto speed = std::max(0.0f, -controller_velocity.Dot(direction));
     controller_velocity += direction * std::min(speed, accepted / tick_seconds);
@@ -610,7 +578,7 @@ float simulation::world::character_actor::shift_capsule(const Vec3Arg direction,
 }
 
 void simulation::world::separate_controllers() {
-  if (player.character == nullptr || dummy.character == nullptr) return;
+  if (!player.character || !dummy.character) return;
 
   const auto player_feet = player.character->GetPosition();
   const auto dummy_feet = dummy.character->GetPosition();
@@ -711,14 +679,13 @@ void simulation::world::character_actor::advance_step() {
   controller_velocity = Vec3(next - current) / tick_seconds;
   character->SetLinearVelocity(controller_velocity);
   character->SetPosition(next);
-  const auto broad_layers = scene.physics.GetDefaultBroadPhaseLayerFilter(capsule_layer);
   if (path.age == step_lift_ticks + path.cross_ticks) {
-    if (character->StickToFloor(Vec3(0, -.04f, 0), broad_layers, object_layers, {}, {}, scene.scratch) &&
-        grounded(*character) && character->GetGroundBodyID() == path.support)
+    if (character.stick_to_floor(scene.stepping, .04f) &&
+        character.grounded() && character->GetGroundBodyID() == path.support)
       ++after.completed_steps;
     step.reset();
   } else {
-    character->RefreshContacts(broad_layers, object_layers, {}, {}, scene.scratch);
+    character.refresh(scene.stepping);
   }
 }
 
@@ -738,7 +705,7 @@ void simulation::world::character_actor::fall(const JPH::Vec3Arg inherited) {
   std::array<JPH::Mat44, part_count> matrices;
   for (size_t i = 0; i < actor_bodies.size(); ++i)
     matrices[i] = JPH::Mat44::sRotationTranslation(after.parts[i].rotation, Vec3(after.parts[i].position - root));
-  character = nullptr;
+  character.reset();
   ragdoll->SetPose(root, matrices.data());
   ragdoll->ResetWarmStart();
   for (size_t i = 0; i < actor_bodies.size(); ++i) {
@@ -912,15 +879,14 @@ void simulation::world::character_actor::resume_controller(const support_point& 
   const auto support_velocity = bodies().GetPointVelocity(feet.body, feet.position);
   ragdoll->RemoveFromPhysicsSystem();
   create_controller(feet.position);
-  character->StickToFloor(Vec3(0, -.05f, 0), scene.physics.GetDefaultBroadPhaseLayerFilter(capsule_layer),
-    scene.physics.GetDefaultLayerFilter(capsule_layer), {}, {}, scene.scratch);
+  character.stick_to_floor(scene.stepping, .05f);
   controller_velocity = support_velocity;
   locomotion = external_velocity = Vec3::sZero();
   after.recovery_blocked = false;
 }
 
 void simulation::world::character_actor::check_collision_owner() {
-  after.capsule_bodies = character != nullptr && bodies().IsAdded(character->GetInnerBodyID());
+  after.capsule_bodies = character && bodies().IsAdded(character->GetInnerBodyID());
   if (after.capsule_bodies && bodies().GetUserData(character->GetInnerBodyID()) != actor)
     utils::error{}("PHY03 actor {}: capsule lost its entity ID", actor);
   after.ragdoll_bodies = 0;
@@ -942,10 +908,10 @@ void simulation::world::character_actor::publish() {
   after.entity = actor;
   after.mode = mode();
   after.stepping = step.has_value();
-  after.motion_velocity = character != nullptr ? controller_velocity : motion(part::pelvis).linear;
-  after.grounded = character != nullptr && grounded(*character);
+  after.motion_velocity = character ? controller_velocity : motion(part::pelvis).linear;
+  after.grounded = character && character.grounded();
   after.on_platform = on_platform();
-  if (character == nullptr) {
+  if (!character) {
     for (size_t i = 0; i < actor_bodies.size(); ++i) after.parts[i] = body_pose(bodies(), actor_bodies[i]);
     after.eye = after.parts[size_t(part::head)];
     after.head_weight = 1;
@@ -995,18 +961,6 @@ float simulation::world::camera_fraction(const JPH::RVec3Arg start, const JPH::R
   return std::clamp(collector.mHit.mFraction - .009f / delta.Length(), 0.0f, 1.0f);
 }
 
-jolt_runtime::jolt_runtime() {
-  JPH::RegisterDefaultAllocator();
-  JPH::Factory::sInstance = new JPH::Factory;
-  JPH::RegisterTypes();
-}
-
-jolt_runtime::~jolt_runtime() {
-  JPH::UnregisterTypes();
-  delete JPH::Factory::sInstance;
-  JPH::Factory::sInstance = nullptr;
-}
-
 simulation::simulation() : state(std::make_unique<world>()) {}
 simulation::~simulation() = default;
 
@@ -1019,9 +973,7 @@ void simulation::step(const intent& input) {
   w.player.advance(input);
   w.dummy.advance({});
   w.separate_controllers();
-  const auto error = w.physics.Update(tick_seconds, 2, &w.scratch, &w.jobs);
-  if (error != JPH::EPhysicsUpdateError::None)
-    utils::error{}("PHY03 physics tick {}: Jolt update flags {}", w.after.tick, uint32_t(error));
+  w.space.step(w.stepping, tick_seconds, 2);
   const bool rescued = input.rescue && w.player.rescue(player_start);
   for (auto* actor : {&w.player, &w.dummy}) {
     if (actor->mode() == movement_mode::falling) actor->recover();

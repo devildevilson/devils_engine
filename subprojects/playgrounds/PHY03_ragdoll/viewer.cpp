@@ -315,7 +315,7 @@ int main(const int argc, const char* const* argv) {
   if (const auto exit = playground::parse_cli(app, argc, argv)) return *exit;
 
   try {
-    phy03::jolt_runtime runtime;
+    kinesis::runtime runtime;
     options.camera = camera == "overview" ? phy03::camera_mode::overview :
       camera == "head" ? phy03::camera_mode::head : phy03::camera_mode::level;
     phy03::run_viewer(options);

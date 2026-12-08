@@ -7,21 +7,17 @@
 #include <vector>
 
 #include <Jolt/Jolt.h>
-#include <Jolt/Core/JobSystemSingleThreaded.h>
-#include <Jolt/Core/TempAllocator.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Body/BodyFilter.h>
 #include <Jolt/Physics/Character/CharacterVirtual.h>
-#include <Jolt/Physics/Collision/BroadPhase/BroadPhaseLayerInterfaceTable.h>
-#include <Jolt/Physics/Collision/BroadPhase/ObjectVsBroadPhaseLayerFilterTable.h>
 #include <Jolt/Physics/Collision/CastResult.h>
-#include <Jolt/Physics/Collision/ObjectLayerPairFilterTable.h>
 #include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
-#include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
-#include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 
+#include "devils_engine/kinesis/character.h"
+#include "devils_engine/kinesis/jolt/convert.h"
+#include "devils_engine/kinesis/world.h"
 #include "devils_engine/utils/error.h"
 
 namespace submarine_coop::interior {
@@ -33,6 +29,9 @@ using JPH::Quat;
 constexpr JPH::ObjectLayer wall_layer = 0;
 constexpr JPH::ObjectLayer cargo_layer = 1;
 constexpr JPH::ObjectLayer actor_layer = 2;
+constexpr devils_engine::kinesis::layer cabin_layers[] = {{"wall", 0}, {"cargo", 1}, {"actor", 1}};
+constexpr devils_engine::kinesis::layer_pair cabin_collisions[] = {
+  {wall_layer, cargo_layer}, {wall_layer, actor_layer}, {cargo_layer, actor_layer}};
 constexpr uint32_t body_budget = 48;
 constexpr float crate_mass_kg = 16;
 constexpr float actor_radius = .29f;
@@ -69,33 +68,18 @@ Vec3 approach(const Vec3 value, const Vec3 target, const float step) {
   return length <= step ? target : value + delta * (step / length);
 }
 
-bool grounded(const JPH::CharacterVirtual& actor) {
-  return actor.GetGroundState() == JPH::CharacterBase::EGroundState::OnGround;
-}
-
-JPH::RefConst<JPH::Shape> capsule_at_feet(const float radius, const float cylinder, const float centre) {
-  const JPH::RotatedTranslatedShapeSettings settings(
-      Vec3(0, centre, 0), Quat::sIdentity(), new JPH::CapsuleShape(cylinder, radius));
-  const auto shape = settings.Create();
-  if (shape.HasError()) error{}("submarine_coop interior actor capsule: {}", shape.GetError().c_str());
-  return shape.Get();
-}
-
 }
 
 glm::vec3 cargo_half_extent() { return crate_half; }
 
 struct cabin::world {
-  JPH::BroadPhaseLayerInterfaceTable broad{3, 2};
-  JPH::ObjectLayerPairFilterTable pairs{3};
-  std::unique_ptr<JPH::ObjectVsBroadPhaseLayerFilterTable> broad_filter;
-  JPH::PhysicsSystem physics;
-  JPH::JobSystemSingleThreaded jobs{JPH::cMaxPhysicsJobs};
-  JPH::TempAllocatorImpl scratch{2 * 1024 * 1024};
+  devils_engine::kinesis::world space{{"submarine cabin", cabin_layers, 2, cabin_collisions, {body_budget, 0, 256, 256}}};
+  JPH::PhysicsSystem& physics = space.system();
+  devils_engine::kinesis::step_context stepping{2 * 1024 * 1024};
   std::vector<JPH::BodyID> fixed_ids;
   JPH::BodyID crate;
   JPH::BodyID hatch;
-  JPH::Ref<JPH::CharacterVirtual> actor;
+  devils_engine::kinesis::character actor;
   Vec3 locomotion = Vec3::sZero();
   Vec3 slip = Vec3::sZero();
   float fall_speed = 0;
@@ -104,15 +88,6 @@ struct cabin::world {
   std::vector<command> outside;
 
   explicit world(const cabin_motion& initial, const float cargo_friction) {
-    broad.MapObjectToBroadPhaseLayer(wall_layer, JPH::BroadPhaseLayer(0));
-    broad.MapObjectToBroadPhaseLayer(cargo_layer, JPH::BroadPhaseLayer(1));
-    broad.MapObjectToBroadPhaseLayer(actor_layer, JPH::BroadPhaseLayer(1));
-    pairs.EnableCollision(wall_layer, cargo_layer);
-    pairs.EnableCollision(wall_layer, actor_layer);
-    pairs.EnableCollision(cargo_layer, actor_layer);
-    broad_filter = std::make_unique<JPH::ObjectVsBroadPhaseLayerFilterTable>(broad, 2, pairs, 3);
-    physics.Init(body_budget, 0, 256, 256, broad, *broad_filter, pairs);
-
     // On constructor failure the physics system owns the body allocations.
     const auto room = cabin_bodies();
     fixed_ids.assign(room.size(), JPH::BodyID());
@@ -141,18 +116,18 @@ struct cabin::world {
 
   void board(const actor_pose& pose) {
 
-    JPH::CharacterVirtualSettings character;
-    character.mShape = capsule_at_feet(actor_radius, actor_cylinder, actor_radius + actor_cylinder);
-    character.mInnerBodyShape = capsule_at_feet(.255f, .54f, actor_radius + actor_cylinder);
-    character.mInnerBodyLayer = actor_layer;
-    character.mCharacterPadding = .018f;
-    character.mSupportingVolume = JPH::Plane(Vec3::sAxisY(), -actor_radius);
-    character.mMass = 72;
-    character.mMaxStrength = 220;
-    actor = new JPH::CharacterVirtual(&character, fp(pose.feet), Quat::sIdentity(), 0, &physics);
-    if (actor->GetInnerBodyID().IsInvalid()) error{}("submarine_coop interior: actor exhausted {} body slots", body_budget);
-    actor->RefreshContacts(physics.GetDefaultBroadPhaseLayerFilter(actor_layer),
-                           physics.GetDefaultLayerFilter(actor_layer), {}, {}, scratch);
+    devils_engine::kinesis::character_desc character;
+    character.name = "cabin actor";
+    character.shape = devils_engine::kinesis::capsule_at_feet(actor_radius, actor_cylinder, actor_radius + actor_cylinder);
+    character.inner_shape = devils_engine::kinesis::capsule_at_feet(.255f, .54f, actor_radius + actor_cylinder);
+    character.inner_layer = actor_layer;
+    character.layer = actor_layer;
+    character.padding = .018f;
+    character.support_height = actor_radius;
+    character.mass = 72;
+    character.max_strength = 220;
+    actor = devils_engine::kinesis::character(space, character, devils_engine::kinesis::jolt::to_glm(fp(pose.feet)),
+                                             devils_engine::kinesis::jolt::to_glm(Quat::sIdentity()), stepping);
     actor->SetLinearVelocity(fp(pose.velocity));
     locomotion = Vec3(pose.velocity.x, 0, pose.velocity.z);
     slip = Vec3::sZero();
@@ -163,7 +138,7 @@ struct cabin::world {
   }
 
   ~world() {
-    actor = nullptr;
+    actor.reset();
     for (const auto id : fixed_ids) remove(id);
     if (!crate.IsInvalid()) remove(crate);
     if (!hatch.IsInvalid()) remove(hatch);
@@ -257,7 +232,7 @@ struct cabin::world {
     locomotion = approach(locomotion, desired, 15 * tick_seconds);
 
     const auto gravity = physics.GetGravity();
-    if (grounded(*actor)) {
+    if (actor.grounded()) {
       actor->UpdateGroundVelocity();
       fall_speed = actor->GetGroundVelocity().GetY();
     }
@@ -269,15 +244,10 @@ struct cabin::world {
     const auto shift = motion.frame_delta(actor_centre, glm_vec(actor->GetLinearVelocity()));
     const auto delta = published.crew.focused == station_id::rail ? Vec3::sZero() : -fp(shift);
     const auto horizontal = Vec3(delta.GetX(), 0, delta.GetZ());
-    slip = approach(slip + horizontal, Vec3::sZero(), (grounded(*actor) ? 5.2f : .3f) * tick_seconds);
+    slip = approach(slip + horizontal, Vec3::sZero(), (actor.grounded() ? 5.2f : .3f) * tick_seconds);
     fall_speed += delta.GetY();
     actor->SetLinearVelocity(locomotion + slip + Vec3(0, fall_speed, 0));
-    JPH::CharacterVirtual::ExtendedUpdateSettings step;
-    step.mWalkStairsStepUp = Vec3::sZero();
-    step.mStickToFloorStepDown = Vec3(0, -.25f, 0);
-    actor->ExtendedUpdate(tick_seconds, gravity, step,
-      physics.GetDefaultBroadPhaseLayerFilter(actor_layer), physics.GetDefaultLayerFilter(actor_layer),
-      {}, {}, scratch);
+    actor.update(stepping, tick_seconds, devils_engine::kinesis::jolt::to_glm(gravity), 0, .25f);
     fall_speed = actor->GetLinearVelocity().GetY();
 
   }
@@ -286,7 +256,7 @@ struct cabin::world {
     if (actor) {
       auto& crew = published.crew;
       crew.feet = glm_vec(actor->GetPosition());
-      crew.grounded = grounded(*actor);
+      crew.grounded = actor.grounded();
       crew.eye = crew.feet + glm::vec3(0, 1.59f, 0);
       const float horizontal = std::cos(crew.pitch);
       crew.view_direction = {horizontal * std::cos(crew.heading), std::sin(crew.pitch), horizontal * std::sin(crew.heading)};
@@ -321,9 +291,7 @@ struct cabin::world {
                                                      glm_vec(bodies().GetLinearVelocity(crate))));
       if (!cargo_delta.IsNearZero()) bodies().AddForce(crate, cargo_delta * (crate_mass_kg / tick_seconds));
     }
-    const auto result = physics.Update(tick_seconds, 1, &scratch, &jobs);
-    if (result != JPH::EPhysicsUpdateError::None)
-      error{}("submarine_coop interior tick {}: Jolt update flags {}", published.tick, uint32_t(result));
+    space.step(stepping, tick_seconds, 1);
     if (!crate.IsInvalid() && bodies().GetPosition(crate).Length() > cargo_lost_radius) {
       remove(crate);
       crate = JPH::BodyID();
@@ -334,7 +302,7 @@ struct cabin::world {
   }
 };
 
-cabin::cabin(const jolt_runtime&, const cabin_motion& initial, const float cargo_friction)
+cabin::cabin(const devils_engine::kinesis::runtime&, const cabin_motion& initial, const float cargo_friction)
   : world_(std::make_unique<world>(initial, cargo_friction)) {}
 cabin::~cabin() = default;
 void cabin::step(const actor_input& input, const std::span<const command> commands, const cabin_motion& motion) {
@@ -362,7 +330,7 @@ actor_pose cabin::actor() const {
   return {state.crew.feet, glm_vec(world_->actor->GetLinearVelocity()), state.crew.heading, state.crew.pitch};
 }
 void cabin::leave_actor() {
-  world_->actor = nullptr;
+  world_->actor.reset();
   world_->release_station();
   world_->published.crew.aboard = false;
   world_->published.crew.aimed_at = station_id::none;

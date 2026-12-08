@@ -2,34 +2,27 @@
 
 #include <algorithm>
 
+#include <Jolt/Jolt.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 
 #include "devils_engine/utils/error.h"
 
 namespace devils_engine::phy04 {
 
-physics_world::physics_world() {
-  broad.MapObjectToBroadPhaseLayer(fixed_layer, JPH::BroadPhaseLayer(0));
-  broad.MapObjectToBroadPhaseLayer(hull_layer, JPH::BroadPhaseLayer(1));
-  broad.MapObjectToBroadPhaseLayer(dynamic_layer, JPH::BroadPhaseLayer(1));
-  pairs.EnableCollision(fixed_layer, dynamic_layer);
-  pairs.EnableCollision(hull_layer, dynamic_layer);
-  pairs.EnableCollision(dynamic_layer, dynamic_layer);
-  broad_filter = std::make_unique<JPH::ObjectVsBroadPhaseLayerFilterTable>(broad, 2, pairs, 3);
-  system.Init(32, 0, 256, 128, broad, *broad_filter, pairs);
+namespace {
+
+constexpr kinesis::layer world_layers[] = {{"fixed", 0}, {"hull", 1}, {"dynamic", 1}};
+constexpr kinesis::layer_pair world_collisions[] = {
+  {fixed_layer, dynamic_layer}, {hull_layer, dynamic_layer}, {dynamic_layer, dynamic_layer}};
+
+}
+
+physics_world::physics_world(const std::string_view name, const std::optional<kinesis::chunk_frame> frame)
+  : space({name, world_layers, 2, world_collisions, {32, 0, 256, 128}, frame}) {
   auto settings = system.GetPhysicsSettings();
   settings.mNumVelocitySteps = 16;
   settings.mNumPositionSteps = 8;
   system.SetPhysicsSettings(settings);
-}
-
-physics_world::~physics_world() {
-  JPH::BodyIDVector remaining;
-  system.GetBodies(remaining);
-  for (const auto id : remaining) {
-    if (bodies().IsAdded(id)) bodies().RemoveBody(id);
-    bodies().DestroyBody(id);
-  }
 }
 
 JPH::BodyID physics_world::add(const JPH::Shape* shape, const JPH::RVec3Arg position, const bool moving) {
@@ -45,12 +38,7 @@ JPH::BodyID physics_world::add(const JPH::Shape* shape, const JPH::RVec3Arg posi
   return id;
 }
 
-void physics_world::step(JPH::TempAllocator& scratch, JPH::JobSystem& jobs,
-                         const uint32_t tick, const std::string_view name) {
-  const auto error = system.Update(phy03::tick_seconds, 2, &scratch, &jobs);
-  if (error != JPH::EPhysicsUpdateError::None)
-    utils::error{}("PHY04 {} tick {}: Jolt update flags {}", name, tick, uint32_t(error));
-}
+void physics_world::step(kinesis::step_context& context) { space.step(context, phy03::tick_seconds, 2); }
 
 body_state read_body(const JPH::BodyInterface& bodies, const JPH::BodyID id) {
   body_state result;
