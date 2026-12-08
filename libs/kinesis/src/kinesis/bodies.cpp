@@ -18,6 +18,8 @@ namespace devils_engine::kinesis {
 static_assert(uint8_t(motion::fixed) == uint8_t(JPH::EMotionType::Static));
 static_assert(uint8_t(motion::kinematic) == uint8_t(JPH::EMotionType::Kinematic));
 static_assert(uint8_t(motion::dynamic) == uint8_t(JPH::EMotionType::Dynamic));
+static_assert(uint8_t(motion_quality::discrete) == uint8_t(JPH::EMotionQuality::Discrete));
+static_assert(uint8_t(motion_quality::linear_cast) == uint8_t(JPH::EMotionQuality::LinearCast));
 static_assert(body_id{}.value == JPH::BodyID::cInvalidBodyID);
 
 namespace {
@@ -42,14 +44,9 @@ struct body_registry::state {
     uint64_t key = 0;
   };
   struct command {
-    shape_ref shape;
-    glm::vec3 position;
-    glm::quat rotation;
+    body_desc desc;
     uint64_t key;
     uint32_t index;
-    object_layer layer;
-    motion kind;
-    bool allow_sleep;
   };
 
   explicit state(const registry_limits& limits, const uint32_t world_bodies)
@@ -107,6 +104,8 @@ body_registry::~body_registry() {
 body_admission body_registry::queue(const body_desc& desc) {
   auto& s = *state_;
   if (!desc.shape) utils::error{}("kinesis world '{}': body registry got a body without a shape", world_.name());
+  if (desc.mass < 0)
+    utils::error{}("kinesis world '{}': body registry got a body of negative mass {} kg", world_.name(), desc.mass);
   if (s.pending.size() == s.commands) return {body_status::command_capacity, {}};
   if (s.free.empty()) return {body_status::body_capacity, {}};
   const uint32_t index = s.free.back();
@@ -114,7 +113,7 @@ body_admission body_registry::queue(const body_desc& desc) {
   auto& item = s.slots[index];
   item.state = state::place::queued;
   const auto key = key_of(item.generation, index);
-  s.pending.push_back({desc.shape, desc.position, desc.rotation, key, index, desc.layer, desc.kind, desc.allow_sleep});
+  s.pending.push_back({desc, key, index});
   s.command_peak = std::max(s.command_peak, s.pending.size());
   return {body_status::ok, {key, s.owner}};
 }
@@ -125,10 +124,17 @@ body_status body_registry::publish() {
   s.batch.clear();
   auto& bodies = world_.bodies();
   for (const auto& item : s.pending) {
-    JPH::BodyCreationSettings settings(item.shape.get(), jolt::to_jolt(item.position), jolt::to_jolt(item.rotation),
-                                       jolt::to_jolt(item.kind), item.layer);
+    const auto& desc = item.desc;
+    JPH::BodyCreationSettings settings(desc.shape.get(), jolt::to_jolt(desc.position), jolt::to_jolt(desc.rotation),
+                                       jolt::to_jolt(desc.kind), desc.layer);
     settings.mUserData = item.key;
-    settings.mAllowSleeping = item.allow_sleep;
+    settings.mAllowSleeping = desc.allow_sleep;
+    settings.mFriction = desc.friction;
+    settings.mMotionQuality = JPH::EMotionQuality(desc.quality);
+    if (desc.mass > 0) {
+      settings.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
+      settings.mMassPropertiesOverride.mMass = desc.mass;
+    }
     auto* body = bodies.CreateBody(settings);
     if (body == nullptr) {
       for (const auto id : s.batch) bodies.DestroyBody(id);

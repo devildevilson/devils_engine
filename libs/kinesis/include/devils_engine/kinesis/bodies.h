@@ -32,12 +32,20 @@ struct body_handle {
   friend bool operator==(const body_handle&, const body_handle&) = default;
 };
 
+// Как тело проходит шаг; значения как у JPH::EMotionQuality. `linear_cast` не даёт быстрому
+// телу проскочить тонкую стену за шаг.
+enum class motion_quality : uint8_t { discrete, linear_cast };
+
 struct body_desc {
   shape_ref shape;
   glm::vec3 position{0};
   glm::quat rotation = glm::quat::wxyz(1, 0, 0, 0);
+  float friction = .2f; // как по умолчанию у Jolt
+  // Масса в кг; 0 — из плотности формы. С заданной массой инерция считается по форме.
+  float mass = 0;
   object_layer layer = 0;
   motion kind = motion::dynamic;
+  motion_quality quality = motion_quality::discrete;
   bool allow_sleep = true;
 };
 

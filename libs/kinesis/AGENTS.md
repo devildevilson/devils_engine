@@ -15,7 +15,8 @@
 - `character.h` — `character` (CharacterVirtual с фильтрами и scratch шага) и `capsule_at_feet`.
 - `prototype_doll.h` — прототипная кукла: части, суставы, поза по сгибам, рецепт Jolt.
 - `bodies.h` — `body_registry`: ограниченный реестр тел с поколениями, ручки `body_handle`,
-  номер тела `body_id`, описание `body_desc`, `motion`.
+  номер тела `body_id`, описание `body_desc` (трение, масса, качество движения), `motion`,
+  `motion_quality`. Новое поле `body_desc` получает умолчание Jolt: PHY02 сверяет вывод.
 - `jobs.h` — номер полосы заданий `job_lane`/`set_job_lane`.
 - `jolt_minimal.h` — заранее объявленные классы Jolt, `object_layer`, своя ссылка `ref<T>` и
   `shape_ref`. Тела retain/release — `src/kinesis/jolt_minimal.cpp`.

@@ -42,12 +42,12 @@ void mark_plan(sonar_system& sonar, const glm::dvec3 position, const cabin_motio
   for (const auto& contact : contacts) {
     const float distance = float(std::hypot(contact.position.x - position.x, contact.position.z - position.z));
     if (distance >= nearest) continue;
-    sonar.mark = navigation_mark{contact.position, contact.name};
+    sonar.mark = navigation_mark{contact.position, std::string(contact.name)};
     nearest = distance;
   }
 }
 
-command_result begin_work(const ship_state& ship, crew_state& crew, const int32_t module, const work_kind kind) {
+command_result begin_work(const ship_view ship, const crew_view crew, const int32_t module, const work_kind kind) {
   if (crew.work.kind != work_kind::none || module < 0 || size_t(module) >= ship.breaker.condition.size())
     return command_result::refused;
   const auto current = ship.breaker.condition[size_t(module)];
@@ -175,9 +175,8 @@ float ordered_course(const helm_system& helm, const cabin_motion& motion) {
   return std::abs(std::remainder(bearing - motion.heading, 2 * pi)) > pi / 2 ? bearing + pi : bearing;
 }
 
-helm steer(const ship_state& ship, const cabin_motion& motion) {
-  const auto& helm = ship.helm;
-  if (!ship.power.engines) return {.powered = false};
+helm steer(const helm_system& helm, const power_system& power, const cabin_motion& motion) {
+  if (!power.engines) return {.powered = false};
   const float rudder = turn_command(ordered_course(helm, motion), motion);
   if (!helm.automatic())
     return {.thrust = helm.thrust, .rudder = rudder, .vertical_thrust = helm.vertical,
@@ -202,7 +201,7 @@ void arrive(helm_system& helm, const cabin_motion& motion) {
   }
 }
 
-command_result apply(ship_state& ship, crew_state& crew, const command& order, const cabin_motion& motion) {
+command_result apply(const ship_view ship, const crew_view crew, const command& order, const cabin_motion& motion) {
   if (order.station != crew.focused || !allowed(order.station, order.what) || crew.remote != remote_verb(order.what))
     return command_result::refused;
   auto& helm = ship.helm;
@@ -279,7 +278,7 @@ command_result apply(ship_state& ship, crew_state& crew, const command& order, c
     case verb::radio_send: {
       if (!motion.preview_contacts) return refused;
       const auto& contact = contacts[ship.radio.selected];
-      ship.radio.mark = navigation_mark{contact.position, contact.name};
+      ship.radio.mark = navigation_mark{contact.position, std::string(contact.name)};
       return applied;
     }
     case verb::locker_select:
@@ -318,7 +317,7 @@ command_result apply(ship_state& ship, crew_state& crew, const command& order, c
   return refused;
 }
 
-void advance(ship_state& ship) {
+void advance(const ship_view ship) {
   auto& optics = ship.optics;
   for (size_t i = 0; i < optics.aim.size(); ++i) {
     optics.aim[i].x = approach(optics.aim[i].x, optics.aim_target[i].x, optic_turn_per_tick);
@@ -326,14 +325,14 @@ void advance(ship_state& ship) {
   }
 }
 
-void advance_work(ship_state& ship, crew_state& crew) {
+void advance_work(const ship_view ship, const crew_view crew) {
   auto& work = crew.work;
   if (work.kind == work_kind::none) return;
   if (++work.age < (work.kind == work_kind::repair ? repair_ticks : extinguish_ticks)) return;
   ship.breaker.condition[size_t(work.module)] = work.kind == work_kind::repair ? fault::fixed : fault::burnt;
-  cancel_work(crew);
+  cancel_work(crew.work);
 }
 
-void cancel_work(crew_state& crew) { crew.work = {}; }
+void cancel_work(crew_work& work) { work = {}; }
 
 }

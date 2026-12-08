@@ -8,9 +8,9 @@ target_link_libraries(submarine_coop_exterior_view PUBLIC submarine_coop_simulat
 
 set(submarine_coop_bin_dir "${devils_engine_BINARY_DIR}/subprojects/submarine_coop/bin")
 
-add_library(submarine_coop_interior_model STATIC ship.cpp interior.cpp interior_station.cpp cabin_geometry.cpp console.cpp
+add_library(submarine_coop_interior_model STATIC components.h ship.cpp interior.cpp interior_station.cpp cabin_geometry.cpp console.cpp
   interior_demo.cpp sonar.cpp)
-target_link_libraries(submarine_coop_interior_model PUBLIC glm::glm devils_engine::kinesis Jolt::Jolt devils_engine::utils
+target_link_libraries(submarine_coop_interior_model PUBLIC glm::glm devils_engine::aesthetics devils_engine::kinesis Jolt::Jolt devils_engine::utils
   PRIVATE devils_engine::options devils_engine::bindings_base)
 
 # The cabin module: post table and screen scripts, read through the playground resource registry.

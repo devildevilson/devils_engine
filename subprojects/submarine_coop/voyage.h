@@ -2,6 +2,8 @@
 
 #include <vector>
 
+#include "devils_engine/aesthetics/world.h"
+
 #include "console.h"
 #include "screen_types.h"
 #include "interior.h"
@@ -32,6 +34,9 @@ public:
   glm::vec3 to_cabin(glm::dvec3 world_point) const;
   const std::optional<outpost_dock>& dock() const { return dock_; }
 
+  // The session's entities and components (components.h). Declared first: the cabin keeps references into it.
+  devils_engine::aesthetics::world ecs;
+  devils_engine::aesthetics::entityid_t boat_entity;
   simulation boat;
   interior::cabin room;
   interior::sonar_history sonar;

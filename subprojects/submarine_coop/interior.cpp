@@ -15,10 +15,13 @@
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 
+#include "devils_engine/kinesis/bodies.h"
 #include "devils_engine/kinesis/character.h"
 #include "devils_engine/kinesis/jolt/convert.h"
 #include "devils_engine/kinesis/world.h"
 #include "devils_engine/utils/error.h"
+
+#include "components.h"
 
 namespace submarine_coop::interior {
 namespace {
@@ -33,6 +36,8 @@ constexpr devils_engine::kinesis::layer cabin_layers[] = {{"wall", 0}, {"cargo",
 constexpr devils_engine::kinesis::layer_pair cabin_collisions[] = {
   {wall_layer, cargo_layer}, {wall_layer, actor_layer}, {cargo_layer, actor_layer}};
 constexpr uint32_t body_budget = 48;
+// Every place of the cabin's world is a place of its registry. The cabin publishes each body as it queues it (admit).
+constexpr devils_engine::kinesis::registry_limits registry_budget{body_budget, body_budget};
 constexpr float crate_mass_kg = 16;
 constexpr float actor_radius = .29f;
 constexpr float actor_cylinder = .58f;
@@ -73,49 +78,92 @@ Vec3 approach(const Vec3 value, const Vec3 target, const float step) {
 glm::vec3 cargo_half_extent() { return crate_half; }
 
 struct cabin::world {
-  devils_engine::kinesis::world space{{"submarine cabin", cabin_layers, 2, cabin_collisions, {body_budget, 0, 256, 256}}};
+  devils_engine::aesthetics::world& ecs;
+  const entityid_t boat;
+  const entityid_t crew;
+  const entityid_t cargo;
+  devils_engine::kinesis::world space{{"submarine cabin", cabin_layers, 2, cabin_collisions, {body_budget, 0, 256, 256}, {}}};
   JPH::PhysicsSystem& physics = space.system();
   devils_engine::kinesis::step_context stepping{2 * 1024 * 1024};
-  std::vector<JPH::BodyID> fixed_ids;
-  JPH::BodyID crate;
-  JPH::BodyID hatch;
+  // The room and the airlock's shutter are the cabin's structure, not entities; the crate's body is its entity's
+  // physical_body. The registry removes its bodies before the space goes.
+  devils_engine::kinesis::body_registry registry{space, registry_budget};
+  std::vector<devils_engine::kinesis::body_handle> fixed;
+  devils_engine::kinesis::body_handle hatch;
   devils_engine::kinesis::character actor;
-  Vec3 locomotion = Vec3::sZero();
-  Vec3 slip = Vec3::sZero();
-  float fall_speed = 0;
-  glm::vec3 work_feet{0.0f};
+  cabin_motion motion;
   cabin_state published;
   std::vector<command> outside;
 
-  explicit world(const cabin_motion& initial, const float cargo_friction) {
-    // On constructor failure the physics system owns the body allocations.
+  world(devils_engine::aesthetics::world& ecs, const entityid_t boat, const cabin_motion& initial, const float cargo_friction)
+      : ecs(ecs), boat(boat), crew(ecs.gen_entityid()), cargo(ecs.gen_entityid()) {
+    ecs.create<helm_system>(boat);
+    ecs.create<power_system>(boat);
+    ecs.create<sonar_system>(boat);
+    ecs.create<radio_system>(boat);
+    ecs.create<breaker_box>(boat);
+    ecs.create<status_display>(boat);
+    ecs.create<locker_system>(boat);
+    ecs.create<optics_system>(boat);
+    ecs.create<airlock_system>(boat);
+    ecs.create<cabin_clock>(boat);
+    ecs.create<crew_body>(crew);
+    ecs.create<crew_post>(crew);
+    ecs.create<crew_work>(crew);
+    ecs.create<crew_pockets>(crew);
+    ecs.create<crew_motion>(crew);
+    ecs.create<actor_input>(crew);
+    ecs.create<cargo_body>(cargo);
+
     const auto room = cabin_bodies();
-    fixed_ids.assign(room.size(), JPH::BodyID());
-    for (size_t i = 0; i < room.size(); ++i) {
-      const auto& item = room[i];
-      JPH::BodyCreationSettings settings(new JPH::BoxShape(fp(item.half), .012f), fp(item.centre),
-                                         Quat::sIdentity(), JPH::EMotionType::Static, wall_layer);
-      settings.mFriction = .82f;
-      fixed_ids[i] = bodies().CreateAndAddBody(settings, JPH::EActivation::DontActivate);
-      if (fixed_ids[i].IsInvalid())
-        error{}("submarine_coop interior: fixture {} exhausted {} body slots", i, body_budget);
-    }
-    JPH::BodyCreationSettings cargo(new JPH::BoxShape(fp(crate_half)), fp(spawn_crate), Quat::sIdentity(),
-                                    JPH::EMotionType::Dynamic, cargo_layer);
-    cargo.mFriction = cargo_friction;
-    cargo.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
-    cargo.mMassPropertiesOverride.mMass = crate_mass_kg;
-    cargo.mMotionQuality = JPH::EMotionQuality::LinearCast;
-    crate = bodies().CreateAndAddBody(cargo, JPH::EActivation::Activate);
-    if (crate.IsInvalid()) error{}("submarine_coop interior: cargo exhausted {} body slots", body_budget);
+    fixed.reserve(room.size());
+    for (const auto& item : room) fixed.push_back(admit(wall(item.half, item.centre), "a fixture of the room"));
+    devils_engine::kinesis::body_desc crate;
+    crate.shape = new JPH::BoxShape(fp(crate_half));
+    crate.position = spawn_crate;
+    crate.friction = cargo_friction;
+    crate.mass = crate_mass_kg;
+    crate.layer = cargo_layer;
+    crate.quality = devils_engine::kinesis::motion_quality::linear_cast;
+    ecs.create<physical_body>(cargo, admit(crate, "the cargo"));
     set_hatch_collider(true);
-    published.ship.helm.course = initial.heading;
+    part<helm_system>(boat).course = initial.heading;
     board({spawn_feet, glm::vec3(0), 0, 0});
-    publish(initial);
+    sense(initial);
+    project();
+  }
+
+  template <typename T>
+  T& part(const entityid_t id) {
+    auto* component = ecs.get<T>(id);
+    if (component == nullptr) error{}("submarine_coop interior: entity {} lost a component of the cabin", id);
+    return *component;
+  }
+
+  ship_view ship() {
+    return {part<helm_system>(boat), part<power_system>(boat), part<sonar_system>(boat), part<radio_system>(boat),
+            part<breaker_box>(boat), part<status_display>(boat), part<locker_system>(boat), part<optics_system>(boat),
+            part<airlock_system>(boat)};
+  }
+
+  // The components of one crew member, taken once per tick: the systems below get them instead of looking them up.
+  struct crew_parts {
+    crew_body& body;
+    crew_post& post;
+    crew_motion& moving;
+    crew_work& work;
+    crew_pockets& pockets;
+  };
+
+  crew_parts member(const entityid_t id) {
+    return {part<crew_body>(id), part<crew_post>(id), part<crew_motion>(id), part<crew_work>(id), part<crew_pockets>(id)};
+  }
+
+  static crew_view rules(const crew_parts& member) {
+    return {member.post.focused, member.post.remote, member.work, member.pockets.items};
   }
 
   void board(const actor_pose& pose) {
-
     devils_engine::kinesis::character_desc character;
     character.name = "cabin actor";
     character.shape = devils_engine::kinesis::capsule_at_feet(actor_radius, actor_cylinder, actor_radius + actor_cylinder);
@@ -129,40 +177,52 @@ struct cabin::world {
     actor = devils_engine::kinesis::character(space, character, devils_engine::kinesis::jolt::to_glm(fp(pose.feet)),
                                              devils_engine::kinesis::jolt::to_glm(Quat::sIdentity()), stepping);
     actor->SetLinearVelocity(fp(pose.velocity));
-    locomotion = Vec3(pose.velocity.x, 0, pose.velocity.z);
-    slip = Vec3::sZero();
-    fall_speed = pose.velocity.y;
-    published.crew.heading = pose.heading;
-    published.crew.pitch = pose.pitch;
-    published.crew.aboard = true;
-  }
-
-  ~world() {
-    actor.reset();
-    for (const auto id : fixed_ids) remove(id);
-    if (!crate.IsInvalid()) remove(crate);
-    if (!hatch.IsInvalid()) remove(hatch);
+    const auto boarded = member(crew);
+    boarded.moving.locomotion = glm::vec3(pose.velocity.x, 0, pose.velocity.z);
+    boarded.moving.slip = glm::vec3(0);
+    boarded.moving.fall_speed = pose.velocity.y;
+    boarded.body.heading = pose.heading;
+    boarded.body.pitch = pose.pitch;
+    boarded.body.aboard = true;
   }
 
   JPH::BodyInterface& bodies() { return physics.GetBodyInterface(); }
 
-  void remove(const JPH::BodyID id) {
-    bodies().RemoveBody(id);
-    bodies().DestroyBody(id);
+  static devils_engine::kinesis::body_desc wall(const glm::vec3 half, const glm::vec3 centre) {
+    devils_engine::kinesis::body_desc desc;
+    desc.shape = new JPH::BoxShape(fp(half), .012f);
+    desc.position = centre;
+    desc.friction = .82f;
+    desc.layer = wall_layer;
+    desc.kind = devils_engine::kinesis::motion::fixed;
+    return desc;
+  }
+
+  // Queues a body and publishes it at once: the cabin adds its bodies one by one, between steps.
+  devils_engine::kinesis::body_handle admit(const devils_engine::kinesis::body_desc& desc, const std::string_view what) {
+    const auto admitted = registry.queue(desc);
+    const auto status = admitted.status == devils_engine::kinesis::body_status::ok ? registry.publish() : admitted.status;
+    if (status != devils_engine::kinesis::body_status::ok)
+      error{}("submarine_coop interior: {} found no place among {} bodies of the cabin (status {})", what, body_budget,
+              int(status));
+    return admitted.handle;
+  }
+
+  void release(devils_engine::kinesis::body_handle& handle, const std::string_view what) {
+    if (registry.remove(handle) != devils_engine::kinesis::body_status::ok)
+      error{}("submarine_coop interior: {} has no body to remove", what);
+    handle = {};
+  }
+
+  JPH::BodyID jolt_body(const devils_engine::kinesis::body_handle handle) const {
+    return devils_engine::kinesis::jolt::to_jolt(registry.id(handle));
   }
 
   void set_hatch_collider(const bool closed) {
-    if (closed == !hatch.IsInvalid()) return;
-    if (!closed) {
-      remove(hatch);
-      hatch = {};
-      return;
-    }
+    if (closed == bool(hatch)) return;
+    if (!closed) return release(hatch, "the airlock shutter");
     const auto& door = airlock_geometry().shutter;
-    const JPH::BodyCreationSettings settings(new JPH::BoxShape(fp(door.half), .012f), fp(door.centre),
-                                             Quat::sIdentity(), JPH::EMotionType::Static, wall_layer);
-    hatch = bodies().CreateAndAddBody(settings, JPH::EActivation::DontActivate);
-    if (hatch.IsInvalid()) error{}("submarine_coop interior: airlock shutter exhausted {} body slots", body_budget);
+    hatch = admit(wall(door.half, door.centre), "the airlock shutter");
   }
 
   float clear_distance(const glm::vec3 eye, const glm::vec3 direction, const float limit) const {
@@ -188,141 +248,216 @@ struct cabin::world {
     return found;
   }
 
-  bool can_work() const {
-    const auto& crew = published.crew;
-    const auto& face = station_surface(crew.focused);
-    const auto to_station = face.point(glm::vec2(.5f)) - crew.eye;
+  bool can_work(const crew_parts& member) const {
+    const auto& body = member.body;
+    const auto& face = station_surface(member.post.focused);
+    const auto to_station = face.point(glm::vec2(.5f)) - body.eye;
     const auto range = glm::length(to_station);
-    return crew.grounded && glm::distance(work_feet, crew.feet) <= .52f &&
+    return body.grounded && glm::distance(member.moving.work_feet, body.feet) <= .52f &&
            glm::dot(to_station, face.normal()) < -.05f && range <= reach_metres + .14f &&
-           clear_distance(crew.eye, to_station / range, range) >= range - .003f;
+           clear_distance(body.eye, to_station / range, range) >= range - .003f;
   }
 
-  void release_station() {
-    published.crew.focused = station_id::none;
-    published.crew.remote = false;
-    cancel_work(published.crew);
+  static void release_station(const crew_parts& member) {
+    member.post.focused = station_id::none;
+    member.post.remote = false;
+    cancel_work(member.work);
+  }
+
+  // Looking around: free, or holding the rail, where the hull's jolts let go of a crew member pulled too hard.
+  void look(const crew_parts& member, const actor_input& input) const {
+    auto& post = member.post;
+    auto& body = member.body;
+    if (input.leave || (post.focused == station_id::rail && glm::length(motion.frame_delta(body.feet, glm::vec3(0))) > .65f))
+      release_station(member);
+    if (post.focused == station_id::none || post.focused == station_id::rail) {
+      body.heading = std::remainder(body.heading + input.turn_delta, 2 * pi);
+      body.pitch = std::clamp(body.pitch + input.pitch_delta, -1.43f, 1.43f);
+    }
+    if (post.focused == station_id::rail) member.moving.locomotion = member.moving.slip = glm::vec3(0);
   }
 
   // The crew member focuses on a post with use. At a reachable post the commands of the console apply.
-  void operate(const actor_input& input, const std::span<const command> commands, const cabin_motion& motion) {
-    auto& crew = published.crew;
-    if (input.use && crew.focused == station_id::none && crew.aimed_at != station_id::none) {
-      if (crew.aimed_at == station_id::airlock) return;
-      crew.focused = crew.aimed_at;
-      work_feet = crew.feet;
-      if (!can_work()) release_station();
+  void operate(const crew_parts& member, const actor_input& input, const std::span<const command> commands) {
+    auto& post = member.post;
+    if (input.use && post.focused == station_id::none && post.aimed_at != station_id::none) {
+      if (post.aimed_at == station_id::airlock) return;
+      post.focused = post.aimed_at;
+      member.moving.work_feet = member.body.feet;
+      if (!can_work(member)) release_station(member);
       return;
     }
-    if (crew.focused == station_id::none) return;
-    if (!can_work()) {
-      release_station();
+    if (post.focused == station_id::none) return;
+    if (!can_work(member)) {
+      release_station(member);
       return;
     }
-    if (crew.focused == station_id::breaker) advance_work(published.ship, crew);
+    const auto equipment = ship();
+    if (post.focused == station_id::breaker) advance_work(equipment, rules(member));
     for (const auto& order : commands) {
-      if (apply(published.ship, crew, order, motion) == command_result::outside) outside.push_back(order);
+      if (apply(equipment, rules(member), order, motion) == command_result::outside) outside.push_back(order);
     }
   }
 
-  void move(const actor_input& input, const cabin_motion& motion) {
-    const auto facing = Quat::sRotation(Vec3::sAxisY(), -published.crew.heading);
+  void move(const crew_parts& member, const actor_input& input) {
+    const auto& body = member.body;
+    auto& moving = member.moving;
+    const auto facing = Quat::sRotation(Vec3::sAxisY(), -body.heading);
     const auto requested = facing * Vec3(input.forward, 0, input.right);
     const auto desired = requested * (2.65f / std::max(1.0f, requested.Length()));
-    locomotion = approach(locomotion, desired, 15 * tick_seconds);
+    const auto locomotion = approach(fp(moving.locomotion), desired, 15 * tick_seconds);
+    moving.locomotion = glm_vec(locomotion);
 
     const auto gravity = physics.GetGravity();
     if (actor.grounded()) {
       actor->UpdateGroundVelocity();
-      fall_speed = actor->GetGroundVelocity().GetY();
+      moving.fall_speed = actor->GetGroundVelocity().GetY();
     }
-    fall_speed += gravity.GetY() * tick_seconds;
+    moving.fall_speed += gravity.GetY() * tick_seconds;
 
     // A change in the hull's world velocity is perceived in the opposite direction.
     // Floor grip absorbs small changes before the actor begins to slide.
-    const auto actor_centre = published.crew.feet + glm::vec3(0, actor_radius + actor_cylinder, 0);
+    const auto actor_centre = body.feet + glm::vec3(0, actor_radius + actor_cylinder, 0);
     const auto shift = motion.frame_delta(actor_centre, glm_vec(actor->GetLinearVelocity()));
-    const auto delta = published.crew.focused == station_id::rail ? Vec3::sZero() : -fp(shift);
+    const auto delta = member.post.focused == station_id::rail ? Vec3::sZero() : -fp(shift);
     const auto horizontal = Vec3(delta.GetX(), 0, delta.GetZ());
-    slip = approach(slip + horizontal, Vec3::sZero(), (actor.grounded() ? 5.2f : .3f) * tick_seconds);
-    fall_speed += delta.GetY();
-    actor->SetLinearVelocity(locomotion + slip + Vec3(0, fall_speed, 0));
+    const auto slip = approach(fp(moving.slip) + horizontal, Vec3::sZero(), (actor.grounded() ? 5.2f : .3f) * tick_seconds);
+    moving.slip = glm_vec(slip);
+    moving.fall_speed += delta.GetY();
+    actor->SetLinearVelocity(locomotion + slip + Vec3(0, moving.fall_speed, 0));
     actor.update(stepping, tick_seconds, devils_engine::kinesis::jolt::to_glm(gravity), 0, .25f);
-    fall_speed = actor->GetLinearVelocity().GetY();
-
+    moving.fall_speed = actor->GetLinearVelocity().GetY();
   }
 
-  void publish(const cabin_motion& motion) {
-    if (actor) {
-      auto& crew = published.crew;
-      crew.feet = glm_vec(actor->GetPosition());
-      crew.grounded = actor.grounded();
-      crew.eye = crew.feet + glm::vec3(0, 1.59f, 0);
-      const float horizontal = std::cos(crew.pitch);
-      crew.view_direction = {horizontal * std::cos(crew.heading), std::sin(crew.pitch), horizontal * std::sin(crew.heading)};
-      crew.aimed_at = aimed_at(crew.eye, crew.view_direction);
+  // Loose bodies feel the hull's jolts as a force in the opposite direction.
+  void push_cargo() {
+    for (const auto [id, load, attached] : ecs.view<cargo_body, physical_body>()) {
+      static_cast<void>(id);
+      static_cast<void>(load);
+      if (!attached->handle) continue;
+      const auto body = jolt_body(attached->handle);
+      const auto delta = -fp(motion.frame_delta(glm_vec(Vec3(bodies().GetCenterOfMassPosition(body))),
+                                               glm_vec(bodies().GetLinearVelocity(body))));
+      if (!delta.IsNearZero()) bodies().AddForce(body, delta * (crate_mass_kg / tick_seconds));
     }
-    published.cargo_aboard = !crate.IsInvalid();
-    if (published.cargo_aboard) {
-      const auto rotation = bodies().GetRotation(crate);
-      published.cargo_centre = glm_vec(bodies().GetPosition(crate));
-      published.cargo_rotation = {rotation.GetW(), rotation.GetX(), rotation.GetY(), rotation.GetZ()};
+  }
+
+  void drop_lost_cargo() {
+    for (const auto [id, load, attached] : ecs.view<cargo_body, physical_body>()) {
+      static_cast<void>(id);
+      static_cast<void>(load);
+      if (attached->handle && bodies().GetPosition(jolt_body(attached->handle)).Length() > cargo_lost_radius)
+        release(attached->handle, "the lost cargo");
     }
+  }
+
+  // Reads the bodies back into the components after the physics step.
+  void sense_crew(const crew_parts& member) const {
+    auto& body = member.body;
+    body.feet = glm_vec(actor->GetPosition());
+    body.grounded = actor.grounded();
+    body.eye = body.feet + glm::vec3(0, 1.59f, 0);
+    const float horizontal = std::cos(body.pitch);
+    body.view_direction = {horizontal * std::cos(body.heading), std::sin(body.pitch), horizontal * std::sin(body.heading)};
+    member.post.aimed_at = aimed_at(body.eye, body.view_direction);
+  }
+
+  void sense_cargo() {
+    for (const auto [id, load, attached] : ecs.view<cargo_body, physical_body>()) {
+      static_cast<void>(id);
+      load->aboard = bool(attached->handle);
+      if (!load->aboard) continue;
+      const auto body = jolt_body(attached->handle);
+      const auto rotation = bodies().GetRotation(body);
+      load->centre = glm_vec(bodies().GetPosition(body));
+      load->rotation = {rotation.GetW(), rotation.GetX(), rotation.GetY(), rotation.GetZ()};
+    }
+  }
+
+  void sense() {
+    if (actor) sense_crew(member(crew));
+    sense_cargo();
+    arrive(part<helm_system>(boat), motion);
+  }
+
+  void sense(const cabin_motion& now) {
+    motion = now;
+    sense();
+  }
+
+  // Copies the components into the published state.
+  void project() {
+    published.tick = part<cabin_clock>(boat).tick;
+    const auto equipment = ship();
+    published.ship = {equipment.helm, equipment.power, equipment.sonar, equipment.radio, equipment.breaker,
+                      equipment.status, equipment.locker, equipment.optics, equipment.airlock};
+    const auto shown = member(crew);
+    auto& state = published.crew;
+    state.feet = shown.body.feet;
+    state.heading = shown.body.heading;
+    state.pitch = shown.body.pitch;
+    state.grounded = shown.body.grounded;
+    state.eye = shown.body.eye;
+    state.view_direction = shown.body.view_direction;
+    state.aimed_at = shown.post.aimed_at;
+    state.focused = shown.post.focused;
+    state.remote = shown.post.remote;
+    state.aboard = shown.body.aboard;
+    state.work = shown.work;
+    state.pockets = shown.pockets.items;
+    const auto& load = part<cargo_body>(cargo);
+    published.cargo_centre = load.centre;
+    published.cargo_rotation = load.rotation;
+    published.cargo_aboard = load.aboard;
     published.motion = motion;
-    arrive(published.ship.helm, motion);
   }
 
-  void step(const actor_input& input, const std::span<const command> commands, const cabin_motion& motion) {
-    ++published.tick;
+  void step(const actor_input& received, const std::span<const command> commands, const cabin_motion& now) {
+    ++part<cabin_clock>(boat).tick;
+    motion = now;
     outside.clear();
-    auto& crew = published.crew;
-    if (input.leave || (crew.focused == station_id::rail &&
-        glm::length(motion.frame_delta(crew.feet, glm::vec3(0))) > .65f))
-      release_station();
-    const bool free = crew.focused == station_id::none;
-    if (free || crew.focused == station_id::rail) {
-      crew.heading = std::remainder(crew.heading + input.turn_delta, 2 * pi);
-      crew.pitch = std::clamp(crew.pitch + input.pitch_delta, -1.43f, 1.43f);
-    }
-    if (crew.focused == station_id::rail) locomotion = slip = Vec3::sZero();
-    if (actor) move(free ? input : actor_input{}, motion);
-    if (!crate.IsInvalid()) {
-      const auto cargo_delta = -fp(motion.frame_delta(glm_vec(Vec3(bodies().GetCenterOfMassPosition(crate))),
-                                                     glm_vec(bodies().GetLinearVelocity(crate))));
-      if (!cargo_delta.IsNearZero()) bodies().AddForce(crate, cargo_delta * (crate_mass_kg / tick_seconds));
-    }
+    auto& input = part<actor_input>(crew);
+    input = received;
+    const auto aboard = member(crew);
+    look(aboard, input);
+    if (actor) move(aboard, aboard.post.focused == station_id::none ? input : actor_input{});
+    push_cargo();
     space.step(stepping, tick_seconds, 1);
-    if (!crate.IsInvalid() && bodies().GetPosition(crate).Length() > cargo_lost_radius) {
-      remove(crate);
-      crate = JPH::BodyID();
-    }
-    publish(motion);
-    if (actor && !input.leave) operate(input, commands, motion);
-    advance(published.ship);
+    drop_lost_cargo();
+    sense();
+    if (actor && !input.leave) operate(aboard, input, commands);
+    advance(ship());
+    project();
   }
 };
 
-cabin::cabin(const devils_engine::kinesis::runtime&, const cabin_motion& initial, const float cargo_friction)
-  : world_(std::make_unique<world>(initial, cargo_friction)) {}
+cabin::cabin(const devils_engine::kinesis::runtime&, devils_engine::aesthetics::world& ecs, const entityid_t boat,
+             const cabin_motion& initial, const float cargo_friction)
+  : world_(std::make_unique<world>(ecs, boat, initial, cargo_friction)) {}
 cabin::~cabin() = default;
 void cabin::step(const actor_input& input, const std::span<const command> commands, const cabin_motion& motion) {
   world_->step(input, commands, motion);
 }
 std::span<const command> cabin::outside() const noexcept { return world_->outside; }
-void cabin::show_dock(const dock_panel dock) { world_->published.ship.airlock.docking = dock; }
+void cabin::show_dock(const dock_panel dock) {
+  world_->part<airlock_system>(world_->boat).docking = dock;
+  world_->project();
+}
 void cabin::mark_port(const glm::dvec3 position) {
-  auto& sonar = world_->published.ship.sonar;
+  auto& sonar = world_->part<sonar_system>(world_->boat);
   sonar.mark = navigation_mark{position, "PORT"};
   sonar.target_y = position.y;
+  world_->project();
 }
 void cabin::secure_helm() {
-  auto& state = world_->published;
-  heave_to(state.ship.helm, state.motion);
+  heave_to(world_->part<helm_system>(world_->boat), world_->motion);
+  world_->project();
 }
 void cabin::update_hatch(const bool open) {
-  auto& opening = world_->published.ship.airlock.hatch_opening;
+  auto& opening = world_->part<airlock_system>(world_->boat).hatch_opening;
   opening = std::clamp(opening + (open ? .046f : -.046f), 0.0f, 1.0f);
   world_->set_hatch_collider(opening < 1);
+  world_->project();
 }
 actor_pose cabin::actor() const {
   if (!world_->actor) error{}("submarine_coop interior tick {}: actor pose requested while nobody is aboard", world_->published.tick);
@@ -331,14 +466,18 @@ actor_pose cabin::actor() const {
 }
 void cabin::leave_actor() {
   world_->actor.reset();
-  world_->release_station();
-  world_->published.crew.aboard = false;
-  world_->published.crew.aimed_at = station_id::none;
+  world_->release_station(world_->member(world_->crew));
+  world_->part<crew_body>(world_->crew).aboard = false;
+  world_->part<crew_post>(world_->crew).aimed_at = station_id::none;
+  world_->project();
 }
 void cabin::board_actor(const actor_pose& pose) {
   world_->board(pose);
-  world_->publish(world_->published.motion);
+  world_->sense();
+  world_->project();
 }
 const cabin_state& cabin::state() const noexcept { return world_->published; }
+entityid_t cabin::crew() const noexcept { return world_->crew; }
+entityid_t cabin::cargo() const noexcept { return world_->cargo; }
 
 }

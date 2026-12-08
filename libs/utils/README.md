@@ -118,8 +118,9 @@ ctest --test-dir build-release -R '\[example\]' --output-on-failure
   scratch, который нельзя публиковать. Входные spans не должны ссылаться на выходной буфер.
   Reader ограничивает байты, число декодируемых значений и глубину (`decode_limits`),
   принимает только 0/1 для bool/presence. Он изменяет кандидат, а не обеспечивает rollback.
-- `serial_glm.h`: канонические `adapter<glm::vec2/3/4>` (`"glm.vec2f"`...); имена входят в
-  layout-хеш и отпечатки схем, менять их — менять байты у всех потребителей.
+- `serial_glm.h`: канонические `adapter<glm::vec2/3/4>` (`"glm.vec2f"`...), `glm::dvec3`
+  (`"glm.vec3d"`, f64) и `glm::quat` (`"glm.quatf"`, x y z w); имена входят в layout-хеш и
+  отпечатки схем, менять их — менять байты у всех потребителей.
 - `state_schema.h`: полный документ из явно версионированных секций с устойчивыми id.
   `write(host, document, section_scratch)` переиспользует обе capacity и допускает рост;
   `try_write` — ограниченный вариант. Декодирование и проверки идут в `Host::staging_type`,

@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <string>
 #include <string_view>
 
 #include <glm/vec2.hpp>
@@ -34,8 +35,8 @@ struct cabin_motion {
 };
 
 struct navigation_mark {
-  glm::dvec3 position;
-  std::string_view name;
+  glm::dvec3 position{0};
+  std::string name;
 };
 
 // Placeholder radio contacts until the world has signal sources: the screens check draws and selects them, the game
@@ -121,7 +122,8 @@ struct airlock_system {
   std::optional<dock_panel> docking;
 };
 
-// Boat equipment. It belongs to the boat rather than to a player and keeps working with nobody aboard.
+// Boat equipment. It belongs to the boat rather than to a player and keeps working with nobody aboard. Each system is
+// a component of the boat's entity (components.h); ship_state is the copy the cabin publishes for screens and panels.
 struct ship_state {
   helm_system helm;
   power_system power;
@@ -144,7 +146,7 @@ struct crew_work {
   uint32_t age = 0;
 };
 
-// One crew member as the simulation sees them. The cursor and unfinished gestures stay with the console.
+// One crew member as the simulation publishes them. The cursor and unfinished gestures stay with the console.
 struct crew_state {
   glm::vec3 feet{0};
   float heading = 0;
@@ -202,13 +204,35 @@ bool allowed(station_id, verb);
 // outside: valid, but carried out by the owner of the hull, for example the docking clamp.
 enum class command_result : uint8_t { applied, refused, outside };
 
+// The boat's equipment as the rules see it: references to the systems, wherever they live (the components of the boat's
+// entity, or a published ship_state).
+struct ship_view {
+  helm_system& helm;
+  power_system& power;
+  sonar_system& sonar;
+  radio_system& radio;
+  breaker_box& breaker;
+  status_display& status;
+  locker_system& locker;
+  optics_system& optics;
+  airlock_system& airlock;
+};
+
+// What the rules of the posts change in a crew member.
+struct crew_view {
+  station_id& focused;
+  bool& remote;
+  crew_work& work;
+  std::array<uint8_t, 2>& pockets;
+};
+
 // The caller has already checked that the crew member stands at the focused post and can reach it.
-command_result apply(ship_state&, crew_state&, const command&, const cabin_motion&);
+command_result apply(ship_view, crew_view, const command&, const cabin_motion&);
 // Equipment that moves on its own each tick.
-void advance(ship_state&);
+void advance(ship_view);
 // Work of a crew member at the breaker box.
-void advance_work(ship_state&, crew_state&);
-void cancel_work(crew_state&);
+void advance_work(ship_view, crew_view);
+void cancel_work(crew_work&);
 
 // Helm actions that also have system triggers, such as a power cut or the docking clamp.
 void heave_to(helm_system&, const cabin_motion&);
@@ -218,7 +242,7 @@ void cruise_to(helm_system&, glm::dvec3 destination, const cabin_motion&);
 
 // The autopilot.
 float ordered_course(const helm_system&, const cabin_motion&);
-helm steer(const ship_state&, const cabin_motion&);
+helm steer(const helm_system&, const power_system&, const cabin_motion&);
 void arrive(helm_system&, const cabin_motion&);
 
 }

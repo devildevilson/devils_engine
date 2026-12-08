@@ -1,6 +1,7 @@
 // The hull in GN09 without the cabin: chunk streaming with a collision layer held back and released, the slide across
-// a chunk seam with origin shifts, and the cabin's frame delta on a turning, rebased hull. Scenarios of the helm, the
-// voyage and docking are left to the replays (panel, dock, optics): new content changes them on every step.
+// a chunk seam with origin shifts, and the cabin's frame delta on a turning, rebased hull; the session's ECS world as a
+// snapshot. Scenarios of the helm, the voyage and docking are left to the replays (panel, dock, optics): new content
+// changes them on every step.
 
 #include "voyage.h"
 
@@ -11,7 +12,10 @@
 #include <iostream>
 #include <thread>
 
+#include "devils_engine/aesthetics/serialization.h"
 #include "devils_engine/utils/error.h"
+#include "cabin_resources.h"
+#include "components.h"
 #include "runtime.h"
 
 namespace submarine_coop {
@@ -165,6 +169,54 @@ void verify_turning_frame() {
 }
 }
 
+namespace submarine_coop {
+namespace {
+
+// The components of the session's world make a snapshot: dump, stage and dump again give the same bytes, and the staged
+// components are what the cabin published. Restoring the physics from it is not checked here.
+void verify_cabin_snapshot(const devils_engine::kinesis::runtime& physics) {
+  using namespace interior;
+  namespace serial = devils_engine::aesthetics::serial;
+  load_cabin(SUBMARINE_CABIN_RESOURCES);
+  devils_engine::aesthetics::world ecs;
+  const auto boat = ecs.gen_entityid();
+  cabin_motion motion;
+  motion.heading = .4f;
+  motion.position = {10, -40, 5};
+  cabin room(physics, ecs, boat, motion, .32f);
+  room.mark_port({12.5, -41, 7.25});
+  room.show_dock({2.5, dock_status::align});
+  for (int i = 0; i < 40; ++i) {
+    room.update_hatch(true);
+    room.step({.forward = 1, .turn_delta = .02f}, {}, motion);
+  }
+
+  const auto bytes = serial::dump_world(&ecs);
+  serial::reader input(bytes);
+  auto staged = serial::stage_world(input);
+  if (!staged) error{}("cabin snapshot: the session's world of {} bytes does not load back", bytes.size());
+  if (serial::dump_world(&*staged) != bytes) error{}("cabin snapshot: the loaded world dumps other bytes");
+
+  const auto& state = room.state();
+  const auto* clock = staged->get<cabin_clock>(boat);
+  const auto* sonar = staged->get<sonar_system>(boat);
+  const auto* airlock = staged->get<airlock_system>(boat);
+  const auto* body = staged->get<crew_body>(room.crew());
+  const auto* moving = staged->get<crew_motion>(room.crew());
+  const auto* load = staged->get<cargo_body>(room.cargo());
+  if (clock == nullptr || sonar == nullptr || airlock == nullptr || body == nullptr || moving == nullptr || load == nullptr)
+    error{}("cabin snapshot: a component of the boat, the crew member or the cargo is missing after loading");
+  if (clock->tick != state.tick || !sonar->mark || sonar->mark->name != "PORT" ||
+      sonar->mark->position != state.ship.sonar.mark->position || airlock->hatch_opening != state.ship.airlock.hatch_opening ||
+      !airlock->docking || airlock->docking->status != dock_status::align || body->feet != state.crew.feet ||
+      body->heading != state.crew.heading || moving->locomotion == glm::vec3(0) ||
+      load->centre != state.cargo_centre || load->rotation != state.cargo_rotation)
+    error{}("cabin snapshot: the loaded components differ from the cabin's published state at tick {}", state.tick);
+}
+
+}
+}
+
 int main() {
   using namespace submarine_coop;
   gn09_next::runtime world;
@@ -172,5 +224,6 @@ int main() {
   const auto start = starting_site(world, seed);
   verify_streaming_and_seam(physics, world, start);
   verify_turning_frame();
+  verify_cabin_snapshot(physics);
   return 0;
 }
