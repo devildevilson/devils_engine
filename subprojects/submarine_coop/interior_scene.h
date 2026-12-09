@@ -27,6 +27,7 @@ public:
 private:
   void build_structure(const structure_view&, bool overview);
   void draw_reticle(const crew_state&, bool aiming);
+  void draw_figure(const interior::crew_figure&, glm::vec3 feet);
   void draw_water(const structure_view&);
 
   vertices structure_;
@@ -36,6 +37,7 @@ private:
   std::vector<devils_engine::phy03::primitive_view::triangle> cargo_mesh_;
   std::vector<devils_engine::phy03::primitive_view::triangle> cargo_band_;
   std::vector<devils_engine::phy03::primitive_view::triangle> actor_mesh_;
+  std::array<std::vector<devils_engine::phy03::primitive_view::triangle>, boat::limb_count> limb_meshes_;
 };
 
 class station_camera {

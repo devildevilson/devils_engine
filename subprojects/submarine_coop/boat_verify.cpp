@@ -5,6 +5,7 @@
 // (boat_water.h): water poured between rooms is kept, a holed room under the sea fills to the sea's head while a shut
 // door keeps its neighbour dry, and the dive lock fills and drains with its doors following the water.
 
+#include "boat_crew.h"
 #include "boat_design.h"
 #include "boat_hull.h"
 #include "boat_water.h"
@@ -19,6 +20,7 @@
 #include <Jolt/Jolt.h>
 #include <Jolt/Physics/Character/CharacterVirtual.h>
 #include <Jolt/Physics/PhysicsSystem.h>
+#include <Jolt/Physics/Ragdoll/Ragdoll.h>
 
 #include "devils_engine/kinesis/jolt/convert.h"
 #include "devils_engine/kinesis/runtime.h"
@@ -99,26 +101,53 @@ struct interior {
   boat::deck_sheets sheets;
   boat::hull_view view{plating, casing, patches, openings, sheets};
   boat::hull_bodies hull;
+  boat::compartment_water water;
+  boat::water_memory memory;
+  boat::water_controls controls;
+  boat::water_view waters{water, memory, controls};
+  boat::water_model model;
   boat::crew_walker walker;
   devils_engine::kinesis::character actor;
+  JPH::Ref<JPH::Ragdoll> doll;
   boat::crew_stance stance;
   const devils_engine::kinesis::character* crew[1]{};
+  uint64_t tick = 0;
+  // Where the sea stands over the set while the water flows (`flowing`); below the floor the sea stays out.
+  float sea = -10.0f;
+  bool flowing = false;
+  bool disabled = false;
 
   explicit interior(const boat::boat_layout& layout)
       : layout(layout), space(boat::interior_world(layout, "boat verify")),
         registry(space, {boat::structure_bodies(layout), boat::structure_bodies(layout)}),
-        hull(layout, space, registry, view),
+        hull(layout, space, registry, view), model(layout),
         actor(space, walker.character("boat verify crew", nullptr), devils_engine::kinesis::jolt::to_glm(layout.spawn),
-              glm::quat::wxyz(1, 0, 0, 0), stepping) {
+              glm::quat::wxyz(1, 0, 0, 0), stepping),
+        doll(walker.make_doll(space.system())) {
     crew[0] = &actor;
+    model.start(waters);
+    model.advance(view, waters, hull, sea, false);
   }
+  ~interior() {
+    if (space.system().GetBodyInterface().IsAdded(doll->GetBodyID(0))) doll->RemoveFromPhysicsSystem();
+  }
+  interior(const interior&) = delete;
+  interior& operator=(const interior&) = delete;
+
+  boat::crew_walker::context context() { return {space, stepping, registry, hull, model, tick}; }
 
   void step(const boat::walk_input& input) {
-    walker.step(actor, stance, input, hull, {}, stepping, registry);
+    ++tick;
+    if (flowing) model.advance(view, waters, hull, sea, false);
+    walker.step(actor, *doll, stance, input, {}, disabled, context());
     space.step(stepping, boat::tick_seconds, 1);
+    walker.settle(actor, *doll, stance, disabled, context());
   }
 
-  boat::occupants around() const { return {crew, {}}; }
+  boat::Vec3 feet() const { return boat::crew_walker::feet(space.system(), actor, *doll, stance); }
+  bool lying() const { return stance.mode == boat::crew_mode::fallen; }
+
+  boat::occupants around() const { return {crew, {}, boat::crew_walker::limbs(*doll, stance)}; }
 };
 
 void verify_hull(const boat::boat_layout& layout) {
@@ -212,11 +241,10 @@ void verify_hull(const boat::boat_layout& layout) {
 void verify_water(const boat::boat_layout& layout) {
   interior boat_world(layout);
   auto& w = boat_world;
-  boat::compartment_water water;
-  boat::water_memory memory;
-  boat::water_controls controls;
-  const boat::water_view state{water, memory, controls};
-  boat::water_model model(layout);
+  auto& water = w.water;
+  auto& controls = w.controls;
+  const auto& state = w.waters;
+  auto& model = w.model;
   model.start(state);
   const auto rooms = layout.compartments.size();
   const auto total = [&] {
@@ -313,12 +341,120 @@ void verify_water(const boat::boat_layout& layout) {
                            poured, spread, flooded.id, deep_sea, dry_behind, lock_note);
 }
 
+// Тело в воде (boat_crew.h): упавший сам встаёт на сухом полу, выведенный из строя лежит, первичный напор из пробоины сбивает
+// стоящего у неё, над глубиной идущий ложится пловцом, а упавшая там кукла всплывает пловцом.
+void verify_crew(const boat::boat_layout& layout) {
+  using boat::Vec3;
+  const auto spawn_room = layout.locate(layout.spawn + Vec3(0, .2f, 0));
+  const auto settle = [](interior& w) {
+    for (int tick = 0; tick < 60; ++tick) w.step({});
+  };
+  const auto ticks_until = [](interior& w, const int limit, const boat::walk_input& input, const auto& done) {
+    int ticks = 0;
+    for (; ticks < limit && !done(); ++ticks) w.step(input);
+    return ticks;
+  };
+
+  // Упасть самому и встать на сухом полу.
+  int rose = 0;
+  {
+    interior w(layout);
+    settle(w);
+    w.step({.fall = true});
+    if (!w.lying()) error{}("boat verify '{}': the crew member did not fall as the doll on purpose", layout.name);
+    rose = ticks_until(w, 600, {}, [&] { return w.stance.mode == boat::crew_mode::upright; });
+    for (int tick = 0; tick < 30; ++tick) w.step({});
+    const auto feet = w.feet();
+    if (w.stance.mode != boat::crew_mode::upright || !w.actor.grounded() || layout.locate(feet + Vec3(0, .2f, 0)) != spawn_room)
+      error{}("boat verify '{}': the doll fallen at the spawn did not stand up in '{}' in 10 s: mode {}, grounded {}, feet "
+              "({:.2f}, {:.2f}, {:.2f})", layout.name, layout.region_name(spawn_room), int(w.stance.mode), w.actor.grounded(),
+              feet.GetX(), feet.GetY(), feet.GetZ());
+  }
+
+  // Выведенный из строя падает и не встаёт.
+  {
+    interior w(layout);
+    settle(w);
+    w.disabled = true;
+    for (int tick = 0; tick < 600; ++tick) w.step({});
+    if (!w.lying()) error{}("boat verify '{}': the crew member out of action did not lie as the doll", layout.name);
+  }
+
+  // Первичный напор: стоящий в струе из пробоины под 60 м моря падает куклой.
+  float knocked_by = 0;
+  {
+    interior w(layout);
+    settle(w);
+    w.sea = 60;
+    w.flowing = true;
+    w.model.advance(w.view, w.waters, w.hull, w.sea, false);
+    const boat::jet* strongest = nullptr;
+    for (const auto& stream : w.model.jets()) {
+      if (!stream.spray && size_t(layout.locate(stream.mouth)) < layout.compartments.size() &&
+          (!strongest || stream.flow > strongest->flow))
+        strongest = &stream;
+    }
+    if (!strongest) error{}("boat verify '{}': the set's hits under the sea give no jet into a room", layout.name);
+    const auto stream = *strongest;
+    const auto room = layout.locate(stream.mouth);
+    std::optional<Vec3> stand;
+    for (float along = .5f; along < 3 && !stand; along += .1f) {
+      const auto point = stream.mouth + stream.axis * along;
+      const auto ground = w.hull.floor_under(point + Vec3(0, .3f, 0));
+      if (!ground || point.GetY() - *ground > 1.6f || point.GetY() < *ground) continue;
+      const auto feet = Vec3(point.GetX(), *ground + .02f, point.GetZ());
+      if (layout.locate(feet + Vec3(0, .2f, 0)) == room) stand = feet;
+    }
+    if (!stand) error{}("boat verify '{}': nowhere to stand in the jet into '{}'", layout.name, layout.region_name(room));
+    w.actor->SetPosition(JPH::RVec3(*stand));
+    w.actor.refresh(w.stepping);
+    ticks_until(w, 60, {}, [&] {
+      knocked_by = std::max(knocked_by, w.stance.force);
+      return w.lying();
+    });
+    if (!w.lying())
+      error{}("boat verify '{}': the jet into '{}' did not knock down the crew member standing in it (at most {:.0f} N, "
+              "knockdown {:.0f} N)", layout.name, layout.region_name(room), knocked_by, layout.knockdown);
+  }
+
+  // Над глубиной: вода на 1,9 м над полом у места появления; идущий ложится пловцом, кукла всплывает пловцом.
+  int surfaced = 0;
+  {
+    interior w(layout);
+    settle(w);
+    const float surface = w.feet().GetY() + 1.9f;
+    for (size_t i = 0; i < layout.compartments.size(); ++i) {
+      const auto& room = layout.compartments[i];
+      w.water.volume[i] = room.volume_at(std::clamp(surface, room.floor, room.top) - room.floor);
+    }
+    w.model.advance(w.view, w.waters, w.hull, w.sea, false);
+    const float deep = w.model.surface_at(w.feet() + Vec3(0, .2f, 0)) - w.feet().GetY();
+    if (deep < layout.handling.neck_m + .2f)
+      error{}("boat verify '{}': '{}' holds only {:.2f} m of water over the floor at the spawn", layout.name,
+              layout.region_name(spawn_room), deep);
+    ticks_until(w, 120, {.direction = Vec3(0, 0, 1)}, [&] { return w.stance.swim; });
+    if (!w.stance.swim) error{}("boat verify '{}': the crew member in {:.2f} m of water did not swim", layout.name, deep);
+    w.step({.fall = true});
+    if (!w.lying()) error{}("boat verify '{}': the swimmer did not fall as the doll on purpose", layout.name);
+    surfaced = ticks_until(w, 1200, {}, [&] { return w.stance.mode != boat::crew_mode::fallen; });
+    if (w.lying() || !w.stance.swim)
+      error{}("boat verify '{}': the doll over {:.2f} m of water did not come up as a swimmer in 20 s (mode {})", layout.name,
+              deep, int(w.stance.mode));
+  }
+
+  std::cout << std::format("Coastal crew: the doll rises in {:.1f} s, the crew member out of action lies, a jet of {:.0f} N "
+                           "knocks down (knockdown {:.0f} N), deep water is swum and the doll there surfaces as a swimmer "
+                           "in {:.1f} s\n", rose * boat::tick_seconds, knocked_by, layout.knockdown,
+                           surfaced * boat::tick_seconds);
+}
+
 int main() {
   const devils_engine::kinesis::runtime physics;
   const auto coastal = load_coastal();
   verify_coastal(coastal);
   verify_hull(coastal);
   verify_water(coastal);
+  verify_crew(coastal);
   verify_refusals();
   return 0;
 }

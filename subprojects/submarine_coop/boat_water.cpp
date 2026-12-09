@@ -34,6 +34,16 @@ constexpr int jet_samples = 64;
 // Устье струи — чуть внутри стороны, куда она бьёт, чтобы луч не упёрся в края самого отверстия.
 constexpr float mouth_clearance = .03f;
 
+bool room_of(const boat_layout& layout, const region where) { return size_t(where) < layout.compartments.size(); }
+
+// Проём между отсеками или наружу, через который может идти вода.
+bool flows(const boat_layout& layout, const doorway& door) {
+  const auto side = [&](const region r) { return r == region::outside || room_of(layout, r); };
+  return door.a != door.b && side(door.a) && side(door.b);
+}
+
+}
+
 std::optional<std::pair<Vec3, float>> suction(const jet& stream, const Vec3 point, const float pad) {
   const auto rel = point - stream.mouth;
   if (rel.Dot(stream.axis) >= -.02f) return std::nullopt;
@@ -49,11 +59,6 @@ Vec3 closest_on_segment(const Vec3 a, const Vec3 b, const Vec3 point) {
   const float t = length > 1e-12f ? std::clamp((point - a).Dot(line) / length, 0.0f, 1.0f) : 0.0f;
   return a + line * t;
 }
-
-// Касание тела струёй: доля сечения струи, которую закрывает тело, и расстояние от устья, где тело первым встречает струю.
-struct jet_contact {
-  float share, along;
-};
 
 std::optional<jet_contact> contact(const jet& stream, const Vec3 a, const Vec3 b, const float radius) {
   if (stream.spray || stream.flow <= 0) return std::nullopt;
@@ -83,16 +88,6 @@ float mean_speed(const jet& stream, const float along) {
   return std::min(stream.speed, std::sqrt(stream.momentum(along) / (water_density * pi * width * width)));
 }
 
-bool room_of(const boat_layout& layout, const region where) { return size_t(where) < layout.compartments.size(); }
-
-// Проём между отсеками или наружу, через который может идти вода.
-bool flows(const boat_layout& layout, const doorway& door) {
-  const auto side = [&](const region r) { return r == region::outside || room_of(layout, r); };
-  return door.a != door.b && side(door.a) && side(door.b);
-}
-
-}
-
 float jet::momentum(const float along) const {
   const float damp = fade > 0 && wet > 0 ? std::exp(-std::clamp(along, 0.0f, wet) / fade) : 1.0f;
   return water_density * flow * speed * damp;
@@ -118,7 +113,7 @@ float pressure_limit(const boat_layout& layout, const crew_pressure& crew) {
 }
 
 water_model::water_model(const boat_layout& layout)
-  : layout_(layout), levels_(layout.compartments.size()), goals_(layout.compartments.size()),
+  : layout_(layout), levels_(layout.compartments.size()), fullness_(layout.compartments.size()), goals_(layout.compartments.size()),
     heads_(layout.compartments.size()), filled_(layout.compartments.size()), door_flows_(layout.passages.size()),
     patch_flows_(layout.patches.size()) {}
 
@@ -153,6 +148,14 @@ bool water_model::submerged(const Vec3 point) const {
   if (!room_of(layout_, room)) return false;
   return point.GetY() < layout_.compartments[size_t(room)].floor + levels_[size_t(room)];
 }
+
+float water_model::surface_at(const Vec3 point) const {
+  const auto room = where(point);
+  if (room == region::outside) return sea_;
+  return room_of(layout_, room) ? layout_.compartments[size_t(room)].floor + levels_[size_t(room)] : point.GetY();
+}
+
+float water_model::fullness(const region where) const { return room_of(layout_, where) ? fullness_[size_t(where)] : 1.0f; }
 
 float water_model::fill_goal(const region chamber) const {
   const auto& room = layout_.compartments[size_t(chamber)];
@@ -570,6 +573,7 @@ bool water_model::advance(const hull_view& view, const water_view& state, hull_b
   for (size_t i = 0; i < rooms; ++i) {
     volume[i] = std::min(volume[i], full(i));
     levels_[i] = layout_.compartments[i].depth_at(volume[i]);
+    fullness_[i] = volume[i] / full(i);
     goals_[i] = fill_goal(region(i));
   }
   return tear_sheets(view, hull);

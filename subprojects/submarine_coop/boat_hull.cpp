@@ -31,18 +31,6 @@ using devils_engine::utils::error;
 using JPH::RVec3;
 
 constexpr float pi = std::numbers::pi_v<float>;
-// Шаг: идущий сам зашагивает на кромку до 0,45 м (высокая ступень, край настила над трюмом),
-// присевший — до 0,25 м. Прыжок: 3,7 м/с вверх — около 0,7 м, на ящик или высокий уступ.
-constexpr float step_up = .45f;
-constexpr float low_step_up = .25f;
-constexpr float jump_speed = 3.7f;
-constexpr float standing_height = 1.76f;
-constexpr float crouch_height = .99f;
-// Камера догоняет глаз после смены тела (встал, присел) за эту постоянную времени.
-constexpr float eye_settle = .12f;
-constexpr float walking_speed = 3.0f;
-constexpr float crouched_speed = 1.55f;
-constexpr float ladder_speed = 1.65f;
 // Тело кожуха собирает столько треугольников подряд: разрыв пересобирает только свои куски.
 constexpr size_t casing_chunk = 256;
 // Отрезанный кусок обшивки ищется заливкой не дальше стольких ячеек: больше — это сам корпус.
@@ -53,9 +41,10 @@ constexpr uint32_t aperture_plates = 4;
 constexpr uint32_t loose_bodies = 64;
 constexpr float reach = 2.35f;
 
-constexpr kinesis::layer interior_layers[] = {{"fixture", 0}, {"cargo", 1}, {"actor", 1}};
+constexpr kinesis::layer interior_layers[] = {{"fixture", 0}, {"cargo", 1}, {"actor", 1}, {"doll", 1}};
 constexpr kinesis::layer_pair interior_collisions[] = {
-  {fixture_layer, cargo_layer}, {cargo_layer, cargo_layer}, {fixture_layer, actor_layer}, {cargo_layer, actor_layer}};
+  {fixture_layer, cargo_layer}, {cargo_layer, cargo_layer}, {fixture_layer, actor_layer}, {cargo_layer, actor_layer},
+  {fixture_layer, doll_layer}, {cargo_layer, doll_layer}, {doll_layer, doll_layer}};
 
 uint64_t mix(uint64_t x) {
   x += 0x9e3779b97f4a7c15ull;
@@ -73,11 +62,6 @@ float unit(const uint32_t seed, const uint64_t a, const uint64_t b = 0, const ui
 uint32_t casing_pieces(const boat_layout& layout) {
   const size_t faces = layout.casing ? layout.casing->faces.size() : 0;
   return uint32_t((faces + casing_chunk - 1) / casing_chunk);
-}
-
-kinesis::shape_ref capsule(const float height) {
-  const float half_height = height / 2;
-  return kinesis::capsule_at_feet(crew_radius, half_height - crew_radius, half_height);
 }
 
 }
@@ -119,7 +103,7 @@ struct hull_bodies::state {
   // Взгляд экипажа не упирается в тела самого экипажа.
   class not_crew final : public JPH::ObjectLayerFilter {
   public:
-    bool ShouldCollide(const JPH::ObjectLayer layer) const override { return layer != actor_layer; }
+    bool ShouldCollide(const JPH::ObjectLayer layer) const override { return layer != actor_layer && layer != doll_layer; }
   };
 
   const boat_layout& layout;
@@ -226,6 +210,10 @@ struct hull_bodies::state {
         return true;
     }
     const auto& bodies = physics.GetBodyInterface();
+    for (const auto limb : around.limbs) {
+      if (!limb.IsInvalid() && touches(bodies.GetShape(limb).GetPtr(), JPH::Mat44(bodies.GetCenterOfMassTransform(limb))))
+        return true;
+    }
     for (const auto handle : around.loose) {
       const auto body = jolt(handle);
       if (body.IsInvalid()) continue;
@@ -969,86 +957,5 @@ collision_stats hull_bodies::plating_collision() const {
 
 Vec3 hull_bodies::gravity() const { return state_->physics.GetGravity(); }
 const JPH::BodyInterface& hull_bodies::bodies() const { return state_->physics.GetBodyInterface(); }
-
-crew_walker::crew_walker() : standing_(capsule(standing_height)), crouching_(capsule(crouch_height)) {}
-
-kinesis::character_desc crew_walker::character(const std::string_view name, const JPH::BodyFilter* filter) const {
-  kinesis::character_desc setting;
-  setting.name = name;
-  setting.shape = standing_;
-  setting.padding = .015f;
-  setting.support_height = crew_radius;
-  setting.max_strength = 220.0f;
-  setting.layer = actor_layer;
-  setting.body_filter = filter;
-  return setting;
-}
-
-Vec3 crew_walker::eye(const kinesis::character& actor, const crew_stance& stance) {
-  return Vec3(actor->GetPosition()) + Vec3(0, stance.low ? crouching_eye : standing_eye, 0) +
-         kinesis::jolt::to_jolt(stance.eye_offset);
-}
-
-void crew_walker::step(kinesis::character& actor, crew_stance& stance, const walk_input& input, const hull_bodies& hull,
-                       const std::span<const kinesis::body_handle> pushed, kinesis::step_context& stepping,
-                       const kinesis::body_registry& registry) const {
-  const auto gravity = hull.gravity();
-  const auto& handling = hull.layout().handling;
-  stance.eye_offset *= std::exp(-tick_seconds / eye_settle);
-  const bool ladder = hull.ladder_at(Vec3(actor->GetPosition())) != nullptr;
-  const Vec3 direction = input.direction.LengthSq() > 1 ? input.direction.Normalized() : input.direction;
-  if (input.crouch != stance.low) {
-    const auto seen = eye(actor, stance);
-    if (actor.set_shape(stepping, (input.crouch ? crouching_ : standing_).get(), .041f)) {
-      stance.low = input.crouch;
-      // Тело сменилось мгновенно, взгляд — нет: смещение глаза гаснет за несколько кадров.
-      stance.eye_offset += kinesis::jolt::to_glm(seen - eye(actor, stance));
-    }
-  }
-  const float walking = stance.low ? crouched_speed : walking_speed;
-  const float immersion = std::clamp(input.immersion, 0.0f, 1.0f);
-  const float speed = std::lerp(walking, std::min(walking, handling.neck_mps), immersion);
-  // По лестнице идут и вверх, и вниз: Y направления поднимает.
-  auto velocity = ladder ? direction * ladder_speed : direction * Vec3(1, 0, 1) * speed;
-  if (const auto* zone = ladder ? hull.ladder_at(Vec3(actor->GetPosition())) : nullptr;
-      zone && float(actor->GetPosition().GetY()) >= zone->stop)
-    velocity.SetY(std::min(0.0f, velocity.GetY()));
-  // Своя вертикальная скорость — прыжок и падение — хранится отдельно от того, что добавляет снос.
-  const bool on_ground = actor.grounded();
-  if (ladder) {
-    stance.climb = 0;
-  } else {
-    stance.climb = on_ground ? 0.0f : stance.climb + gravity.GetY() * tick_seconds;
-    // В воде по шею прыжок вдвое ниже.
-    if (input.jump && on_ground) stance.climb = jump_speed * std::lerp(1.0f, .5f, immersion);
-    velocity.SetY(stance.climb);
-  }
-  auto total = velocity + input.carried;
-  // Несбитый цепляется руками за проём и стены и продвигается по своему ходу хотя бы на `grip`.
-  const auto course = ladder ? direction : direction * Vec3(1, 0, 1);
-  if (course.LengthSq() > .01f && handling.grip_mps > 0) {
-    const auto way = course.Normalized();
-    const float need = std::min(handling.grip_mps, speed) * std::min(1.0f, course.Length());
-    const float along = total.Dot(way);
-    if (along < need) total += way * (need - along);
-  }
-  actor->SetLinearVelocity(total);
-  // На подвижное тело (ящик) не зашагивают — его толкают, а забраться можно прыжком: шаг выключен, пока тело в
-  // пределах шага от капсулы.
-  const auto& bodies = hull.bodies();
-  const auto feet = Vec3(actor->GetPosition());
-  const bool pushing = std::ranges::any_of(pushed, [&](const kinesis::body_handle handle) {
-    const auto body = kinesis::jolt::to_jolt(registry.id(handle));
-    if (body.IsInvalid()) return false;
-    JPH::AABox around = bodies.GetTransformedShape(body).GetWorldSpaceBounds();
-    around.ExpandBy(Vec3::sReplicate(crew_radius + .15f));
-    return around.Contains(feet + Vec3(0, .1f, 0)) || around.Contains(feet + Vec3(0, step_up, 0));
-  });
-  const float rise = ladder || pushing ? 0 : (stance.low ? low_step_up : step_up);
-  const float stick = ladder ? 0 : .18f;
-  actor.update(stepping, tick_seconds, kinesis::jolt::to_glm(ladder ? Vec3::sZero() : gravity), rise, stick);
-  // Упёрся головой — подъём кончился.
-  if (stance.climb > 0) stance.climb = std::min(stance.climb, std::max(0.0f, actor->GetLinearVelocity().GetY()));
-}
 
 }

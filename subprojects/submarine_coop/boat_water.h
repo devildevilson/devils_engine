@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <utility>
 #include <vector>
 
 #include "boat_design.h"
@@ -47,6 +48,18 @@ struct hull_leak {
   Vec3 centre, normal;
   float flow = 0; // Positive into `inner`.
 };
+
+// A body in a jet: the share of the jet's section it covers and the distance from the mouth where it meets the jet first.
+struct jet_contact {
+  float share, along;
+};
+// A body as a segment a–b of this radius in a jet; spray touches nothing.
+std::optional<jet_contact> contact(const jet&, Vec3 a, Vec3 b, float radius);
+// The pull towards the mouth from the side the water leaves: direction and speed of the flow at the point.
+std::optional<std::pair<Vec3, float>> suction(const jet&, Vec3 point, float pad);
+// The mean speed of the water in the cone's section: the momentum flux ρ·π·b²·u² is kept.
+float mean_speed(const jet&, float along);
+Vec3 closest_on_segment(Vec3 a, Vec3 b, Vec3 point);
 
 // Components of the boat's entity.
 struct compartment_water {
@@ -111,6 +124,10 @@ public:
   // Excess water pressure at a height of a room or the sea, Pa: ρ·g·(head − y) under water.
   float pressure(region, float y) const;
   bool submerged(Vec3 point) const;
+  // The water's surface over a point: the sea's, or the room's (its floor when dry).
+  float surface_at(Vec3 point) const;
+  // The share of a compartment's volume under water.
+  float fullness(region) const;
   // The depth over the floor the dive lock fills to: up to the sea, not above the ceiling.
   float fill_goal(region chamber) const;
   // The flow through an open door, m³/s, positive towards `a`.
@@ -143,6 +160,7 @@ private:
   const boat_layout& layout_;
   float sea_ = 0;
   std::vector<float> levels_;
+  std::vector<float> fullness_;
   std::vector<float> goals_;
   std::vector<float> heads_;
   std::vector<uint8_t> filled_;

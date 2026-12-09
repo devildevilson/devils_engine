@@ -61,7 +61,16 @@ static void illuminate_optics(vertices& mesh, const cabin_state& state) {
 cabin_mesh::cabin_mesh()
   : cargo_mesh_(pv::make_box(fp(cargo_half_extent()))),
     cargo_band_(pv::make_box({.034f, .362f, .362f})),
-    actor_mesh_(pv::make_round({phy::primitive::capsule, {.275f, .57f, .275f}, 0})) {}
+    actor_mesh_(pv::make_round({phy::primitive::capsule, {.275f, .57f, .275f}, 0})) {
+  const auto& shapes = devils_engine::kinesis::prototype_doll::shapes();
+  for (size_t i = 0; i < boat::limb_count; ++i) {
+    const auto& shape = shapes[i];
+    const float r = shape.size.x;
+    using form = devils_engine::kinesis::prototype_doll::form;
+    const auto half = shape.kind == form::box ? shape.size : shape.kind == form::sphere ? glm::vec3(r) : glm::vec3(r, shape.size.y + r, r);
+    limb_meshes_[i] = pv::make_box(fp(half));
+  }
+}
 
 void cabin_mesh::build_structure(const structure_view& view, const bool overview) {
   const auto& set = view.layout;
@@ -162,13 +171,26 @@ const vertices& cabin_mesh::update(const cabin_state& state, const structure_vie
   draw_equipment(frame_, state, hands, overview);
   draw_water(structure);
   if (overview && crew.aboard) {
-    pv::append(frame_, actor_mesh_, {fp(crew.feet + glm::vec3(0, .85f, 0))}, 0x63bfb6);
+    draw_figure(state.figure, crew.feet);
   } else if (crew.remote) {
     illuminate_optics(frame_, state);
   } else if (crew.aboard && (crew.focused == station_id::none || crew.focused == station_id::rail)) {
     draw_reticle(crew, crew.aimed_at != station_id::none || state.structure_aim);
   }
   return frame_;
+}
+
+// The crew member from outside: the walking body as its capsule, the swimmer, the doll and the rising as the doll's limbs
+// (colours of the PHY03 doll: cloth, skin, trousers).
+void cabin_mesh::draw_figure(const interior::crew_figure& figure, const glm::vec3 feet) {
+  if (figure.mode == boat::crew_mode::upright && !figure.swimming) {
+    pv::append(frame_, actor_mesh_, {fp(feet + glm::vec3(0, .85f, 0))}, 0x63bfb6);
+    return;
+  }
+  constexpr uint32_t cloth = 0x427d9c, skin = 0xe7a978, leg = 0x344956;
+  constexpr std::array<uint32_t, boat::limb_count> paint{leg, cloth, skin, cloth, skin, cloth, skin, leg, leg, leg, leg};
+  for (size_t i = 0; i < boat::limb_count; ++i)
+    pv::append(frame_, limb_meshes_[i], {fp(figure.limbs[i].position), fp(figure.limbs[i].rotation)}, paint[i]);
 }
 
 void cabin_mesh::draw_water(const structure_view& structure) {

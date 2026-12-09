@@ -6,6 +6,7 @@
 #include <format>
 #include <iostream>
 #include <numbers>
+#include <utility>
 
 #include <glm/ext/matrix_transform.hpp>
 
@@ -98,7 +99,8 @@ uint32_t rgba(const glm::vec4 colour) {
 
 class voyage_view {
 public:
-  voyage_view(voyage& trip, const viewpoint start) : trip_(trip), chase_(trip.boat, .56f), view_(start), shown_(start) {}
+  voyage_view(voyage& trip, const viewpoint start, const bool fall)
+      : trip_(trip), chase_(trip.boat, .56f), view_(start), shown_(start), fall_(fall) {}
 
   chunks::controlled_view frame(const pg::camera_motion& input, const float dt, const float aspect) {
     const bool change_view = just_pressed("view", view_latch_);
@@ -126,6 +128,7 @@ public:
       buttons.forward = axis("walk_forward", "walk_back");
       buttons.right = axis("walk_right", "walk_left");
       buttons.crouch = input::events::is_pressed("crouch");
+      buttons.rise = input::events::is_pressed("jump");
       pending_.jump |= jump;
       buttons.primary_held = click_latch_;
       buttons.aim_held = repair_latch_;
@@ -143,6 +146,8 @@ public:
     pending_.forward = buttons.forward;
     pending_.right = buttons.right;
     pending_.crouch = buttons.crouch;
+    pending_.rise = buttons.rise;
+    pending_.fall |= std::exchange(fall_, false);
     pending_.primary_held = buttons.primary_held;
     pending_.aim_held = buttons.aim_held;
 
@@ -266,6 +271,7 @@ private:
   glm::vec3 eye_{0};
   surface glass_{};
   bool view_latch_ = false, deck_latch_ = false, quit_latch_ = false;
+  bool fall_ = false; // --fall: the first tick drops the crew member as the doll.
   bool use_latch_ = false, click_latch_ = false, repair_latch_ = false, leave_latch_ = false, jump_latch_ = false;
 };
 
@@ -309,6 +315,8 @@ int main(int argc, char** argv) {
   app.add_option("--screenshot", options.screenshot, "Write the frame after --frames to this image (.png, .ppm, .avif)");
   app.add_flag("--fixed-step", options.fixed_step, "Advance time by 1/60 s per frame instead of the measured interval");
   app.add_flag("--validation", options.validation, "Enable Vulkan validation");
+  bool fall = false;
+  app.add_flag("--fall", fall, "Drop the crew member as the ragdoll on the first tick");
   app.add_option("--boat", boat_set, "The boat set: its TAVL with the GLB next to it");
   app.add_option("--view", first_view, "The first view: from the crew member's eye, the deck from above or the chase camera")
     ->check(CLI::IsMember({"cabin", "deck", "chase"}));
@@ -327,7 +335,7 @@ int main(int argc, char** argv) {
   options.memory = &memory;
   const devils_engine::kinesis::runtime physics;
   voyage trip(physics, world, set, cabin_module, options.seed, start, options.window);
-  voyage_view view(trip, first_view == "deck" ? viewpoint::deck : first_view == "chase" ? viewpoint::chase : viewpoint::cabin);
+  voyage_view view(trip, first_view == "deck" ? viewpoint::deck : first_view == "chase" ? viewpoint::chase : viewpoint::cabin, fall);
   options.control = [&](const pg::camera_motion& input, const float dt, const float aspect) {
     return view.frame(input, dt, aspect);
   };

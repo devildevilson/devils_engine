@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -12,6 +13,7 @@
 
 #include "devils_engine/aesthetics/common.h"
 
+#include "boat_crew.h"
 #include "boat_hull.h"
 #include "boat_water.h"
 #include "cabin_geometry.h"
@@ -35,8 +37,10 @@ struct actor_pose {
 struct actor_input {
   float forward = 0;
   float right = 0;
-  bool crouch = false; // Held: the crew member stays crouched while it is down.
+  bool crouch = false; // Held: the crew member stays crouched while it is down; a swimmer sinks.
   bool jump = false;
+  bool rise = false; // The jump key held: a swimmer rises.
+  bool fall = false; // Fall as the doll on purpose.
   float turn_delta = 0; // Radians, positive to starboard.
   float pitch_delta = 0;
   bool use = false;
@@ -70,6 +74,15 @@ struct water_readout {
   bool fill = false;
 };
 
+// The crew member's body for drawing from outside, in the cabin's axes: the doll's limbs (lying, rising, or posed after the
+// standing, crouching or swimming body), the stance, and the jet's force on the body this tick, N.
+struct crew_figure {
+  std::array<boat::limb_state, boat::limb_count> limbs{};
+  boat::crew_mode mode = boat::crew_mode::upright;
+  bool swimming = false;
+  float force = 0;
+};
+
 // The local cabin as the simulation publishes it: a copy of the components (components.h) after each tick. The boat's
 // equipment and the crew member are separate sections: the equipment belongs to the boat, the crew section to one player.
 // The boat's structure (plating, doors, deck sheets) is read from the cabin directly (cabin::structure), not copied.
@@ -78,6 +91,7 @@ struct cabin_state {
   ship_state ship;
   crew_state crew;
   bool crouched = false;
+  crew_figure figure;
   // What of the boat's structure the crew member aims at when no post is under the eye: a door or a deck sheet.
   std::optional<boat::target> structure_aim;
   glm::vec3 cargo_centre{0};

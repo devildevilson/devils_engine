@@ -9,6 +9,9 @@
 
 #include <glm/vec3.hpp>
 
+#include <Jolt/Jolt.h>
+#include <Jolt/Physics/Body/BodyID.h>
+
 #include "devils_engine/kinesis/bodies.h"
 #include "devils_engine/kinesis/character.h"
 #include "devils_engine/kinesis/world.h"
@@ -19,12 +22,13 @@
 // bodies of the set (shell and decking, appendages, furniture, equipment, closed openings, damaged apertures, plating
 // and casing pieces, deck sheets) and the PHY05 walk. Everything is in the set's frame: +Z forward, +Y up, floor at 0.
 // The state that changes in a voyage lives in the components below on the boat's and the crew member's entities; the
-// bodies are rebuilt from it. The water is boat_water.h; the ragdoll and swimming come with slice P4.
+// bodies are rebuilt from it. The water is boat_water.h, the crew's walk, ragdoll and swimming boat_crew.h.
 namespace submarine_coop::boat {
 
 inline constexpr devils_engine::kinesis::object_layer fixture_layer = 0;
 inline constexpr devils_engine::kinesis::object_layer cargo_layer = 1;
 inline constexpr devils_engine::kinesis::object_layer actor_layer = 2;
+inline constexpr devils_engine::kinesis::object_layer doll_layer = 3;
 
 // The interior world for one set: its layers and room for every body the set can have at once.
 devils_engine::kinesis::world_desc interior_world(const boat_layout&, std::string_view name);
@@ -59,10 +63,12 @@ struct hull_view {
 
 plating cell_state(const hull_plating&, tile);
 
-// What a closing shutter, a lowered sheet or a weld must not cover: the crew and the loose bodies.
+// What a closing shutter, a lowered sheet or a weld must not cover: the crew (standing characters and the limbs of the
+// fallen) and the loose bodies.
 struct occupants {
   std::span<const devils_engine::kinesis::character* const> crew;
   std::span<const devils_engine::kinesis::body_handle> loose;
+  std::span<const JPH::BodyID> limbs;
 };
 
 // What opens a lock door besides its interlock: the docking clamp, the dive lock's fill request and the water over the
@@ -120,44 +126,6 @@ private:
   struct state;
   const boat_layout& layout_;
   std::unique_ptr<state> state_;
-};
-
-// The crew member's stance on the crew entity: crouched and the own vertical speed of a jump or a fall. The eye's offset
-// fades after the body changed (stood up, crouched).
-struct crew_stance {
-  glm::vec3 eye_offset{0};
-  float climb = 0;
-  bool low = false;
-};
-
-// One tick of walking, in the set's frame: the wished direction (length up to 1), the crouch and jump keys, the velocity
-// the walk carries besides (the slip after the hull's jolts) and the water over the floor under the crew member as a share
-// of the neck depth (water_handling::neck_m): the deeper, the slower, down to `neck_mps`, and the lower the jump.
-struct walk_input {
-  Vec3 direction = Vec3::sZero();
-  Vec3 carried = Vec3::sZero();
-  bool crouch = false;
-  bool jump = false;
-  float immersion = 0;
-};
-
-inline constexpr float standing_eye = 1.59f;
-inline constexpr float crouching_eye = .84f;
-
-// The PHY05 walk: standing and crouching capsules, steps up to 0.45 m (0.25 m crouched), a 0.7 m jump, ladders without
-// gravity. Swimming and the ragdoll come with slice P4.
-class crew_walker {
-public:
-  crew_walker();
-  devils_engine::kinesis::character_desc character(std::string_view name, const JPH::BodyFilter* filter) const;
-  void step(devils_engine::kinesis::character&, crew_stance&, const walk_input&, const hull_bodies&,
-            std::span<const devils_engine::kinesis::body_handle> pushed, devils_engine::kinesis::step_context&,
-            const devils_engine::kinesis::body_registry&) const;
-  static Vec3 eye(const devils_engine::kinesis::character&, const crew_stance&);
-
-private:
-  devils_engine::kinesis::shape_ref standing_;
-  devils_engine::kinesis::shape_ref crouching_;
 };
 
 }

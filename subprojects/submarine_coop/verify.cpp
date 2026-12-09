@@ -235,7 +235,8 @@ void verify_cabin_snapshot(const devils_engine::kinesis::runtime& physics) {
   const auto* stance = staged->get<crew_stance>(room.crew());
   const auto structure = room.structure();
   if (plating == nullptr || openings == nullptr || stance == nullptr || plating->cells != structure.plating.cells ||
-      openings->open != structure.openings.open)
+      openings->open != structure.openings.open || stance->mode != state.figure.mode ||
+      stance->swim != state.figure.swimming || stance->low != state.crouched || stance->force != state.figure.force)
     error{}("cabin snapshot: the boat's plating, doors or the crew member's stance differ after loading");
   // The water: the levels the cabin published come from the staged volumes, and the sources and leaks it remembers.
   const auto* water = staged->get<compartment_water>(boat);

@@ -14,6 +14,7 @@
 #include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/PhysicsSystem.h>
+#include <Jolt/Physics/Ragdoll/Ragdoll.h>
 
 #include "devils_engine/kinesis/bodies.h"
 #include "devils_engine/kinesis/character.h"
@@ -45,14 +46,10 @@ constexpr float grip_airborne = .3f;
 constexpr float rail_release = .65f;
 // The periscope looks from this high over the outer form, above the optics post.
 constexpr float periscope_rise = .3f;
-// The water pressure is felt at the chest, this high over the feet standing or crouched (PHY05).
-constexpr float chest_standing = 1.25f;
-constexpr float chest_crouched = .6f;
 // Past the suit's limit for this long the crew member is out of action.
 constexpr float exposure_limit_s = .5f;
-// The floor under the feet is looked for from this high over them, at most this far down.
+// The room of the feet is looked for this high over them: feet on the deck stand on the room's floor.
 constexpr float ground_probe_rise = .2f;
-constexpr float ground_probe_reach = 1.0f;
 
 const glm::vec3 crate_half{.36f, .36f, .36f};
 // A loose body this far outside the boat's outer form has fallen out where nothing holds it: it is removed.
@@ -94,6 +91,8 @@ struct cabin::world {
   boat::water_model water;
   boat::crew_walker walker;
   kinesis::character actor;
+  // The crew member's ragdoll: its bodies are in the space only while the crew member lies (boat_crew.h).
+  JPH::Ref<JPH::Ragdoll> doll;
   Vec3 outer_low = Vec3::sZero();
   Vec3 outer_high = Vec3::sZero();
   cabin_motion motion;
@@ -108,7 +107,7 @@ struct cabin::world {
         const cabin_motion& initial, const float cargo_friction)
       : ecs(ecs), boat(boat), crew(ecs.gen_entityid()), cargo(ecs.gen_entityid()), set(set),
         space(boat::interior_world(set, "submarine interior")), registry(space, {cabin_places(set), cabin_places(set)}),
-        water(set) {
+        water(set), doll(walker.make_doll(physics)) {
     if (set.suits.size() > max_suits)
       error{}("submarine_coop boat '{}': {} suits, the locker holds at most {}", set.name, set.suits.size(), max_suits);
     ecs.create<helm_system>(boat);
@@ -196,11 +195,24 @@ struct cabin::world {
   // height of the set's origin, which lies the outer centre below the hull's centre.
   float sea_level() const { return float(sea_surface_y - motion.position.y) + motion.hull_centre.y; }
 
-  boat::occupants around() {
-    crew_bodies[0] = actor ? &actor : nullptr;
-    loose_bodies[0] = part<physical_body>(cargo).handle;
-    return {crew_bodies, loose_bodies};
+  ~world() {
+    if (physics.GetBodyInterface().IsAdded(doll->GetBodyID(0))) doll->RemoveFromPhysicsSystem();
   }
+  world(const world&) = delete;
+  world& operator=(const world&) = delete;
+
+  boat::occupants around() {
+    const auto& stance = part<crew_stance>(crew);
+    const bool lying = stance.mode == boat::crew_mode::fallen;
+    crew_bodies[0] = actor && !lying ? &actor : nullptr;
+    loose_bodies[0] = part<physical_body>(cargo).handle;
+    return {crew_bodies, loose_bodies, boat::crew_walker::limbs(*doll, stance)};
+  }
+
+  boat::crew_walker::context walking() {
+    return {space, stepping, registry, *hull, water, part<cabin_clock>(boat).tick};
+  }
+
 
   optic_mounts mounts() const {
     const auto& head = set.devices[size_t(boat::device::head)];
@@ -226,6 +238,9 @@ struct cabin::world {
     return {part<crew_body>(id), part<crew_post>(id), part<crew_motion>(id), part<crew_work>(id), part<crew_pockets>(id),
             part<crew_stance>(id), part<crew_pressure>(id)};
   }
+
+  bool lying(const crew_parts& member) const { return member.stance.mode == boat::crew_mode::fallen; }
+  Vec3 feet_of(const crew_parts& member) const { return boat::crew_walker::feet(physics, actor, *doll, member.stance); }
 
   crew_view rules(const crew_parts& member) const {
     return {member.post.focused, member.post.remote, member.work, member.pockets.items, member.pressure.suit,
@@ -270,7 +285,11 @@ struct cabin::world {
   float clear_distance(const glm::vec3 eye, const glm::vec3 direction, const float limit) const {
     JPH::RayCastResult hit;
     const JPH::RRayCast ray(to_set(eye), to_set(direction * limit));
-    if (physics.GetNarrowPhaseQuery().CastRay(ray, hit)) return limit * hit.mFraction;
+    // The crew member's own limbs do not hide what the eye in the doll's head looks at.
+    struct except_doll final : JPH::ObjectLayerFilter {
+      bool ShouldCollide(const JPH::ObjectLayer layer) const override { return layer != boat::doll_layer; }
+    } filter;
+    if (physics.GetNarrowPhaseQuery().CastRay(ray, hit, {}, filter)) return limit * hit.mFraction;
     return limit;
   }
 
@@ -368,21 +387,11 @@ struct cabin::world {
     }
   }
 
-  // Water over the floor under the feet, as a share of the neck depth.
-  float immersion(const Vec3 feet) const {
-    const auto room = water.where(feet + Vec3(0, ground_probe_rise, 0));
-    const float ground = hull->floor_under(feet + Vec3(0, ground_probe_rise, 0), ground_probe_reach).value_or(feet.GetY());
-    const float surface = room == boat::region::outside ? water.sea_level() :
-                          size_t(room) < set.compartments.size() ? set.compartments[size_t(room)].floor + water.level(room) :
-                                                                   ground;
-    return std::clamp((surface - ground) / set.handling.neck_m, 0.0f, 1.0f);
-  }
-
-  // The pressure at the chest past the worn suit's limit for half a second puts the crew member out of action (PHY05):
-  // no walking and no work from then on.
+  // The pressure at the chest (of the doll lying, the swimmer's centre) past the worn suit's limit for half a second puts
+  // the crew member out of action (PHY05): the body falls as the doll and does not rise, no work from then on.
   void feel_pressure(const crew_parts& member) const {
     auto& pressure = member.pressure;
-    const auto chest = Vec3(actor->GetPosition()) + Vec3(0, member.stance.low ? chest_crouched : chest_standing, 0);
+    const auto chest = boat::crew_walker::chest(physics, actor, *doll, member.stance);
     if (water.pressure(water.where(chest), chest.GetY()) > boat::pressure_limit(set, pressure)) {
       pressure.exposure += tick_seconds;
       if (pressure.exposure > exposure_limit_s) pressure.disabled = true;
@@ -392,28 +401,49 @@ struct cabin::world {
     if (pressure.disabled) release_station(member);
   }
 
-  // The PHY05 walk (boat_hull.h) in the set's axes, carried by the slip after the hull's jolts: a change in the hull's
-  // world velocity is felt in the opposite direction, and floor grip absorbs small changes before the slide begins.
+  // The velocity of the body: the doll's pelvis lying, the character otherwise.
+  Vec3 body_velocity(const crew_parts& member) const {
+    return lying(member) ? physics.GetBodyInterface().GetLinearVelocity(doll->GetBodyID(int(boat::limb::pelvis))) :
+                           actor->GetLinearVelocity();
+  }
+
+  // The PHY05 walk, fall and swim (boat_crew.h) in the set's axes, carried by the slip after the hull's jolts: a change in
+  // the hull's world velocity is felt in the opposite direction, and floor grip absorbs small changes before the slide
+  // begins. The lying doll takes the whole jolt on its limbs, like the crate. A swimmer goes where the eye looks, up with
+  // the jump key and down with the crouch key held.
   void move(const crew_parts& member, const actor_input& input) {
     const auto& body = member.body;
     auto& moving = member.moving;
+    auto& stance = member.stance;
     const auto ahead = heading_direction(body.heading);
-    const auto requested = ahead * input.forward + starboard_of(ahead) * input.right;
+    auto requested = ahead * input.forward + starboard_of(ahead) * input.right;
+    if (stance.wet && !lying(member)) {
+      requested = body.view_direction * input.forward + starboard_of(ahead) * input.right +
+                  glm::vec3(0, (input.rise ? 1.0f : 0.0f) - (input.crouch ? 1.0f : 0.0f), 0);
+    }
     auto direction = to_set(requested);
     // On a ladder the walk climbs where the eye looks: up when looking up.
-    if (hull->ladder_at(Vec3(actor->GetPosition())) != nullptr) direction.SetY(input.forward * (body.pitch >= 0 ? 1.0f : -1.0f));
+    if (!lying(member) && hull->ladder_at(Vec3(actor->GetPosition())) != nullptr)
+      direction.SetY(input.forward * (body.pitch >= 0 ? 1.0f : -1.0f));
 
     const auto centre = body.feet + glm::vec3(0, body_middle, 0);
-    const auto shift = motion.frame_delta(centre, to_cabin(actor->GetLinearVelocity()));
+    const auto shift = motion.frame_delta(centre, to_cabin(body_velocity(member)));
     const auto delta = member.post.focused == station_id::rail ? glm::vec3(0) : -shift;
-    moving.slip = approach(moving.slip + horizontal(delta), glm::vec3(0),
-                           (actor.grounded() ? grip_grounded : grip_airborne) * tick_seconds);
-    member.stance.climb += delta.y;
+    if (lying(member)) {
+      for (const auto limb : doll->GetBodyIDs()) bodies().AddLinearVelocity(limb, to_set(delta));
+      moving.slip = glm::vec3(0);
+    } else {
+      moving.slip = approach(moving.slip + horizontal(delta), glm::vec3(0),
+                             (actor.grounded() ? grip_grounded : grip_airborne) * tick_seconds);
+      stance.climb += delta.y;
+    }
     const std::array pushed{part<physical_body>(cargo).handle};
-    const auto feet = Vec3(actor->GetPosition());
-    walker.step(actor, member.stance, {direction, to_set(moving.slip), input.crouch, input.jump, immersion(feet)}, *hull,
-                pushed, stepping, registry);
-    const auto velocity = to_cabin(actor->GetLinearVelocity());
+    // In the water the crouch key sinks the swimmer and does not crouch the walk.
+    const bool crouch = input.crouch && !stance.wet;
+    walker.step(actor, *doll, stance, {direction, to_set(moving.slip), crouch, input.jump, input.fall}, pushed,
+                member.pressure.disabled, walking());
+    if (lying(member) && member.post.focused != station_id::none) release_station(member);
+    const auto velocity = to_cabin(body_velocity(member));
     moving.locomotion = horizontal(velocity) - moving.slip;
     moving.fall_speed = velocity.y;
   }
@@ -450,9 +480,9 @@ struct cabin::world {
   // Reads the bodies back into the components after the physics step.
   void sense_crew(const crew_parts& member) {
     auto& body = member.body;
-    body.feet = to_cabin(Vec3(actor->GetPosition()));
-    body.grounded = actor.grounded();
-    body.eye = to_cabin(boat::crew_walker::eye(actor, member.stance));
+    body.feet = to_cabin(feet_of(member));
+    body.grounded = !lying(member) && actor.grounded();
+    body.eye = to_cabin(boat::crew_walker::eye(physics, actor, *doll, member.stance));
     const float level = std::cos(body.pitch);
     body.view_direction = {level * std::cos(body.heading), std::sin(body.pitch), level * std::sin(body.heading)};
     member.post.aimed_at = aimed_at(body.eye, body.view_direction);
@@ -512,6 +542,15 @@ struct cabin::world {
     state.pockets = shown.pockets.items;
     state.suit = shown.pressure.suit;
     published.crouched = shown.stance.low;
+    auto& figure = published.figure;
+    figure.mode = shown.stance.mode;
+    figure.swimming = shown.stance.swim;
+    figure.force = shown.stance.force;
+    if (actor) {
+      const auto limbs = walker.pose(physics, actor, *doll, shown.stance);
+      for (size_t i = 0; i < limbs.size(); ++i)
+        figure.limbs[i] = {cabin_from_set(limbs[i].rotation), cabin_from_set(limbs[i].position)};
+    }
     auto& wet = published.water;
     wet.levels.resize(set.compartments.size());
     for (size_t i = 0; i < wet.levels.size(); ++i) wet.levels[i] = water.level(boat::region(i));
@@ -522,11 +561,11 @@ struct cabin::world {
     wet.limit = boat::pressure_limit(set, shown.pressure);
     wet.sea_depth = water.sea_level();
     if (actor) {
-      const auto feet = Vec3(actor->GetPosition());
+      const auto feet = feet_of(shown);
       const auto room = water.where(feet + Vec3(0, ground_probe_rise, 0));
       wet.room = set.region_name(room);
       wet.level = room == boat::region::outside ? water.sea_level() - feet.GetY() : water.level(room);
-      const auto chest = feet + Vec3(0, shown.stance.low ? chest_crouched : chest_standing, 0);
+      const auto chest = boat::crew_walker::chest(physics, actor, *doll, shown.stance);
       wet.pressure = water.pressure(water.where(chest), chest.GetY());
     }
     published.structure_aim = shown.post.structure;
@@ -552,9 +591,11 @@ struct cabin::world {
     if (actor) move(aboard, able && aboard.post.focused == station_id::none ? input : actor_input{});
     push_cargo();
     space.step(stepping, tick_seconds, 1);
+    // The lying doll rests and rises after the physics step, from where the step left it.
+    if (actor) walker.settle(actor, *doll, aboard.stance, aboard.pressure.disabled, walking());
     drop_lost_cargo();
     sense();
-    if (actor && able && !input.leave) operate(aboard, input, commands);
+    if (actor && able && !lying(aboard) && !input.leave) operate(aboard, input, commands);
     advance(ship());
     project();
   }
@@ -585,9 +626,11 @@ void cabin::secure_helm() {
 actor_pose cabin::actor() const {
   if (!world_->actor) error{}("submarine_coop interior tick {}: actor pose requested while nobody is aboard", world_->published.tick);
   const auto& state = world_->published;
-  return {state.crew.feet, to_cabin(world_->actor->GetLinearVelocity()), state.crew.heading, state.crew.pitch};
+  const auto aboard = world_->member(world_->crew);
+  return {state.crew.feet, to_cabin(world_->body_velocity(aboard)), state.crew.heading, state.crew.pitch};
 }
 void cabin::leave_actor() {
+  boat::crew_walker::leave(*world_->doll, world_->part<crew_stance>(world_->crew));
   world_->actor.reset();
   world_->release_station(world_->member(world_->crew));
   world_->part<crew_body>(world_->crew).aboard = false;
