@@ -77,7 +77,7 @@ constexpr auto optic_devices = uint32_t(std::tuple_size_v<decltype(optics_system
 static_assert(std::tuple_size_v<decltype(crew_state::pockets)> == locker_slots);
 static_assert(std::tuple_size_v<decltype(optics_system::aim)> == optic_devices);
 // Indexed by verb. Index ranges follow the equipment of ship_state; apply checks them again.
-const std::array<verb_schema, size_t(verb::set_berth) + 1> verbs{{
+const std::array<verb_schema, size_t(last_verb) + 1> verbs{{
   {"heave_to"}, {"set_auto", flag}, {"set_thrust", number, 0, 1}, {"set_vertical", number, 0, 1},
   {"set_depth", number}, {"set_course", number}, {"cruise"},
   {"set_sonar", flag}, {"sonar_scale", index, uint32_t(sonar_ranges.size())}, {"mark_plan", point, 3},
@@ -89,6 +89,7 @@ const std::array<verb_schema, size_t(verb::set_berth) + 1> verbs{{
   {"locker_select", index, locker_slots}, {"locker_take"}, {"locker_put"},
   {"optics_open", index, optic_devices}, {"set_optics_light", flag}, {"optics_aim", point, 2}, {"optics_close"},
   {"dock_port"}, {"set_berth", flag},
+  {"wear_suit", index, max_suits}, {"take_off_suit"},
 }};
 }
 
@@ -125,7 +126,9 @@ bool allowed(const station_id at, const verb what) {
     case verb::repair: case verb::extinguish: return at == station_id::breaker;
     case verb::set_status_filter: case verb::status_select: return at == station_id::status;
     case verb::radio_select: case verb::radio_send: return at == station_id::radio;
-    case verb::locker_select: case verb::locker_take: case verb::locker_put: return at == station_id::locker;
+    case verb::locker_select: case verb::locker_take: case verb::locker_put: case verb::wear_suit:
+    case verb::take_off_suit:
+      return at == station_id::locker;
     case verb::optics_open: case verb::set_optics_light: case verb::optics_aim: case verb::optics_close:
       return at == station_id::optics || at == station_id::captain;
   }
@@ -313,6 +316,14 @@ command_result apply(const ship_view ship, const crew_view crew, const command& 
       return applied;
     case verb::optics_close: crew.remote = false; return applied;
     case verb::dock_port: case verb::set_berth: return command_result::outside;
+    case verb::wear_suit:
+      if (index < 0 || uint32_t(index) >= crew.suits) return refused;
+      crew.suit = uint8_t(index);
+      return applied;
+    case verb::take_off_suit:
+      if (!crew.suit) return refused;
+      crew.suit.reset();
+      return applied;
   }
   return refused;
 }

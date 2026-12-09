@@ -89,6 +89,7 @@ struct view_airlock {
 struct view_crew {
   std::vector<int64_t> pockets;
   std::string aimed_at; // The post the local player looks at, "" for none.
+  int64_t suit;         // The worn suit, a number in `suits`; 0 without a suit.
 };
 struct screen_view {
   int64_t tick;
@@ -102,6 +103,7 @@ struct screen_view {
   view_locker locker;
   view_airlock airlock;
   view_crew crew;
+  std::vector<std::string> suits; // The suits the boat's locker holds.
 };
 
 namespace {
@@ -161,7 +163,9 @@ screen_view make_view(const cabin_state& state) {
     .radio = {motion.preview_contacts, int64_t(ship.radio.selected) + 1, {}, ship.radio.mark.has_value()},
     .locker = {int64_t(ship.locker.slot) + 1, {}},
     .airlock = {ship.airlock.hatch_opening, std::nullopt},
-    .crew = {{}, state.crew.aimed_at == station_id::none ? std::string() : std::string(station_name(state.crew.aimed_at))}};
+    .crew = {{}, state.crew.aimed_at == station_id::none ? std::string() : std::string(station_name(state.crew.aimed_at)),
+             state.crew.suit ? int64_t(*state.crew.suit) + 1 : 0},
+    .suits = state.suits};
   for (const auto range : sonar_ranges) view.sonar.ranges.push_back(range);
   if (sonar.mark) view.sonar.mark = view_mark{std::string(sonar.mark->name), point_of(sonar.mark->position)};
   if (const auto& dock = ship.airlock.docking)

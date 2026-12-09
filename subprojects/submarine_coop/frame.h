@@ -18,6 +18,10 @@ inline float heading_of(const glm::dvec3 direction) { return float(std::atan2(di
 inline glm::vec3 starboard_of(const glm::vec3 forward) { return {-forward.z, 0, forward.x}; }
 inline glm::dvec3 starboard_of(const glm::dvec3 forward) { return {-forward.z, 0, forward.x}; }
 
+// The sea's surface in the world, Y of GN09: the captain's depth counts down from it and the water head over the boat
+// starts there (boat_water.h).
+inline constexpr double sea_surface_y = 0;
+
 // glm and Jolt rotate counterclockwise about +Y seen from above, opposite to a heading.
 inline glm::quat heading_rotation(const float heading) { return glm::angleAxis(-heading, glm::vec3(0, 1, 0)); }
 inline float heading_rate(const glm::vec3 angular_velocity) { return -angular_velocity.y; }

@@ -45,6 +45,14 @@ constexpr float grip_airborne = .3f;
 constexpr float rail_release = .65f;
 // The periscope looks from this high over the outer form, above the optics post.
 constexpr float periscope_rise = .3f;
+// The water pressure is felt at the chest, this high over the feet standing or crouched (PHY05).
+constexpr float chest_standing = 1.25f;
+constexpr float chest_crouched = .6f;
+// Past the suit's limit for this long the crew member is out of action.
+constexpr float exposure_limit_s = .5f;
+// The floor under the feet is looked for from this high over them, at most this far down.
+constexpr float ground_probe_rise = .2f;
+constexpr float ground_probe_reach = 1.0f;
 
 const glm::vec3 crate_half{.36f, .36f, .36f};
 // A loose body this far outside the boat's outer form has fallen out where nothing holds it: it is removed.
@@ -83,6 +91,7 @@ struct cabin::world {
   // before the space goes.
   kinesis::body_registry registry;
   std::optional<boat::hull_bodies> hull;
+  boat::water_model water;
   boat::crew_walker walker;
   kinesis::character actor;
   Vec3 outer_low = Vec3::sZero();
@@ -98,7 +107,10 @@ struct cabin::world {
   world(devils_engine::aesthetics::world& ecs, const entityid_t boat, const boat::boat_layout& set,
         const cabin_motion& initial, const float cargo_friction)
       : ecs(ecs), boat(boat), crew(ecs.gen_entityid()), cargo(ecs.gen_entityid()), set(set),
-        space(boat::interior_world(set, "submarine interior")), registry(space, {cabin_places(set), cabin_places(set)}) {
+        space(boat::interior_world(set, "submarine interior")), registry(space, {cabin_places(set), cabin_places(set)}),
+        water(set) {
+    if (set.suits.size() > max_suits)
+      error{}("submarine_coop boat '{}': {} suits, the locker holds at most {}", set.name, set.suits.size(), max_suits);
     ecs.create<helm_system>(boat);
     ecs.create<power_system>(boat);
     ecs.create<sonar_system>(boat);
@@ -114,16 +126,22 @@ struct cabin::world {
     ecs.create<hull_patches>(boat);
     ecs.create<boat_openings>(boat);
     ecs.create<deck_sheets>(boat);
+    ecs.create<compartment_water>(boat);
+    ecs.create<water_memory>(boat);
+    ecs.create<water_controls>(boat);
     ecs.create<crew_body>(crew);
     ecs.create<crew_post>(crew);
     ecs.create<crew_work>(crew);
     ecs.create<crew_pockets>(crew);
     ecs.create<crew_motion>(crew);
     ecs.create<crew_stance>(crew);
+    ecs.create<crew_pressure>(crew);
     ecs.create<actor_input>(crew);
     ecs.create<cargo_body>(cargo);
 
     hull.emplace(set, space, registry, structure());
+    water.start(waters());
+    for (const auto& suit : set.suits) published.suits.push_back(suit.name);
     outer_low = Vec3::sReplicate(std::numeric_limits<float>::max());
     outer_high = -outer_low;
     for (const auto p : set.outer) {
@@ -170,6 +188,14 @@ struct cabin::world {
             part<deck_sheets>(boat)};
   }
 
+  boat::water_view waters() {
+    return {part<compartment_water>(boat), part<water_memory>(boat), part<water_controls>(boat)};
+  }
+
+  // The sea's surface in the set's frame: the hull turns only about +Y, so the set's height is the world's less the
+  // height of the set's origin, which lies the outer centre below the hull's centre.
+  float sea_level() const { return float(sea_surface_y - motion.position.y) + motion.hull_centre.y; }
+
   boat::occupants around() {
     crew_bodies[0] = actor ? &actor : nullptr;
     loose_bodies[0] = part<physical_body>(cargo).handle;
@@ -193,15 +219,17 @@ struct cabin::world {
     crew_work& work;
     crew_pockets& pockets;
     crew_stance& stance;
+    crew_pressure& pressure;
   };
 
   crew_parts member(const entityid_t id) {
     return {part<crew_body>(id), part<crew_post>(id), part<crew_motion>(id), part<crew_work>(id), part<crew_pockets>(id),
-            part<crew_stance>(id)};
+            part<crew_stance>(id), part<crew_pressure>(id)};
   }
 
-  static crew_view rules(const crew_parts& member) {
-    return {member.post.focused, member.post.remote, member.work, member.pockets.items};
+  crew_view rules(const crew_parts& member) const {
+    return {member.post.focused, member.post.remote, member.work, member.pockets.items, member.pressure.suit,
+            uint32_t(set.suits.size())};
   }
 
   void board(const actor_pose& pose) {
@@ -302,8 +330,14 @@ struct cabin::world {
     }
     if (input.use && post.focused == station_id::none && post.structure) {
       const auto item = *post.structure;
+      auto& controls = part<water_controls>(boat);
+      if (item.kind == boat::target_kind::device) {
+        use_device(boat::device(item.index), controls);
+        return;
+      }
       const bool turned =
-        item.kind == boat::target_kind::door ? hull->toggle_opening(structure(), boat::passage(item.index), around(), {}) :
+        item.kind == boat::target_kind::door ?
+          hull->toggle_opening(structure(), boat::passage(item.index), around(), water.lock(controls, false)) :
         item.kind == boat::target_kind::panel ? hull->turn_sheet(structure(), item.index, around()) : false;
       if (turned) ++version;
       return;
@@ -318,6 +352,44 @@ struct cabin::world {
     for (const auto& order : commands) {
       if (apply(equipment, rules(member), order, motion) == command_result::outside) outside.push_back(order);
     }
+  }
+
+  // The water's controls on the boat's equipment: the pump switch, and the dive lock's fill or drain while both its doors
+  // are shut. Slice P5 joins them with the boat's systems (ship.h).
+  void use_device(const boat::device which, boat::water_controls& controls) {
+    const auto& open = part<boat_openings>(boat).open;
+    switch (which) {
+      case boat::device::pump: controls.pump = !controls.pump; break;
+      case boat::device::dive_cycle:
+        if (set.wet_lock && !open[size_t(set.wet_lock->inner)] && !open[size_t(set.wet_lock->outer)])
+          controls.fill = !controls.fill;
+        break;
+      default: break;
+    }
+  }
+
+  // Water over the floor under the feet, as a share of the neck depth.
+  float immersion(const Vec3 feet) const {
+    const auto room = water.where(feet + Vec3(0, ground_probe_rise, 0));
+    const float ground = hull->floor_under(feet + Vec3(0, ground_probe_rise, 0), ground_probe_reach).value_or(feet.GetY());
+    const float surface = room == boat::region::outside ? water.sea_level() :
+                          size_t(room) < set.compartments.size() ? set.compartments[size_t(room)].floor + water.level(room) :
+                                                                   ground;
+    return std::clamp((surface - ground) / set.handling.neck_m, 0.0f, 1.0f);
+  }
+
+  // The pressure at the chest past the worn suit's limit for half a second puts the crew member out of action (PHY05):
+  // no walking and no work from then on.
+  void feel_pressure(const crew_parts& member) const {
+    auto& pressure = member.pressure;
+    const auto chest = Vec3(actor->GetPosition()) + Vec3(0, member.stance.low ? chest_crouched : chest_standing, 0);
+    if (water.pressure(water.where(chest), chest.GetY()) > boat::pressure_limit(set, pressure)) {
+      pressure.exposure += tick_seconds;
+      if (pressure.exposure > exposure_limit_s) pressure.disabled = true;
+    } else {
+      pressure.exposure = 0;
+    }
+    if (pressure.disabled) release_station(member);
   }
 
   // The PHY05 walk (boat_hull.h) in the set's axes, carried by the slip after the hull's jolts: a change in the hull's
@@ -338,23 +410,28 @@ struct cabin::world {
                            (actor.grounded() ? grip_grounded : grip_airborne) * tick_seconds);
     member.stance.climb += delta.y;
     const std::array pushed{part<physical_body>(cargo).handle};
-    walker.step(actor, member.stance, {direction, to_set(moving.slip), input.crouch, input.jump}, *hull, pushed, stepping,
-                registry);
+    const auto feet = Vec3(actor->GetPosition());
+    walker.step(actor, member.stance, {direction, to_set(moving.slip), input.crouch, input.jump, immersion(feet)}, *hull,
+                pushed, stepping, registry);
     const auto velocity = to_cabin(actor->GetLinearVelocity());
     moving.locomotion = horizontal(velocity) - moving.slip;
     moving.fall_speed = velocity.y;
   }
 
-  // Loose bodies feel the hull's jolts as a force in the opposite direction.
+  // Loose bodies feel the hull's jolts as a force in the opposite direction, and the water: jets carry them, the water
+  // brakes them, a crate sinks.
   void push_cargo() {
     for (const auto [id, load, attached] : ecs.view<cargo_body, physical_body>()) {
       static_cast<void>(id);
       static_cast<void>(load);
       if (!attached->handle) continue;
       const auto body = jolt_body(attached->handle);
-      const auto delta = -motion.frame_delta(to_cabin(Vec3(bodies().GetCenterOfMassPosition(body))),
-                                             to_cabin(bodies().GetLinearVelocity(body)));
+      const auto centre = Vec3(bodies().GetCenterOfMassPosition(body));
+      const auto velocity = bodies().GetLinearVelocity(body);
+      const auto delta = -motion.frame_delta(to_cabin(centre), to_cabin(velocity));
       if (delta != glm::vec3(0)) bodies().AddForce(body, to_set(delta) * (crate_mass_kg / tick_seconds));
+      const auto carried = water.push(centre, velocity, crate_half.x, crate_mass_kg, true, physics.GetGravity());
+      if (!carried.IsNearZero(1e-8f)) bodies().AddLinearVelocity(body, carried);
     }
   }
 
@@ -382,7 +459,11 @@ struct cabin::world {
     member.post.structure.reset();
     if (member.post.aimed_at != station_id::none) return;
     const auto found = hull->aim(structure(), to_set(body.eye), to_set(body.view_direction), false);
-    if (found && (found->kind == boat::target_kind::door || found->kind == boat::target_kind::panel))
+    const auto water_control = [&](const boat::target item) {
+      return item.kind == boat::target_kind::device &&
+             (boat::device(item.index) == boat::device::pump || boat::device(item.index) == boat::device::dive_cycle);
+    };
+    if (found && (found->kind == boat::target_kind::door || found->kind == boat::target_kind::panel || water_control(*found)))
       member.post.structure = found;
   }
 
@@ -429,7 +510,25 @@ struct cabin::world {
     state.aboard = shown.body.aboard;
     state.work = shown.work;
     state.pockets = shown.pockets.items;
+    state.suit = shown.pressure.suit;
     published.crouched = shown.stance.low;
+    auto& wet = published.water;
+    wet.levels.resize(set.compartments.size());
+    for (size_t i = 0; i < wet.levels.size(); ++i) wet.levels[i] = water.level(boat::region(i));
+    const auto& controls = part<water_controls>(boat);
+    wet.pump = controls.pump;
+    wet.fill = controls.fill;
+    wet.disabled = shown.pressure.disabled;
+    wet.limit = boat::pressure_limit(set, shown.pressure);
+    wet.sea_depth = water.sea_level();
+    if (actor) {
+      const auto feet = Vec3(actor->GetPosition());
+      const auto room = water.where(feet + Vec3(0, ground_probe_rise, 0));
+      wet.room = set.region_name(room);
+      wet.level = room == boat::region::outside ? water.sea_level() - feet.GetY() : water.level(room);
+      const auto chest = feet + Vec3(0, shown.stance.low ? chest_crouched : chest_standing, 0);
+      wet.pressure = water.pressure(water.where(chest), chest.GetY());
+    }
     published.structure_aim = shown.post.structure;
     const auto& load = part<cargo_body>(cargo);
     published.cargo_centre = load.centre;
@@ -445,13 +544,17 @@ struct cabin::world {
     auto& input = part<actor_input>(crew);
     input = received;
     const auto aboard = member(crew);
+    // Water first, as in PHY05: the walk and the pressure see this tick's levels and jets.
+    if (water.advance(structure(), waters(), *hull, sea_level(), part<power_system>(boat).engines)) ++version;
+    if (actor) feel_pressure(aboard);
+    const bool able = !aboard.pressure.disabled;
     look(aboard, input);
-    if (actor) move(aboard, aboard.post.focused == station_id::none ? input : actor_input{});
+    if (actor) move(aboard, able && aboard.post.focused == station_id::none ? input : actor_input{});
     push_cargo();
     space.step(stepping, tick_seconds, 1);
     drop_lost_cargo();
     sense();
-    if (actor && !input.leave) operate(aboard, input, commands);
+    if (actor && able && !input.leave) operate(aboard, input, commands);
     advance(ship());
     project();
   }
@@ -501,7 +604,7 @@ const cabin_state& cabin::state() const noexcept { return world_->published; }
 structure_view cabin::structure() const {
   const auto& w = *world_;
   return {w.set, w.part<hull_plating>(w.boat), w.part<hull_casing>(w.boat), w.part<boat_openings>(w.boat),
-          w.part<deck_sheets>(w.boat), w.version};
+          w.part<deck_sheets>(w.boat), w.water, w.version};
 }
 entityid_t cabin::crew() const noexcept { return world_->crew; }
 entityid_t cabin::cargo() const noexcept { return world_->cargo; }

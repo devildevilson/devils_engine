@@ -178,7 +178,7 @@ void expect_contains(const std::string& text, const std::string_view part, const
 }
 
 void verify_vocabulary() {
-  for (size_t i = 0; i <= size_t(verb::set_berth); ++i) {
+  for (size_t i = 0; i <= size_t(last_verb); ++i) {
     const auto what = verb(i);
     if (verb_by_name(schema_of(what).name) != what) error{}("screens verify: verb {} has a broken name table", i);
   }

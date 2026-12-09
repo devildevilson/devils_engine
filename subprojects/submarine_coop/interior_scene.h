@@ -27,6 +27,7 @@ public:
 private:
   void build_structure(const structure_view&, bool overview);
   void draw_reticle(const crew_state&, bool aiming);
+  void draw_water(const structure_view&);
 
   vertices structure_;
   std::optional<uint64_t> built_version_;

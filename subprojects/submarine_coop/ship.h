@@ -160,6 +160,7 @@ struct crew_state {
   bool aboard = true;
   crew_work work;
   std::array<uint8_t, 2> pockets{};
+  std::optional<uint8_t> suit; // A number among the boat's suits; none without a suit.
 };
 
 // The closed vocabulary of the boat's posts. Setpoints carry the value to set, so repeats are harmless.
@@ -174,7 +175,11 @@ enum class verb : uint8_t {
   locker_select, locker_take, locker_put,
   optics_open, set_optics_light, optics_aim, optics_close,
   dock_port, set_berth,
+  wear_suit, take_off_suit,
 };
+inline constexpr verb last_verb = verb::take_off_suit;
+// The locker holds at most this many kinds of suits (the boat set's `suits`).
+inline constexpr uint32_t max_suits = 4;
 
 struct command {
   station_id station = station_id::none;
@@ -224,6 +229,9 @@ struct crew_view {
   bool& remote;
   crew_work& work;
   std::array<uint8_t, 2>& pockets;
+  // The worn suit, a number among the `suits` kinds the boat's locker holds.
+  std::optional<uint8_t>& suit;
+  uint32_t suits = 0;
 };
 
 // The caller has already checked that the crew member stands at the focused post and can reach it.

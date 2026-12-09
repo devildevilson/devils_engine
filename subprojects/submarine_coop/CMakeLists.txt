@@ -8,7 +8,7 @@ target_link_libraries(submarine_coop_exterior_view PUBLIC submarine_coop_simulat
 
 # The boat set from disk: TAVL + GLB, rooms, openings and the plating grid (copied from PHY05, which stays frozen), and
 # its structure and walk in the interior physics world (boat_hull).
-add_library(submarine_coop_boat_design STATIC boat_design.cpp boat_import.cpp boat_plating.cpp boat_hull.cpp)
+add_library(submarine_coop_boat_design STATIC boat_design.cpp boat_import.cpp boat_plating.cpp boat_hull.cpp boat_water.cpp)
 target_link_libraries(submarine_coop_boat_design PUBLIC Jolt::Jolt devils_engine::kinesis glm::glm
   PRIVATE devils_engine::utils devils_engine::bindings_base devils_engine::cgltf)
 target_compile_definitions(submarine_coop_boat_design PUBLIC SUBMARINE_BOATS="${CMAKE_CURRENT_SOURCE_DIR}/resources/boats")

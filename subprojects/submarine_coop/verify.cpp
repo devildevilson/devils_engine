@@ -237,6 +237,19 @@ void verify_cabin_snapshot(const devils_engine::kinesis::runtime& physics) {
   if (plating == nullptr || openings == nullptr || stance == nullptr || plating->cells != structure.plating.cells ||
       openings->open != structure.openings.open)
     error{}("cabin snapshot: the boat's plating, doors or the crew member's stance differ after loading");
+  // The water: the levels the cabin published come from the staged volumes, and the sources and leaks it remembers.
+  const auto* water = staged->get<compartment_water>(boat);
+  const auto* memory = staged->get<water_memory>(boat);
+  const auto* pressure = staged->get<crew_pressure>(room.crew());
+  if (water == nullptr || memory == nullptr || staged->get<water_controls>(boat) == nullptr || pressure == nullptr ||
+      water->volume.size() != state.water.levels.size() || memory->sources.empty() || pressure->suit != state.crew.suit)
+    error{}("cabin snapshot: the boat's water or the crew member's suit is missing or differs after loading");
+  for (size_t i = 0; i < water->volume.size(); ++i) {
+    const auto& room_set = structure.layout.compartments[i];
+    if (room_set.depth_at(water->volume[i]) != state.water.levels[i])
+      error{}("cabin snapshot: '{}' holds water for {} m after loading, the cabin published {} m", room_set.id,
+              room_set.depth_at(water->volume[i]), state.water.levels[i]);
+  }
   if (clock == nullptr || sonar == nullptr || airlock == nullptr || body == nullptr || moving == nullptr || load == nullptr)
     error{}("cabin snapshot: a component of the boat, the crew member or the cargo is missing after loading");
   if (clock->tick != state.tick || !sonar->mark || sonar->mark->name != "PORT" ||

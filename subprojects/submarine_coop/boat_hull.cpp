@@ -745,8 +745,15 @@ bool hull_bodies::toggle_opening(const hull_view& view, const passage which, con
   const auto& portal = layout_.passages[i];
   if (!view.openings.open[i]) {
     if (portal.interlock && view.openings.open[size_t(*portal.interlock)]) return false;
-    // Сухие отсеки до среза P3 сухи всегда, залитых нет.
-    if (portal.require_filled) return false;
+    const auto level = [&](const region room) {
+      return size_t(room) < lock.levels.size() ? lock.levels[size_t(room)] : 0.0f;
+    };
+    if (portal.require_dry && level(*portal.require_dry) > lock.tolerance) return false;
+    if (portal.require_filled) {
+      const auto room = size_t(*portal.require_filled);
+      if (!lock.filling || room >= lock.fill_goals.size() || level(*portal.require_filled) < lock.fill_goals[room] - lock.tolerance)
+        return false;
+    }
     if ((portal.require_dock && !lock.docked) || (portal.require_draining && lock.filling)) return false;
     state_->release(state_->shutters[i]);
     view.openings.open[i] = 1;
@@ -784,6 +791,11 @@ bool hull_bodies::turn_sheet(const hull_view& view, const size_t i, const occupa
   sheets[i] = next;
   state_->place_sheet(view, i);
   return true;
+}
+
+void hull_bodies::tear_sheet(const hull_view& view, const size_t i) {
+  view.sheets.state.at(i) = panel_state::torn;
+  state_->place_sheet(view, i);
 }
 
 bool hull_bodies::set_patch_stage(const hull_view& view, const size_t i, const uint8_t next, const occupants& around) {
@@ -906,6 +918,26 @@ std::optional<float> hull_bodies::floor_under(const Vec3 at, const float distanc
   return at.GetY() - distance * hit.mFraction;
 }
 
+float hull_bodies::free_path(const Vec3 from, const Vec3 direction, const float limit) const {
+  // Листы настила — решётка, вода проходит сквозь неё; кожух струям тоже не преграда: зазор под ним — забортная вода.
+  class through_grating final : public JPH::BodyFilter {
+  public:
+    explicit through_grating(const state& owner) : owner(owner) {}
+    bool ShouldCollide(const JPH::BodyID& body) const override {
+      const auto what = owner.kind_of(body);
+      return what != state::kind::sheet && what != state::kind::casing;
+    }
+    bool ShouldCollideLocked(const JPH::Body& body) const override { return ShouldCollide(body.GetID()); }
+
+  private:
+    const state& owner;
+  } grating(*state_);
+  JPH::RayCastResult hit;
+  const JPH::SpecifiedObjectLayerFilter solid(fixture_layer);
+  const bool blocked = state_->physics.GetNarrowPhaseQuery().CastRay({RVec3(from), direction * limit}, hit, {}, solid, grating);
+  return (blocked ? hit.mFraction : 1.0f) * limit;
+}
+
 const ladder_zone* hull_bodies::ladder_at(const Vec3 feet) const {
   const auto found = std::ranges::find_if(layout_.ladders, [&](const ladder_zone& rungs) { return rungs.area.contains(feet); });
   return found == layout_.ladders.end() ? nullptr : &*found;
@@ -973,7 +1005,9 @@ void crew_walker::step(kinesis::character& actor, crew_stance& stance, const wal
       stance.eye_offset += kinesis::jolt::to_glm(seen - eye(actor, stance));
     }
   }
-  const float speed = stance.low ? crouched_speed : walking_speed;
+  const float walking = stance.low ? crouched_speed : walking_speed;
+  const float immersion = std::clamp(input.immersion, 0.0f, 1.0f);
+  const float speed = std::lerp(walking, std::min(walking, handling.neck_mps), immersion);
   // По лестнице идут и вверх, и вниз: Y направления поднимает.
   auto velocity = ladder ? direction * ladder_speed : direction * Vec3(1, 0, 1) * speed;
   if (const auto* zone = ladder ? hull.ladder_at(Vec3(actor->GetPosition())) : nullptr;
@@ -985,7 +1019,8 @@ void crew_walker::step(kinesis::character& actor, crew_stance& stance, const wal
     stance.climb = 0;
   } else {
     stance.climb = on_ground ? 0.0f : stance.climb + gravity.GetY() * tick_seconds;
-    if (input.jump && on_ground) stance.climb = jump_speed;
+    // В воде по шею прыжок вдвое ниже.
+    if (input.jump && on_ground) stance.climb = jump_speed * std::lerp(1.0f, .5f, immersion);
     velocity.SetY(stance.climb);
   }
   auto total = velocity + input.carried;

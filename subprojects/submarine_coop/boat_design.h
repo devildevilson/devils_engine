@@ -376,14 +376,11 @@ struct boat_layout {
   // The rough outer form for the world: the convex hull of these points; outer_centre is the hull's centre.
   std::vector<Vec3> outer;
   Vec3 outer_centre;
-  float radius, parallel_half_length, section_z, lower_floor, section_wall, section_headroom, outer_water;
-  // Метры воды над поверхностью бассейна. В игре напор считается разностью ключей чанков
-  // и локальных смещений; здесь глубина задаёт виртуальную поверхность над лодкой.
-  float depth = 0;
+  float radius, parallel_half_length, section_z, lower_floor, section_wall, section_headroom;
+  // Коэффициент расхода отверстий. Поверхность моря — не свойство комплекта: её даёт глубина лодки в мире (boat_water.h).
   float discharge = .6f;
   Vec3 spawn, cargo_spawn;
   std::optional<Vec3> item_spawn;
-  std::optional<bounds> pool;
   std::vector<ladder_zone> ladders;
   std::vector<shell_face> shell;
   std::optional<bounds> imported_shell;
@@ -412,7 +409,7 @@ struct boat_layout {
   float knockdown = 300;
   water_handling handling;
 
-  float surface() const { return outer_water + depth; }
+  // Отсек точки; вне отсеков (и вне явных зон `media`) — море.
   region locate(Vec3 position) const;
   region region_index(std::string_view id) const;
   passage passage_index(std::string_view id) const;

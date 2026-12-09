@@ -1,10 +1,13 @@
 // Contracts of the boat set from disk (boat_design.h): the shipped coastal set loads and passes the checks that need
 // no physics; a missing set and a GLB outside the set's folder are refused with the file named. Its structure in the
 // interior physics (boat_hull.h): the crew member settles on the floor at the spawn and crouches, every declared repair
-// is in sight from its access point, the lock doors keep their interlock, and a cut plating cell welds back.
+// is in sight from its access point, the lock doors keep their interlock, and a cut plating cell welds back. Its water
+// (boat_water.h): water poured between rooms is kept, a holed room under the sea fills to the sea's head while a shut
+// door keeps its neighbour dry, and the dive lock fills and drains with its doors following the water.
 
 #include "boat_design.h"
 #include "boat_hull.h"
+#include "boat_water.h"
 
 #include <chrono>
 #include <filesystem>
@@ -206,11 +209,116 @@ void verify_hull(const boat::boat_layout& layout) {
                            holed, sightlines, doors, each, welded, stats.bodies, stats.triangles, double(stats.bytes) / 1024);
 }
 
+void verify_water(const boat::boat_layout& layout) {
+  interior boat_world(layout);
+  auto& w = boat_world;
+  boat::compartment_water water;
+  boat::water_memory memory;
+  boat::water_controls controls;
+  const boat::water_view state{water, memory, controls};
+  boat::water_model model(layout);
+  model.start(state);
+  const auto rooms = layout.compartments.size();
+  const auto total = [&] {
+    double sum = 0;
+    for (const auto volume : water.volume) sum += volume;
+    return sum;
+  };
+  const auto room_named = [&](const std::string_view id) { return size_t(layout.region_index(id)); };
+
+  // Вода между отсеками не появляется и не пропадает: над лодкой нет моря, насос без питания.
+  constexpr float dry_sea = -10.0f;
+  // Наливается до 0,3 м над порогом двери прохода: у катера объём отсека уходит в трюм под настил.
+  const auto poured_into = room_named("transit");
+  const auto& passage_room = layout.compartments[poured_into];
+  const float sill = layout.passages[size_t(layout.passage_index("aft_passage"))].sill();
+  water.volume[poured_into] = passage_room.volume_at(sill + .3f - passage_room.floor);
+  const double poured = total();
+  float spread = 0;
+  for (int tick = 0; tick < 600; ++tick) model.advance(w.view, state, w.hull, dry_sea, false);
+  for (size_t i = 0; i < rooms; ++i) {
+    if (i != poured_into) spread += water.volume[i];
+  }
+  if (std::abs(total() - poured) > 1e-4 * poured || spread <= 0)
+    error{}("boat verify '{}': {:.3f} m³ poured into the central passage became {:.5f} m³ ({:.3f} m³ spread through open "
+            "doors)", layout.name, poured, total(), spread);
+
+  // Отсек с пробоиной под морем заливается до напора моря; закрытая дверь держит соседа сухим.
+  model.start(state);
+  constexpr float deep_sea = 60.0f;
+  std::optional<size_t> holed_room;
+  for (const auto& leak : [&] {
+         model.advance(w.view, state, w.hull, deep_sea, false);
+         return model.leaks();
+       }()) {
+    if (!leak.crack && size_t(leak.inner) < rooms && leak.outer == boat::region::outside) holed_room = size_t(leak.inner);
+  }
+  if (!holed_room) error{}("boat verify '{}': the set's hits left no hole between a room and the sea", layout.name);
+  for (int tick = 0; tick < 1800; ++tick) model.advance(w.view, state, w.hull, deep_sea, false);
+  const auto& flooded = layout.compartments[*holed_room];
+  const float full = flooded.volume_at(flooded.top - flooded.floor);
+  const float expected = boat::water_density * boat::gravity_acceleration * (deep_sea - flooded.floor);
+  const float pressure = model.pressure(boat::region(*holed_room), flooded.floor);
+  if (water.volume[*holed_room] < full - 1e-2f || std::abs(pressure - expected) > 1e-3f * expected)
+    error{}("boat verify '{}': '{}' under {:.0f} m of sea holds {:.2f} of {:.2f} m³ at {:.0f} Pa on the floor, expected full at "
+            "{:.0f} Pa", layout.name, flooded.id, deep_sea, water.volume[*holed_room], full, pressure, expected);
+  size_t dry_behind = 0;
+  for (size_t i = 0; i < layout.passages.size(); ++i) {
+    const auto& door = layout.passages[i];
+    if (w.openings.open[i]) continue;
+    const auto other = size_t(door.a) == *holed_room ? door.b : size_t(door.b) == *holed_room ? door.a : boat::region::outside;
+    if (other == boat::region::outside) continue;
+    // Сосед за закрытой дверью сух, если вода не пришла к нему другим путём (через открытые двери от другой течи).
+    if (model.level(other) > 0) error{}("boat verify '{}': '{}' behind the shut '{}' took water", layout.name,
+                                        layout.region_name(other), door.id);
+    ++dry_behind;
+  }
+
+  // Шлюз: наружная дверь — только залитому, внутренняя — только сухому и не заливаемому.
+  std::string lock_note = "no dive lock";
+  if (const auto& lock = layout.wet_lock) {
+    model.start(state);
+    model.advance(w.view, state, w.hull, deep_sea, false);
+    const auto chamber = size_t(lock->chamber);
+    if (w.hull.toggle_opening(w.view, lock->outer, w.around(), model.lock(controls, false)))
+      error{}("boat verify '{}': the dry dive lock opened its outer door", layout.name);
+    controls.fill = true;
+    if (w.hull.toggle_opening(w.view, lock->inner, w.around(), model.lock(controls, false)))
+      error{}("boat verify '{}': the dive lock opened its inner door while filling", layout.name);
+    int ticks = 0;
+    for (; ticks < 3600 && w.openings.open[size_t(lock->outer)] == 0; ++ticks) {
+      model.advance(w.view, state, w.hull, deep_sea, false);
+      w.hull.toggle_opening(w.view, lock->outer, w.around(), model.lock(controls, false));
+    }
+    const float filled_to = model.level(lock->chamber);
+    if (!w.openings.open[size_t(lock->outer)] || filled_to < model.fill_goal(lock->chamber) - .05f)
+      error{}("boat verify '{}': the filling dive lock did not open its outer door ({:.2f} m of water)", layout.name, filled_to);
+    if (!w.hull.toggle_opening(w.view, lock->outer, w.around(), model.lock(controls, false)))
+      error{}("boat verify '{}': the dive lock did not shut its outer door", layout.name);
+    controls.fill = false;
+    int drained = 0;
+    for (; drained < 3600 && w.openings.open[size_t(lock->inner)] == 0; ++drained) {
+      model.advance(w.view, state, w.hull, deep_sea, false);
+      w.hull.toggle_opening(w.view, lock->inner, w.around(), model.lock(controls, false));
+    }
+    if (!w.openings.open[size_t(lock->inner)] || model.level(lock->chamber) > .05f)
+      error{}("boat verify '{}': the draining dive lock did not open its inner door ({:.2f} m of water)", layout.name,
+              model.level(lock->chamber));
+    w.hull.toggle_opening(w.view, lock->inner, w.around(), model.lock(controls, false));
+    lock_note = std::format("dive lock '{}' fills in {:.1f} s and drains in {:.1f} s, its doors follow the water",
+                            layout.compartments[chamber].id, ticks * boat::tick_seconds, drained * boat::tick_seconds);
+  }
+  std::cout << std::format("Coastal water: {:.2f} m³ kept while spreading ({:.3f} m³ left the passage); '{}' fills to the sea's "
+                           "head under {:.0f} m, {} shut doors keep their neighbours dry; {}\n",
+                           poured, spread, flooded.id, deep_sea, dry_behind, lock_note);
+}
+
 int main() {
   const devils_engine::kinesis::runtime physics;
   const auto coastal = load_coastal();
   verify_coastal(coastal);
   verify_hull(coastal);
+  verify_water(coastal);
   verify_refusals();
   return 0;
 }

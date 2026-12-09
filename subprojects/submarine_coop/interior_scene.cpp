@@ -160,6 +160,7 @@ const vertices& cabin_mesh::update(const cabin_state& state, const structure_vie
     }
   }
   draw_equipment(frame_, state, hands, overview);
+  draw_water(structure);
   if (overview && crew.aboard) {
     pv::append(frame_, actor_mesh_, {fp(crew.feet + glm::vec3(0, .85f, 0))}, 0x63bfb6);
   } else if (crew.remote) {
@@ -168,6 +169,42 @@ const vertices& cabin_mesh::update(const cabin_state& state, const structure_vie
     draw_reticle(crew, crew.aimed_at != station_id::none || state.structure_aim);
   }
   return frame_;
+}
+
+void cabin_mesh::draw_water(const structure_view& structure) {
+  const auto& set = structure.layout;
+  const auto& water = structure.water;
+  const auto cabin = [](const JPH::Vec3 p) { return cabin_from_set(glm::vec3(p.GetX(), p.GetY(), p.GetZ())); };
+  // The surface of each room's water, seen from above and from below alike.
+  constexpr uint32_t surface_paint = 0x2f7f98;
+  constexpr float shown_level = .01f;
+  const auto colour = glm::vec4(pv::tint_from_rgb(surface_paint), 0);
+  for (size_t i = 0; i < set.compartments.size(); ++i) {
+    const auto& room = set.compartments[i];
+    const float level = water.level(boat::region(i));
+    if (level < shown_level) continue;
+    const float y = room.floor + std::min(level, room.top - room.floor);
+    std::vector<std::vector<JPH::Vec3>> outlines;
+    if (room.mesh) outlines = room.mesh->section(y);
+    else outlines.push_back({{room.x_min, 0, room.z_min}, {room.x_max, 0, room.z_min}, {room.x_max, 0, room.z_max},
+                             {room.x_min, 0, room.z_max}});
+    for (const auto& outline : outlines) {
+      for (size_t k = 1; k + 1 < outline.size(); ++k) {
+        for (const auto& p : {outline[0], outline[k], outline[k + 1]})
+          frame_.push_back({glm::vec4(cabin(JPH::Vec3(p.GetX(), y, p.GetZ())), 1), colour});
+      }
+    }
+  }
+  // Jets: a box along the free path, as wide as the cone halfway. Spray is not drawn.
+  constexpr uint32_t jet_paint = 0xa8dcea;
+  for (const auto& stream : water.jets()) {
+    if (stream.spray || stream.length <= 0) continue;
+    const float half = stream.length / 2;
+    const float width = stream.width(half);
+    const auto middle = cabin(stream.centre(half));
+    const auto rotation = JPH::Quat::sFromTo(JPH::Vec3::sAxisZ(), fp(cabin(stream.axis)).Normalized());
+    pv::append(frame_, pv::make_box(JPH::Vec3(width, width, half)), {fp(middle), rotation}, jet_paint);
+  }
 }
 
 void cabin_mesh::draw_reticle(const crew_state& crew, const bool aiming) {

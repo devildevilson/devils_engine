@@ -13,6 +13,7 @@
 #include "devils_engine/utils/serial_glm.h"
 
 #include "boat_hull.h"
+#include "boat_water.h"
 #include "ship.h"
 
 // Components of the session's aesthetics::world (decisions of the author, 2026-12-08):
@@ -22,6 +23,8 @@
 // - the cargo crate: an entity with its pose and the handle of its body.
 // - the boat's structure from its set (boat_hull.h): plating cells, casing, damage stages of the repairs, open doors and
 //   deck sheets, on the boat's entity; a crew member's stance (crouch, own vertical speed) on the crew entity.
+// - the water (boat_water.h): the volume in each compartment, the memory of the sources' surges and the leaks' cells,
+//   the pump switch and the dive lock's fill request on the boat; the worn suit and the pressure exposure on the crew.
 // The physics (the cabin's Jolt world, its body registry, the actor's character) stays with the cabin; a loose body is
 // bound to its entity by a physical_body component. cabin_state is the copy of these
 // components the cabin publishes after each tick. Every component except the tick's input and the body handle is registered for the world
@@ -30,6 +33,10 @@ namespace submarine_coop::interior {
 
 using devils_engine::aesthetics::entityid_t;
 using boat::boat_openings;
+using boat::compartment_water;
+using boat::crew_pressure;
+using boat::water_controls;
+using boat::water_memory;
 using boat::crew_stance;
 using boat::deck_sheets;
 using boat::hull_casing;
@@ -107,5 +114,9 @@ SERIALIZABLE_COMPONENT(hull_patches)
 SERIALIZABLE_COMPONENT(boat_openings)
 SERIALIZABLE_COMPONENT(deck_sheets)
 SERIALIZABLE_COMPONENT(crew_stance)
+SERIALIZABLE_COMPONENT(compartment_water)
+SERIALIZABLE_COMPONENT(water_memory)
+SERIALIZABLE_COMPONENT(water_controls)
+SERIALIZABLE_COMPONENT(crew_pressure)
 
 }

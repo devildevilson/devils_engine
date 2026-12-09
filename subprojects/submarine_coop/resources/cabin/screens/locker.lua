@@ -2,7 +2,7 @@
 local style = require("screens/style")
 
 -- Строки экрана (позже — ключи локализации).
-local text = { title = "LOCKER", columns = "STORE / POCKET", put = "PUT", take = "TAKE" }
+local text = { title = "LOCKER", columns = "STORE / POCKET", put = "PUT", take = "TAKE", suit = "SUIT: %s", no_suit = "NONE" }
 local names = { "TOOLS", "PARTS" } -- строки списка по номеру ячейки
 
 -- Подпись столбцов справа от заголовка.
@@ -12,8 +12,11 @@ local columns_size = 20 -- кегль, px
 local name_x, name_w, name_size = 0.105, 0.40, 33
 local count_x, count_w, count_size = 0.53, 0.35, 32
 local row_radius = 4 -- скругление строки, px
-local put = style.rect(0.11, 0.74, 0.31, 0.17)
-local take = style.rect(0.58, 0.74, 0.31, 0.17)
+local put = style.rect(0.11, 0.81, 0.31, 0.14)
+local take = style.rect(0.58, 0.81, 0.31, 0.14)
+-- Костюм: кнопка под списком; нажатие надевает следующий костюм из шкафа, после последнего — снимает.
+local suit = style.rect(0.07, 0.655, 0.86, 0.13)
+local suit_size = 26 -- кегль, px
 
 local function draw(view, operator, cmd)
   style.begin(operator)
@@ -31,6 +34,11 @@ local function draw(view, operator, cmd)
   if row then cmd:send("locker_select", row) end
   if style.button(put, text.put) then cmd:send("locker_put") end
   if style.button(take, text.take) then cmd:send("locker_take") end
+  local worn = view.crew.suit -- 0: без костюма
+  local suit_name = worn == 0 and text.no_suit or string.upper(view.suits[worn])
+  if style.button(suit, string.format(text.suit, suit_name), style.tile, suit_size) then
+    if worn < #view.suits then cmd:send("wear_suit", worn + 1) else cmd:send("take_off_suit") end
+  end
   style.finish()
 end
 

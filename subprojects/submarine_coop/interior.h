@@ -4,13 +4,16 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <string>
 #include <string_view>
+#include <vector>
 
 #include <glm/gtc/quaternion.hpp>
 
 #include "devils_engine/aesthetics/common.h"
 
 #include "boat_hull.h"
+#include "boat_water.h"
 #include "cabin_geometry.h"
 #include "frame.h"
 #include "interior_station.h"
@@ -52,6 +55,21 @@ struct optic_mounts {
   glm::vec3 periscope{0};
 };
 
+// The water as the crew member feels it: the water over the floor of each compartment (the set's order), the room of the
+// feet and the water over the floor there, the pressure at the chest against the limit of the worn suit, out of action
+// past it, and the pump and dive lock controls. `sea_depth` is the sea over the boat's floor.
+struct water_readout {
+  std::vector<float> levels;
+  std::string room;
+  float level = 0;
+  float pressure = 0;
+  float limit = 0;
+  float sea_depth = 0;
+  bool disabled = false;
+  bool pump = true;
+  bool fill = false;
+};
+
 // The local cabin as the simulation publishes it: a copy of the components (components.h) after each tick. The boat's
 // equipment and the crew member are separate sections: the equipment belongs to the boat, the crew section to one player.
 // The boat's structure (plating, doors, deck sheets) is read from the cabin directly (cabin::structure), not copied.
@@ -67,6 +85,8 @@ struct cabin_state {
   bool cargo_aboard = true; // A crate that fell out of the boat is gone.
   cabin_motion motion;
   optic_mounts optics;
+  water_readout water;
+  std::vector<std::string> suits; // Names of the suits the boat's locker holds.
 
   helm command() const { return steer(ship.helm, ship.power, motion); }
 };
@@ -79,6 +99,8 @@ struct structure_view {
   const boat::hull_casing& casing;
   const boat::boat_openings& openings;
   const boat::deck_sheets& sheets;
+  // Levels and jets of the water this tick (not part of `version`: they change every tick).
+  const boat::water_model& water;
   uint64_t version = 0;
 };
 

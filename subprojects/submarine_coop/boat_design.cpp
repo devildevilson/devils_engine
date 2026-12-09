@@ -238,9 +238,8 @@ struct layout_document {
   std::optional<import_document> imported;
   vec spawn, cargo_spawn;
   std::optional<vec> item_spawn;
-  float depth, discharge;
-  float section_z, lower_floor, section_wall, section_headroom, outer_water;
-  std::optional<bounds_document> pool;
+  float discharge;
+  float section_z, lower_floor, section_wall, section_headroom;
   std::optional<std::vector<ladder_document>> ladders;
   std::vector<medium_document> media;
   std::vector<bounds_document> reserved;
@@ -613,7 +612,8 @@ region boat_layout::locate(const Vec3 point) const {
         bounds{{room.x_min, room.floor - .12f, room.z_min}, {room.x_max, room.top, room.z_max}}.contains(point))
       return region(i);
   }
-  return region::unassigned;
+  // В игре лодка в море: всё вне отсеков — забортная вода.
+  return region::outside;
 }
 
 region boat_layout::region_index(const std::string_view id) const {
@@ -625,7 +625,7 @@ passage boat_layout::passage_index(const std::string_view id) const { return ind
 patch boat_layout::patch_index(const std::string_view id) const { return index_of<patch>(patches, id); }
 
 std::string_view boat_layout::region_name(const region where) const {
-  if (where == region::outside) return "Test pool";
+  if (where == region::outside) return "Sea";
   if (where == region::upper_access) return "Crown access";
   return size_t(where) < compartments.size() ? std::string_view(compartments[size_t(where)].name) : "Outside compartments";
 }
@@ -742,15 +742,12 @@ boat_layout parse_layout(const std::string_view tavl, const std::string_view sou
   result.lower_floor = doc.lower_floor;
   result.section_wall = doc.section_wall;
   result.section_headroom = doc.section_headroom;
-  result.outer_water = doc.outer_water;
-  for (const auto value : {doc.section_z, doc.lower_floor, doc.section_wall, doc.section_headroom, doc.outer_water}) {
-    if (!reasonable(value)) error{}("{}: invalid deck, section or water value {}", source, value);
+  for (const auto value : {doc.section_z, doc.lower_floor, doc.section_wall, doc.section_headroom}) {
+    if (!reasonable(value)) error{}("{}: invalid deck or section value {}", source, value);
   }
-  if (doc.outer_water <= 0) error{}("{}: pool level must be positive", source);
-  result.depth = doc.depth;
   result.discharge = doc.discharge;
-  if (!reasonable(result.depth) || result.depth < 0 || !(result.discharge > 0 && result.discharge <= 1))
-    error{}("{}: depth {} must be within 0–{} m and discharge {} within (0, 1]", source, result.depth, max_position, result.discharge);
+  if (!(result.discharge > 0 && result.discharge <= 1))
+    error{}("{}: discharge {} must be within (0, 1]", source, result.discharge);
   if (doc.item_spawn) result.item_spawn = checked_vec(*doc.item_spawn, source, "item spawn");
   for (const auto& rungs : doc.ladders.value_or(std::vector<ladder_document>{})) {
     const auto area = read_bounds({rungs.min, rungs.max}, source, "ladder");
@@ -758,7 +755,6 @@ boat_layout parse_layout(const std::string_view tavl, const std::string_view sou
       error{}("{}: ladder stop {} is outside its height [{}, {}]", source, rungs.stop, area.min.GetY(), area.max.GetY());
     result.ladders.push_back({area, rungs.stop});
   }
-  if (doc.pool) result.pool = read_bounds(*doc.pool, source, "pool");
 
   const auto zones = index_document(doc.compartments, source, "compartment");
   const auto portals = index_document(doc.passages, source, "passage");
@@ -1039,7 +1035,7 @@ boat_layout parse_layout(const std::string_view tavl, const std::string_view sou
   for (const auto& area : doc.reserved) {
     result.reserved.push_back(read_bounds(area, source, "reserved volume"));
   }
-  if (result.locate(result.spawn) == region::unassigned)
+  if (size_t(result.locate(result.spawn)) >= result.compartments.size())
     error{}("{}: player spawn does not belong to a compartment", source);
   for (const auto& equipment : doc.equipment) {
     const auto kind = enum_of<device>(device_kinds, equipment.kind, source, "device kind");
@@ -1089,8 +1085,8 @@ boat_layout parse_layout(const std::string_view tavl, const std::string_view sou
   if (doc.systems.wet_lock) {
     present_device("dive_cycle");
     result.wet_lock = read_lock(*doc.systems.wet_lock);
-    if (!result.pool || result.passages[size_t(result.wet_lock->outer)].b != region::outside)
-      error{}("{}: wet lock needs a pool and an outer door connected to outside", source);
+    if (result.passages[size_t(result.wet_lock->outer)].b != region::outside)
+      error{}("{}: wet lock needs an outer door connected to outside", source);
   }
   if (doc.systems.dock_lock) {
     present_device("dock");

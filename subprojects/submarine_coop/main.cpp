@@ -34,6 +34,16 @@ using namespace interior;
 
 enum class viewpoint { cabin, deck, chase, optics, outpost };
 
+constexpr float pascals_per_bar = 1e5f;
+
+// The state of a water control under the eye: the pump's switch, the dive lock filling or draining.
+std::string control_state(const boat::target item, const water_readout& water) {
+  if (item.kind != boat::target_kind::device) return {};
+  if (boat::device(item.index) == boat::device::pump) return water.pump ? " (on)" : " (off)";
+  if (boat::device(item.index) == boat::device::dive_cycle) return water.fill ? " (filling)" : " (draining)";
+  return {};
+}
+
 // The actions the voyage reads; resources/input/bindings.tavl binds each of them to its keys.
 constexpr std::array voyage_actions{"walk_forward", "walk_back", "walk_left", "walk_right", "crouch", "jump", "use",
                                     "leave", "quit", "click", "repair", "view", "deck"};
@@ -203,9 +213,16 @@ public:
     else if (state.crew.focused != station_id::none) result.title_suffix = std::format("{} | Esc / S leave", station_label(state.crew.focused));
     else if (state.crew.aimed_at != station_id::none) result.title_suffix = std::format("E {}", station_label(state.crew.aimed_at));
     else if (state.structure_aim)
-      result.title_suffix = std::format("E {}", trip_.room.structure().layout.name_of(*state.structure_aim));
+      result.title_suffix = std::format("E {}{}", trip_.room.structure().layout.name_of(*state.structure_aim),
+                                        control_state(*state.structure_aim, state.water));
     else result.title_suffix = trip_.boat.stats().launched ? "WASD | C crouch | Space jump | Tab chase | V deck"
                                                            : "Preparing world collision";
+    // The water where the crew member stands and the pressure at the chest against the worn suit's limit.
+    const auto& wet = state.water;
+    const auto water_note = wet.disabled ? std::string("OUT OF ACTION: pressure") :
+      std::format("{} water {:.2f} m | {:.1f} / {:.1f} bar", wet.room, wet.level, wet.pressure / pascals_per_bar,
+                  wet.limit / pascals_per_bar);
+    if (shown_ != viewpoint::deck) result.title_suffix = water_note + " | " + result.title_suffix;
     return result;
   }
 
@@ -336,5 +353,12 @@ int main(int argc, char** argv) {
     state.motion.position.z, glm::length(hull.linear_velocity),
     state.cargo_aboard ? "" : "lost at ", state.cargo_centre.x, state.cargo_centre.y, state.cargo_centre.z,
     state.crew.remote ? (state.ship.optics.light[state.ship.optics.device()] ? "lit" : "open") : "stowed");
+  // The water at the end: the sea over the boat's floor and the water over the floor of each compartment.
+  std::string levels;
+  const auto& rooms = trip.room.structure().layout.compartments;
+  for (size_t i = 0; i < rooms.size() && i < state.water.levels.size(); ++i)
+    levels += std::format("{}{} {:.2f}", i == 0 ? "" : ", ", rooms[i].id, state.water.levels[i]);
+  std::cout << std::format("submarine_coop water: sea {:.1f} m over the floor; {} m; crew {}\n", state.water.sea_depth, levels,
+                           state.water.disabled ? "out of action" : "able");
   return result;
 }

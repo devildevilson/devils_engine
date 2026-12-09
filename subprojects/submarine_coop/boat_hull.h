@@ -19,7 +19,7 @@
 // bodies of the set (shell and decking, appendages, furniture, equipment, closed openings, damaged apertures, plating
 // and casing pieces, deck sheets) and the PHY05 walk. Everything is in the set's frame: +Z forward, +Y up, floor at 0.
 // The state that changes in a voyage lives in the components below on the boat's and the crew member's entities; the
-// bodies are rebuilt from it. Water, jets, the ragdoll and swimming come with later slices.
+// bodies are rebuilt from it. The water is boat_water.h; the ragdoll and swimming come with slice P4.
 namespace submarine_coop::boat {
 
 inline constexpr devils_engine::kinesis::object_layer fixture_layer = 0;
@@ -65,11 +65,14 @@ struct occupants {
   std::span<const devils_engine::kinesis::body_handle> loose;
 };
 
-// What opens a lock door besides its interlock. Water levels come with slice P3: until then every room is dry and no
-// room is filled.
+// What opens a lock door besides its interlock: the docking clamp, the dive lock's fill request and the water over the
+// floor of each compartment with the depth a lock fills to (boat_water.h). Without levels every room is dry.
 struct lock_conditions {
   bool docked = false;
   bool filling = false;
+  std::span<const float> levels;
+  std::span<const float> fill_goals;
+  float tolerance = .05f;
 };
 
 struct collision_stats {
@@ -96,12 +99,16 @@ public:
   bool toggle_opening(const hull_view&, passage, const occupants&, const lock_conditions&);
   bool turn_sheet(const hull_view&, size_t sheet, const occupants&);
   bool set_patch_stage(const hull_view&, size_t patch, uint8_t stage, const occupants&);
+  // A jet from below tore a laid deck sheet off: it lies torn until somebody lays it again.
+  void tear_sheet(const hull_view&, size_t sheet);
 
   // What a ray from the eye reaches within arm's length: a device, a repair patch, a door, a deck sheet or a plating
   // cell. A tool sees the plating through the decking.
   std::optional<target> aim(const hull_view&, Vec3 eye, Vec3 direction, bool tool) const;
   // The floor under a point: a ray down over the still structure.
   std::optional<float> floor_under(Vec3 at, float reach = 3) const;
+  // The free path of water from a point: the still structure stops it, the deck sheets and the casing do not.
+  float free_path(Vec3 from, Vec3 direction, float limit) const;
   const ladder_zone* ladder_at(Vec3 feet) const;
   // Whether a shape at this pose is free of the still structure (penetration within 2 cm).
   bool fits(const JPH::Shape*, Vec3 position, Quat rotation) const;
@@ -123,13 +130,15 @@ struct crew_stance {
   bool low = false;
 };
 
-// One tick of walking, in the set's frame: the wished direction (length up to 1), the crouch and jump keys and the
-// velocity the walk carries besides (the slip after the hull's jolts).
+// One tick of walking, in the set's frame: the wished direction (length up to 1), the crouch and jump keys, the velocity
+// the walk carries besides (the slip after the hull's jolts) and the water over the floor under the crew member as a share
+// of the neck depth (water_handling::neck_m): the deeper, the slower, down to `neck_mps`, and the lower the jump.
 struct walk_input {
   Vec3 direction = Vec3::sZero();
   Vec3 carried = Vec3::sZero();
   bool crouch = false;
   bool jump = false;
+  float immersion = 0;
 };
 
 inline constexpr float standing_eye = 1.59f;
