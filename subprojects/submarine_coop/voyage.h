@@ -43,7 +43,11 @@ public:
   voyage(const devils_engine::kinesis::runtime&, gn09_next::runtime&, const boat::boat_layout&,
          const interior::cabin_sources&, uint64_t seed, const launch_site&, chunks::chunk_window,
          std::optional<outpost_dock> dock = std::nullopt);
-  void tick(const interior::actor_input&);
+  // A live tick takes the console's commands (its own and its panels'); a replayed tick takes the recorded ones instead
+  // and drops the console's, which still follows the input.
+  void tick(const interior::actor_input&, const std::vector<interior::command>* replayed = nullptr);
+  // The post commands the last tick handed to the cabin.
+  const std::vector<interior::command>& commands() const { return commands_; }
   glm::dvec3 to_world(glm::vec3 cabin_point) const;
   glm::vec3 to_cabin(glm::dvec3 world_point) const;
   glm::vec3 cabin_origin() const { return cabin_origin_; }
@@ -65,13 +69,14 @@ public:
   interior::console desk;
 
 private:
-  void step_cabin(const interior::actor_input&, const interior::cabin_motion&);
+  void step_cabin(const interior::actor_input&, const std::vector<interior::command>* replayed, const interior::cabin_motion&);
 
   void dock_cabin(const interior::cabin_motion&);
   void walk_outpost(const interior::actor_input&, const interior::cabin_motion&);
 
   glm::dvec3 beacon_;
   std::vector<interior::command> commands_;
+  std::vector<interior::command> dropped_;
   std::optional<outpost_dock> dock_;
   bool release_pending_ = false;
 };

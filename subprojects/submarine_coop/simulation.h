@@ -72,6 +72,13 @@ public:
   // the streamer's workers, with delivery on the same thread that owns tick().
   chunks::generator_factory factory();
   void tick(const helm& controls);
+  // The chunks whose collision the last tick published, in order. Live, a tick publishes what was delivered since the
+  // last one; delivery follows the streamer's workers and the frames, so a replay names the chunks of each tick instead:
+  // script_publication before the tick, once delivered() says they all have arrived.
+  const std::vector<devils_engine::originator::chunk_key>& published() const;
+  void script_publication(std::span<const devils_engine::originator::chunk_key>);
+  bool delivered(std::span<const devils_engine::originator::chunk_key>) const;
+  devils_engine::originator::chunk_key window_centre() const;
   const hull_state& hull() const;
   const physics_stats& stats() const;
   const std::vector<std::array<glm::vec3, 3>>& hull_triangles() const;

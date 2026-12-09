@@ -3,7 +3,7 @@
 // snapshot; the boat's dock lock mated to an outpost's side dock. Scenarios of the helm, the voyage and docking are left
 // to the replays (panel, dock, optics): new content changes them on every step.
 
-#include "voyage.h"
+#include "session_tape.h"
 
 #include <chrono>
 #include <array>
@@ -291,6 +291,112 @@ void verify_dock_mate(gn09_next::runtime& world) {
   error{}("dock mate: no outpost hatch at the collar's seam ({:.2f}, {:.2f}, {:.2f})", seam.x, seam.y, seam.z);
 }
 
+// The session's tape (session_tape.h): a voyage sails with the chunks published as the streamer's workers deliver them,
+// with the captain's thrust from the console, and is recorded; a new voyage replays the tape with the deliveries taken
+// in another rhythm and matches the recorded state on every tick. A tape cut inside a tick plays the ticks before it.
+void verify_session_replay(const devils_engine::kinesis::runtime& physics, gn09_next::runtime& world) {
+  using namespace interior;
+  const auto boat_set = std::filesystem::path(SUBMARINE_BOATS) / "coastal/coastal_boat.tavl";
+  const auto set = boat::load_boat(boat_set);
+  const auto cabin_module = load_cabin(SUBMARINE_CABIN_RESOURCES, set);
+  const auto start = starting_site(world, seed);
+  const chunks::chunk_window window{start.position.key, 2, 2};
+  const auto path = std::filesystem::temp_directory_path() / "submarine_coop_world_verify.tape";
+  constexpr uint64_t sailing_ticks = 900;
+
+  // The crew member stands before the captain's post, looking at it, before the first tick of both voyages.
+  const auto stand_at_helm = [](voyage& trip) {
+    const auto& face = station_surface(station_id::captain);
+    const auto centre = face.point(glm::vec2(.5f));
+    const auto& crew = trip.room.state().crew;
+    const float eye_height = crew.eye.y - crew.feet.y;
+    const auto feet = glm::vec3(centre.x, 0, centre.z) + glm::normalize(glm::vec3(face.normal().x, 0, face.normal().z)) * .55f;
+    const auto look = centre - (feet + glm::vec3(0, eye_height, 0));
+    trip.room.leave_actor();
+    trip.room.board_actor({feet, glm::vec3(0), heading_of(look), std::atan2(look.y, glm::length(glm::vec2(look.x, look.z)))});
+  };
+
+  uint64_t recorded = 0, moves = 0, publishing_ticks = 0, launched_at = 0;
+  double hash_ms = 0;
+  {
+    voyage trip(physics, world, set, cabin_module, seed, start, window);
+    stand_at_helm(trip);
+    session_recorder recorder(path, {seed, boat_name(boat_set), false, start, int32_t(window.horizontal_radius),
+                                     int32_t(window.vertical_radius), 0, session_content(boat_set)});
+    chunks::chunk_streamer streamer(trip.boat.factory(), 4);
+    streamer.set_window(window);
+    chunks::chunk_mesh mesh;
+    uint64_t sailed = 0;
+    while (sailed < sailing_ticks) {
+      if (recorded > 20000) error{}("session replay: the boat did not launch in {} ticks", recorded);
+      while (streamer.pop_ready(mesh)) {}
+      actor_input input;
+      input.use = recorded == 1;
+      if (recorded == 3) {
+        if (trip.room.state().crew.focused != station_id::captain)
+          error{}("session replay: the crew member set before the captain's post did not focus it");
+        trip.desk.submit(station_id::captain, {command{station_id::captain, verb::set_thrust, 0, {1, 0, 0}}});
+      }
+      trip.tick(input);
+      const auto began = std::chrono::steady_clock::now();
+      recorder.tick(trip, input, 0);
+      hash_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
+      ++recorded;
+      if (!trip.boat.published().empty()) ++publishing_ticks;
+      if (trip.boat.stats().launched && launched_at == 0) launched_at = recorded;
+      if (trip.boat.stats().launched) ++sailed;
+      const auto before = trip.boat.window_centre();
+      if (const auto centre = trip.boat.move_window(); centre != before) {
+        recorder.window_moved();
+        streamer.set_window({centre, window.horizontal_radius, window.vertical_radius});
+        ++moves;
+      }
+      // A frame's worth of wall time between ticks: the workers deliver while the boat sails.
+      std::this_thread::sleep_for(std::chrono::microseconds(500));
+    }
+  }
+  if (moves == 0 || publishing_ticks < 3)
+    error{}("session replay: the recording moved the window {} times and published on {} ticks; the replay would not wait",
+            moves, publishing_ticks);
+
+  const session_tape tape(path);
+  if (tape.ticks().size() != recorded || tape.truncated())
+    error{}("session replay: the tape holds {} of {} ticks", tape.ticks().size(), recorded);
+  {
+    voyage trip(physics, world, set, cabin_module, seed, tape.header().start, window);
+    stand_at_helm(trip);
+    session_replay replay(tape);
+    chunks::chunk_streamer streamer(trip.boat.factory(), 2);
+    streamer.set_window(window);
+    chunks::chunk_mesh mesh;
+    // The deliveries come in another rhythm: at most one chunk between ticks.
+    for (uint64_t loop = 0;; ++loop) {
+      if (loop > 2'000'000) error{}("session replay: stuck at tick {}", replay.played());
+      streamer.pop_ready(mesh);
+      const auto step = replay.step(trip);
+      if (step == replay_step::finished) break;
+      if (step == replay_step::waiting) std::this_thread::sleep_for(std::chrono::microseconds(200));
+      if (step == replay_step::window_moved)
+        streamer.set_window({trip.boat.window_centre(), window.horizontal_radius, window.vertical_radius});
+    }
+    if (replay.divergence())
+      error{}("session replay: the replayed state differs from the recording at tick {} of {}", *replay.divergence(), recorded);
+    if (replay.played() != recorded || replay.hashes_compared() != recorded)
+      error{}("session replay: {} ticks played and {} hashes compared of {}", replay.played(), replay.hashes_compared(), recorded);
+  }
+
+  // A recording process that stopped while writing leaves the last tick cut short.
+  std::filesystem::resize_file(path, std::filesystem::file_size(path) - 5);
+  const session_tape cut(path);
+  if (!cut.truncated() || cut.ticks().size() != recorded - 1)
+    error{}("session replay: a tape cut inside its last tick reads {} ticks{}", cut.ticks().size(),
+            cut.truncated() ? "" : " and is not marked cut");
+  std::filesystem::remove(path);
+  std::cout << std::format("Session replay: {} ticks recorded (launch at {}, {} ticks publishing chunks, {} window moves), "
+                           "replayed with other deliveries, every tick's hash matched; recording a tick {:.3f} ms\n",
+                           recorded, launched_at, publishing_ticks, moves, hash_ms / double(recorded));
+}
+
 }
 }
 
@@ -303,5 +409,6 @@ int main() {
   verify_turning_frame();
   verify_cabin_snapshot(physics);
   verify_dock_mate(world);
+  verify_session_replay(physics, world);
   return 0;
 }

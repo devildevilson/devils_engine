@@ -188,6 +188,8 @@ struct simulation::implementation {
   physics_stats stats;
   std::vector<std::array<glm::vec3, 3>> triangles;
   std::vector<cooked_chunk> delivered;
+  std::vector<chunk_key> published;
+  std::optional<std::vector<chunk_key>> scripted;
   std::unordered_map<chunk_key, JPH::BodyID, chunks::chunk_key_hash> resident;
   bool berthed = false;
   struct capture {
@@ -292,30 +294,55 @@ struct simulation::implementation {
     return centre;
   }
 
+  // Live, a tick publishes every chunk delivered since the last one, in the order of delivery. A replay names the
+  // chunks of each tick (script_publication): the tick publishes exactly those, in that order, and the other deliveries
+  // wait for the tick that names them; deliveries that left the window are dropped.
   void publish_chunks() {
-    if (delivered.empty()) return;
+    published.clear();
+    if (!scripted && delivered.empty()) return;
     const auto began = std::chrono::steady_clock::now();
-    for (const auto& chunk : delivered) {
-      if (!window.contains(chunk.key) || resident.contains(chunk.key)) continue;
-      JPH::BodyID id;
-      if (chunk.shape != nullptr) {
-        const auto p = fp(space.local({chunk.key, {}}));
-        JPH::BodyCreationSettings settings(chunk.shape, p, JPH::Quat::sIdentity(), JPH::EMotionType::Static, rock_layer);
-        settings.mFriction = 0.4f;
-        id = bodies().CreateAndAddBody(settings, JPH::EActivation::DontActivate);
-        if (id.IsInvalid()) {
-          utils::error{}("submarine_coop chunk ({}, {}, {}): static body exceeds capacity {}",
-                         chunk.key.x, chunk.key.y, chunk.key.z, window.volume() + 1);
-        }
-        ++stats.static_bodies;
+    if (scripted) {
+      for (const auto& key : *scripted) {
+        const auto found = std::ranges::find(delivered, key, &cooked_chunk::key);
+        if (found == delivered.end())
+          utils::error{}("submarine_coop tick {}: the replayed chunk ({}, {}, {}) is not delivered", state.tick, key.x, key.y, key.z);
+        if (!window.contains(key) || resident.contains(key))
+          utils::error{}("submarine_coop tick {}: the replayed chunk ({}, {}, {}) is outside the window or already published",
+                         state.tick, key.x, key.y, key.z);
+        publish(*found);
+        delivered.erase(found);
       }
-      resident.emplace(chunk.key, id);
-      stats.worst_cooking_ms = std::max(stats.worst_cooking_ms, chunk.milliseconds);
+      scripted.reset();
+      std::erase_if(delivered, [this](const cooked_chunk& chunk) {
+        return !window.contains(chunk.key) || resident.contains(chunk.key);
+      });
+    } else {
+      for (const auto& chunk : delivered) {
+        if (window.contains(chunk.key) && !resident.contains(chunk.key)) publish(chunk);
+      }
+      delivered.clear();
     }
-    delivered.clear();
     stats.resident = resident.size();
     stats.worst_publication_ms = std::max(stats.worst_publication_ms,
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count());
+  }
+
+  void publish(const cooked_chunk& chunk) {
+    JPH::BodyID id;
+    if (chunk.shape != nullptr) {
+      const auto p = fp(space.local({chunk.key, {}}));
+      JPH::BodyCreationSettings settings(chunk.shape, p, JPH::Quat::sIdentity(), JPH::EMotionType::Static, rock_layer);
+      settings.mFriction = 0.4f;
+      id = bodies().CreateAndAddBody(settings, JPH::EActivation::DontActivate);
+      if (id.IsInvalid()) {
+        utils::error{}("submarine_coop chunk ({}, {}, {}): static body exceeds capacity {}",
+                       chunk.key.x, chunk.key.y, chunk.key.z, window.volume() + 1);
+      }
+      ++stats.static_bodies;
+    }
+    resident.emplace(chunk.key, id);
+    published.push_back(chunk.key);
+    stats.worst_cooking_ms = std::max(stats.worst_cooking_ms, chunk.milliseconds);
   }
 
   float gap_to_unready() const {
@@ -640,6 +667,17 @@ chunks::generator_factory simulation::factory() {
 }
 
 void simulation::tick(const helm& controls) { impl_->step(controls); }
+const std::vector<chunk_key>& simulation::published() const { return impl_->published; }
+void simulation::script_publication(const std::span<const chunk_key> keys) {
+  if (impl_->scripted) utils::error{}("submarine_coop tick {}: the publication of the next tick is already scripted", impl_->state.tick);
+  impl_->scripted.emplace(keys.begin(), keys.end());
+}
+bool simulation::delivered(const std::span<const chunk_key> keys) const {
+  return std::ranges::all_of(keys, [this](const chunk_key& key) {
+    return std::ranges::contains(impl_->delivered, key, &cooked_chunk::key);
+  });
+}
+chunk_key simulation::window_centre() const { return impl_->window.centre; }
 const hull_state& simulation::hull() const { return impl_->state; }
 const physics_stats& simulation::stats() const { return impl_->stats; }
 const std::vector<std::array<glm::vec3, 3>>& simulation::hull_triangles() const { return impl_->triangles; }

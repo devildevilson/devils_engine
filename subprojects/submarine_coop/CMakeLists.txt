@@ -42,9 +42,16 @@ add_library(submarine_coop_voyage_model STATIC voyage.cpp)
 target_link_libraries(submarine_coop_voyage_model PUBLIC submarine_coop_simulation submarine_coop_interior_model
   submarine_coop_cabin)
 
+# Recorded sessions: the ticks' input, commands and world events, and the replay that waits for the recorded chunks.
+add_library(submarine_coop_session STATIC session_tape.cpp)
+target_link_libraries(submarine_coop_session PUBLIC submarine_coop_voyage_model PRIVATE devils_engine::aesthetics devils_engine::utils)
+# GN09's generator files: the world's part of the content a recording depends on.
+target_compile_definitions(submarine_coop_session PRIVATE
+  SUBMARINE_WORLD_RESOURCES="${CMAKE_CURRENT_SOURCE_DIR}/../playgrounds/GN09_local_adventure/resources")
+
 # The single game binary: the GN09 world, the boat and its cabin.
 add_executable(submarine_coop main.cpp)
-target_link_libraries(submarine_coop PRIVATE submarine_coop_voyage_model submarine_coop_exterior_view
+target_link_libraries(submarine_coop PRIVATE submarine_coop_session submarine_coop_exterior_view
   submarine_coop_interior_view devils_engine::playground_cli devils_engine::input devils_engine::utils tavl)
 target_compile_definitions(submarine_coop PRIVATE
   SUBMARINE_VOYAGE_RESOURCES="${CMAKE_CURRENT_SOURCE_DIR}/resources/voyage"
@@ -54,7 +61,7 @@ set_target_properties(submarine_coop PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${subm
 
 if (DEVILS_ENGINE_BUILD_TESTS)
   add_executable(submarine_coop_verify verify.cpp)
-  target_link_libraries(submarine_coop_verify PRIVATE submarine_coop_voyage_model devils_engine::utils)
+  target_link_libraries(submarine_coop_verify PRIVATE submarine_coop_session devils_engine::utils)
   set_target_properties(submarine_coop_verify PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${submarine_coop_bin_dir}")
   devils_add_test(NAME submarine_coop_world_verify COMMAND submarine_coop_verify)
   set_tests_properties(submarine_coop_world_verify PROPERTIES LABELS devils_engine TIMEOUT 120)

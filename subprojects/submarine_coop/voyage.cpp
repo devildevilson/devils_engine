@@ -118,7 +118,8 @@ glm::vec3 voyage::to_cabin(const glm::dvec3 point) const {
   return glm::conjugate(hull.rotation) * glm::vec3(point - chunks::absolute_position(hull.position, chunk_span)) - cabin_origin_;
 }
 
-void voyage::tick(const interior::actor_input& input) {
+void voyage::tick(const interior::actor_input& input, const std::vector<interior::command>* replayed) {
+  commands_.clear();
   const auto before = boat.hull();
   const bool latched_before = boat.berthed();
   boat.tick(room.state().command());
@@ -130,16 +131,19 @@ void voyage::tick(const interior::actor_input& input) {
     boat.install_berth_fixtures(collar, cabin_origin_);
   }
   if (boat.walker()) walk_outpost(input, motion);
-  else step_cabin(input, motion);
+  else step_cabin(input, replayed, motion);
   // The boat's equipment keeps working whether or not anyone is aboard.
   if (boat.stats().launched)
     sonar.step(room.state(), [this](const glm::vec3 ray) { return boat.echo(ray); }, beacon_);
 }
 
-void voyage::step_cabin(const interior::actor_input& input, const interior::cabin_motion& motion) {
-  commands_.clear();
-  desk.handle(input, room.state(), commands_);
-  desk.take_panel_commands(commands_);
+void voyage::step_cabin(const interior::actor_input& input, const std::vector<interior::command>* replayed,
+                        const interior::cabin_motion& motion) {
+  auto& taken = replayed ? dropped_ : commands_;
+  taken.clear();
+  desk.handle(input, room.state(), taken);
+  desk.take_panel_commands(taken);
+  if (replayed) commands_ = *replayed;
   room.step(input, commands_, motion);
   desk.observe(room.state());
   if (dock_) dock_cabin(motion);

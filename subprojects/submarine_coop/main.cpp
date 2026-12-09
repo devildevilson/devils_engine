@@ -1,4 +1,4 @@
-#include "voyage.h"
+#include "session_tape.h"
 
 #include <algorithm>
 #include <cmath>
@@ -100,10 +100,23 @@ uint32_t rgba(const glm::vec4 colour) {
 
 class voyage_view {
 public:
-  voyage_view(voyage& trip, const viewpoint start, const bool fall)
-      : trip_(trip), chase_(trip.boat, .56f), view_(start), shown_(start), fall_(fall) {}
+  // With a recorder each tick goes to the tape; with a replay the ticks come from the tape and the input only moves the
+  // cameras that do not belong to the session (the chase camera's orbit).
+  voyage_view(voyage& trip, const viewpoint start, const bool fall, session_recorder* recorder, session_replay* replay)
+      : trip_(trip), chase_(trip.boat, .56f), view_(start), shown_(start), fall_(fall), recorder_(recorder), replay_(replay) {}
 
   chunks::controlled_view frame(const pg::camera_motion& input, const float dt, const float aspect) {
+    auto result = frame_view(input, dt, aspect);
+    if (replay_)
+      result.title_suffix = std::format("Replay {} / {}{} | {}", replay_->played(), replay_ticks_,
+                                        replay_->divergence() ? " DIVERGED" : "", result.title_suffix);
+    return result;
+  }
+
+  void set_replay_ticks(const size_t ticks) { replay_ticks_ = ticks; }
+
+private:
+  chunks::controlled_view frame_view(const pg::camera_motion& input, const float dt, const float aspect) {
     const bool change_view = just_pressed("view", view_latch_);
     const bool change_deck = just_pressed("deck", deck_latch_);
     const bool quit_pressed = just_pressed("quit", quit_latch_);
@@ -113,12 +126,13 @@ public:
     const bool leave = just_pressed("leave", leave_latch_);
     const bool jump = just_pressed("jump", jump_latch_);
     const auto& state = trip_.room.state();
-    if (quit_pressed && state.crew.focused == station_id::none) {
+    if (quit_pressed && (replay_ || state.crew.focused == station_id::none)) {
       chunks::controlled_view quit;
       quit.close = true;
       return quit;
     }
 
+    if (replay_) return replay_frame(input, dt, aspect);
     if (!trip_.boat.walker() && (change_view || change_deck)) {
       const auto requested = change_view ? viewpoint::chase : viewpoint::deck;
       view_ = view_ == requested ? viewpoint::cabin : requested;
@@ -155,11 +169,37 @@ public:
     elapsed_ += dt;
     while (elapsed_ >= tick_seconds) {
       trip_.tick(pending_);
+      if (recorder_) recorder_->tick(trip_, pending_, uint8_t(view_));
       pending_ = buttons;
       elapsed_ -= tick_seconds;
     }
     // The viewer moves the streamer to this centre after the frame; the collision window moves with it, once.
+    const auto before = trip_.boat.window_centre();
     const auto stream_centre = trip_.boat.move_window();
+    if (recorder_ && stream_centre != before) recorder_->window_moved();
+    return show(input, dt, aspect, stream_centre);
+  }
+
+  // The tape's ticks at the pace of the frames: a tick whose chunks have not arrived waits, and a tick after which the
+  // window moved ends the frame's ticks, so that the streamer sees the new centre as it did in the recording.
+  chunks::controlled_view replay_frame(const pg::camera_motion& input, const float dt, const float aspect) {
+    elapsed_ += dt;
+    while (elapsed_ >= tick_seconds) {
+      const auto step = replay_->step(trip_);
+      if (step == replay_step::waiting || step == replay_step::finished) {
+        elapsed_ = std::min(elapsed_, double(tick_seconds));
+        break;
+      }
+      elapsed_ -= tick_seconds;
+      view_ = viewpoint(replay_->last()->view);
+      if (step == replay_step::window_moved) break;
+    }
+    return show(input, dt, aspect, trip_.boat.window_centre());
+  }
+
+  chunks::controlled_view show(const pg::camera_motion& input, const float dt, const float aspect,
+                               const devils_engine::originator::chunk_key stream_centre) {
+    const auto& state = trip_.room.state();
 
     if (const auto& walker = trip_.boat.walker()) {
       shown_ = viewpoint::outpost;
@@ -232,6 +272,7 @@ public:
     return result;
   }
 
+public:
   void upload(cabin_screens& screens, painter::graphics_base& graphics, const chunks::local_frame& frame,
               const uint32_t width, const uint32_t height) const {
     if (view_ == viewpoint::chase || shown_ == viewpoint::outpost) {
@@ -274,6 +315,9 @@ private:
   bool view_latch_ = false, deck_latch_ = false, quit_latch_ = false;
   bool fall_ = false; // --fall: the first tick drops the crew member as the doll.
   bool use_latch_ = false, click_latch_ = false, repair_latch_ = false, leave_latch_ = false, jump_latch_ = false;
+  session_recorder* recorder_ = nullptr;
+  session_replay* replay_ = nullptr;
+  size_t replay_ticks_ = 0;
 };
 
 }
@@ -321,10 +365,29 @@ int main(int argc, char** argv) {
   app.add_option("--boat", boat_set, "The boat set: its TAVL with the GLB next to it");
   bool start_near_dock = false;
   app.add_flag("--dock-approach", start_near_dock, "Start just off a side dock, with a small offset and yaw error");
+  std::string record_path, replay_path;
+  const auto record_option = app.add_option("--record", record_path, "Write the session's ticks to this file");
+  app.add_option("--replay", replay_path, "Play a recorded session: its seed, boat, start and window come from the file")
+    ->check(CLI::ExistingFile)->excludes(record_option);
   app.add_option("--view", first_view, "The first view: from the crew member's eye, the deck from above or the chase camera")
     ->check(CLI::IsMember({"cabin", "deck", "chase"}));
   if (const auto code = pg::parse_cli(app, argc, argv)) return *code;
   if (!options.screenshot.empty() && options.frames == 0) options.frames = 1;
+
+  // A replay builds the voyage of its recording: the tape's seed, boat set, start and collision window.
+  std::optional<session_tape> tape;
+  if (!replay_path.empty()) {
+    tape.emplace(replay_path);
+    const auto& header = tape->header();
+    options.seed = header.seed;
+    boat_set = boat_path(header.boat).string();
+    start_near_dock = header.dock_approach;
+    options.window.horizontal_radius = header.horizontal_radius;
+    options.window.vertical_radius = header.vertical_radius;
+    std::cout << std::format("submarine_coop replay '{}': seed {}, boat '{}'{}, {} ticks{}\n", replay_path, header.seed,
+                             header.boat, header.dock_approach ? " at the dock" : "", tape->ticks().size(),
+                             tape->truncated() ? " (the recording stopped inside the next one)" : "");
+  }
 
   gn09_next::runtime world;
   const auto set = boat::load_boat(boat_set);
@@ -335,7 +398,7 @@ int main(int argc, char** argv) {
   auto dock = hatch ? local_outpost(world, options.seed, *hatch, cabin_origin_of(set)) : std::nullopt;
   if (start_near_dock && !hatch) devils_engine::utils::error{}("submarine_coop: the boat set '{}' has no dock lock", set.name);
   if (start_near_dock && !dock) devils_engine::utils::error{}("submarine_coop seed {}: no side dock in the local sectors", options.seed);
-  const auto start = start_near_dock ? dock_approach(*dock) : starting_site(world, options.seed);
+  const auto start = tape ? tape->header().start : start_near_dock ? dock_approach(*dock) : starting_site(world, options.seed);
   options.start = start.position.key;
   options.start_offset_valid = true;
   options.start_offset = start.position.position;
@@ -343,7 +406,24 @@ int main(int argc, char** argv) {
   options.memory = &memory;
   const devils_engine::kinesis::runtime physics;
   voyage trip(physics, world, set, cabin_module, options.seed, start, options.window, std::move(dock));
-  voyage_view view(trip, first_view == "deck" ? viewpoint::deck : first_view == "chase" ? viewpoint::chase : viewpoint::cabin, fall);
+  std::optional<session_recorder> recorder;
+  std::optional<session_replay> replay;
+  bool content_matches = true;
+  if (!record_path.empty()) {
+    recorder.emplace(record_path, session_header{options.seed, boat_name(boat_set), start_near_dock, start,
+                                                 int32_t(options.window.horizontal_radius),
+                                                 int32_t(options.window.vertical_radius), 0, session_content(boat_set)});
+  }
+  if (tape) {
+    content_matches = session_content(boat_set) == tape->header().content;
+    if (!content_matches)
+      std::cout << "submarine_coop replay: the boat set, the cabin module or GN09's generator changed since the recording; "
+                   "the state may differ\n";
+    replay.emplace(*tape);
+  }
+  voyage_view view(trip, first_view == "deck" ? viewpoint::deck : first_view == "chase" ? viewpoint::chase : viewpoint::cabin, fall,
+                   recorder ? &*recorder : nullptr, replay ? &*replay : nullptr);
+  if (tape) view.set_replay_ticks(tape->ticks().size());
   options.control = [&](const pg::camera_motion& input, const float dt, const float aspect) {
     return view.frame(input, dt, aspect);
   };
@@ -376,5 +456,13 @@ int main(int argc, char** argv) {
     levels += std::format("{}{} {:.2f}", i == 0 ? "" : ", ", rooms[i].id, state.water.levels[i]);
   std::cout << std::format("submarine_coop water: sea {:.1f} m over the floor; {} m; crew {}\n", state.water.sea_depth, levels,
                            state.water.disabled ? "out of action" : "able");
+  if (recorder) std::cout << std::format("submarine_coop record: {} ticks to '{}'\n", recorder->ticks(), record_path);
+  if (replay) {
+    std::cout << std::format("submarine_coop replay: {} of {} ticks played, {} hashes compared; ", replay->played(),
+                             tape->ticks().size(), replay->hashes_compared());
+    if (!replay->divergence()) std::cout << "the state matched the recording\n";
+    else std::cout << std::format("the state differs from tick {}{}\n", *replay->divergence(),
+                                  content_matches ? "" : " (the content changed since the recording)");
+  }
   return result;
 }
