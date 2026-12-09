@@ -52,6 +52,17 @@ struct physics_stats {
   double worst_publication_ms = 0.0;
 };
 
+// A blow of the hull against the rock in a tick, in the hull's axes from its centre: a ram (a new contact pressing into
+// the rock fast) or a scrape (a slide along it, once every few metres). `direction` goes into the rock for a ram and
+// along the slide for a scrape; `speed` is the speed into the rock or along it.
+enum class impact_kind : uint8_t { ram, scrape };
+struct hull_impact {
+  impact_kind kind = impact_kind::ram;
+  glm::vec3 point{0};
+  glm::vec3 direction{0};
+  float speed = 0;
+};
+
 struct outpost_walker {
   chunks::local_frame feet;
   float heading = 0;
@@ -76,6 +87,8 @@ public:
   // last one; delivery follows the streamer's workers and the frames, so a replay names the chunks of each tick instead:
   // script_publication before the tick, once delivered() says they all have arrived.
   const std::vector<devils_engine::originator::chunk_key>& published() const;
+  // The blows of the last tick against the rock.
+  const std::vector<hull_impact>& impacts() const;
   void script_publication(std::span<const devils_engine::originator::chunk_key>);
   bool delivered(std::span<const devils_engine::originator::chunk_key>) const;
   devils_engine::originator::chunk_key window_centre() const;

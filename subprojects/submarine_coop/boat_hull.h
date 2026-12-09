@@ -107,6 +107,9 @@ public:
   bool set_patch_stage(const hull_view&, size_t patch, uint8_t stage, const occupants&);
   // A jet from below tore a laid deck sheet off: it lies torn until somebody lays it again.
   void tear_sheet(const hull_view&, size_t sheet);
+  // A blow from outside stamps its profile's pattern (impact_profile) around the plating cell nearest to `hit.at`: the
+  // point may lie on the boat's outer form, off the pressure hull.
+  void strike(const hull_view&, plating_hit hit);
 
   // What a ray from the eye reaches within arm's length: a device, a repair patch, a door, a deck sheet or a plating
   // cell. A tool sees the plating through the decking.

@@ -735,6 +735,22 @@ bool cabin::latch_dock(const bool latched) {
   world_->project();
   return done;
 }
+void cabin::strike(const std::string_view profile, const glm::vec3 point, const glm::vec3 direction, const uint32_t seed) {
+  auto& w = *world_;
+  const auto& profiles = w.set.profiles;
+  const auto found = std::ranges::find(profiles, profile, &boat::impact_profile::id);
+  if (found == profiles.end())
+    error{}("submarine_coop boat '{}': no impact profile '{}' for a blow from outside", w.set.name, profile);
+  boat::plating_hit hit;
+  hit.at = to_set(point);
+  hit.profile = size_t(found - profiles.begin());
+  hit.seed = seed;
+  hit.direction = to_set(direction);
+  w.hull->strike(w.structure(), hit);
+  ++w.version;
+  w.project();
+}
+
 void cabin::mark_port(const glm::dvec3 position) {
   auto& sonar = world_->part<sonar_system>(world_->boat);
   sonar.mark = navigation_mark{position, "PORT"};

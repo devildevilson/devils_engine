@@ -5,12 +5,16 @@
 #include <numbers>
 #include <utility>
 
+#include "devils_engine/utils/hash.h"
 #include "frame.h"
 #include "runtime.h"
 
 namespace submarine_coop {
 namespace {
 constexpr float cargo_friction = .32f;
+// The boat set's impact profiles for the hull's blows against the rock (simulation.h hull_impact).
+constexpr std::string_view ram_profile = "ram";
+constexpr std::string_view scrape_profile = "scrape";
 // A crew member changes worlds this far past the collar's seam (into the outpost) or short of it (back aboard).
 constexpr float transfer_band = .16f;
 // Walking back, the outpost hands the walker to the cabin only this close to the seam: farther in the outpost they
@@ -123,6 +127,14 @@ void voyage::tick(const interior::actor_input& input, const std::vector<interior
   const auto before = boat.hull();
   const bool latched_before = boat.berthed();
   boat.tick(room.state().command());
+  // The hull's blows against the rock stamp the plating before the cabin's tick: its water finds the new holes. The
+  // pattern's seed follows the tick and the blow, so a replay stamps the same cells.
+  const auto& impacts = boat.impacts();
+  for (size_t i = 0; i < impacts.size(); ++i) {
+    const auto& blow = impacts[i];
+    const auto seed = uint32_t(devils_engine::utils::splitmix(boat.hull().tick, i * 2 + size_t(blow.kind)));
+    room.strike(blow.kind == impact_kind::ram ? ram_profile : scrape_profile, blow.point - cabin_origin_, blow.direction, seed);
+  }
   const auto motion = cabin_sample(before, boat.hull(), cabin_origin_);
   if (!latched_before && boat.berthed()) {
     // The collar closes: its floor and walls stand in both worlds, the cabin's and the outpost's.

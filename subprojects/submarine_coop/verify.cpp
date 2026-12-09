@@ -148,6 +148,9 @@ void verify_streaming_and_seam(const devils_engine::kinesis::runtime& physics, g
   sail.release_layer();
   float first_contact_speed = 0.0f;
   float seam_speed = 0.0f;
+  // The blows: the first contact at full speed is a ram into the rock ahead; the slide along the seam scrapes.
+  size_t rams = 0, scrapes = 0;
+  float first_ram = 0;
   for (int i = 0; i < 870; ++i) {
     const auto before = sail.position();
     const float speed = sail.speed();
@@ -155,6 +158,19 @@ void verify_streaming_and_seam(const devils_engine::kinesis::runtime& physics, g
     const auto shifts = stats.origin_shifts;
     sail.step({1.0f});
     if (first_contact && stats.contact_ticks != 0) first_contact_speed = speed;
+    for (const auto& blow : sail.boat.impacts()) {
+      if (glm::length(blow.point) > glm::length(test_hull_half) + .05f || std::abs(glm::length(blow.direction) - 1) > 1e-3f)
+        error{}("seed {}: a blow at ({:.2f}, {:.2f}, {:.2f}) off the hull or with a direction of length {:.3f}", seed,
+                blow.point.x, blow.point.y, blow.point.z, glm::length(blow.direction));
+      if (blow.kind == impact_kind::ram) {
+        if (first_contact && first_ram == 0) first_ram = blow.speed;
+        if (blow.speed < 1.5f) error{}("seed {}: a ram at {:.2f} m/s", seed, blow.speed);
+        ++rams;
+      } else {
+        if (blow.speed < 1.0f) error{}("seed {}: a scrape at {:.2f} m/s", seed, blow.speed);
+        ++scrapes;
+      }
+    }
     if (before.z >= 192.0 && sail.position().z < 192.0 && stats.contact_ticks != 0) seam_speed = sail.speed();
     if (stats.origin_shifts != shifts &&
         (glm::length(sail.position() - before) > 0.12 || std::abs(sail.speed() - speed) > 0.12f)) {
@@ -167,6 +183,10 @@ void verify_streaming_and_seam(const devils_engine::kinesis::runtime& physics, g
             "contact ticks {}, retired chunks {}, origin shifts {}", seed, sail.position().z, seam_speed,
             first_contact_speed, stats.contact_ticks, stats.unloaded, stats.origin_shifts);
   }
+  if (first_ram == 0 || scrapes == 0)
+    error{}("seed {}: the first contact's ram {:.2f} m/s, {} rams and {} scrapes over the run", seed, first_ram, rams, scrapes);
+  std::cout << std::format("Seed {}: the first contact rams at {:.2f} m/s; {} rams and {} scrapes over the run\n", seed,
+                           first_ram, rams, scrapes);
   std::cout << std::format("Seed {}: delayed layer stop at Z={:.2f} m; first contact at {:.2f} m/s; "
                            "slid across Z=192 m at {:.2f} m/s; {} contact ticks, {} chunks retired\n",
                            seed, stopped.z, first_contact_speed, seam_speed, stats.contact_ticks, stats.unloaded);
@@ -316,7 +336,7 @@ void verify_session_replay(const devils_engine::kinesis::runtime& physics, gn09_
     trip.room.board_actor({feet, glm::vec3(0), heading_of(look), std::atan2(look.y, glm::length(glm::vec2(look.x, look.z)))});
   };
 
-  uint64_t recorded = 0, moves = 0, publishing_ticks = 0, launched_at = 0;
+  uint64_t recorded = 0, moves = 0, publishing_ticks = 0, launched_at = 0, blows = 0;
   double hash_ms = 0;
   {
     voyage trip(physics, world, set, cabin_module, seed, start, window);
@@ -343,6 +363,7 @@ void verify_session_replay(const devils_engine::kinesis::runtime& physics, gn09_
       hash_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
       ++recorded;
       if (!trip.boat.published().empty()) ++publishing_ticks;
+      blows += trip.boat.impacts().size();
       if (trip.boat.stats().launched && launched_at == 0) launched_at = recorded;
       if (trip.boat.stats().launched) ++sailed;
       const auto before = trip.boat.window_centre();
@@ -355,9 +376,9 @@ void verify_session_replay(const devils_engine::kinesis::runtime& physics, gn09_
       std::this_thread::sleep_for(std::chrono::microseconds(500));
     }
   }
-  if (moves == 0 || publishing_ticks < 3)
-    error{}("session replay: the recording moved the window {} times and published on {} ticks; the replay would not wait",
-            moves, publishing_ticks);
+  if (moves == 0 || publishing_ticks < 3 || blows == 0)
+    error{}("session replay: the recording moved the window {} times, published on {} ticks and struck the rock {} times; "
+            "the replay would not wait or stamp", moves, publishing_ticks, blows);
 
   const session_tape tape(path);
   if (tape.ticks().size() != recorded || tape.truncated())
@@ -392,9 +413,9 @@ void verify_session_replay(const devils_engine::kinesis::runtime& physics, gn09_
     error{}("session replay: a tape cut inside its last tick reads {} ticks{}", cut.ticks().size(),
             cut.truncated() ? "" : " and is not marked cut");
   std::filesystem::remove(path);
-  std::cout << std::format("Session replay: {} ticks recorded (launch at {}, {} ticks publishing chunks, {} window moves), "
-                           "replayed with other deliveries, every tick's hash matched; recording a tick {:.3f} ms\n",
-                           recorded, launched_at, publishing_ticks, moves, hash_ms / double(recorded));
+  std::cout << std::format("Session replay: {} ticks recorded (launch at {}, {} ticks publishing chunks, {} window moves, "
+                           "{} blows against the rock), replayed with other deliveries, every tick's hash matched; recording a tick {:.3f} ms\n",
+                           recorded, launched_at, publishing_ticks, moves, blows, hash_ms / double(recorded));
 }
 
 }

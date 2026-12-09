@@ -169,6 +169,9 @@ public:
   // The collar holds the boat at an outpost or lets go: the dock lock's outer hatch may open only while latched; the
   // collar's floor and walls stand in the cabin's world meanwhile. Letting go needs the outer hatch shut.
   bool latch_dock(bool latched);
+  // A blow from outside: the set's impact profile `profile` (by id) stamps the plating cell nearest to `point`, with
+  // `direction` the run of a scrape. Cabin's axes. A set without that profile is a critical error.
+  void strike(std::string_view profile, glm::vec3 point, glm::vec3 direction, uint32_t seed);
   void mark_port(glm::dvec3 position);
   void secure_helm();
   actor_pose actor() const;

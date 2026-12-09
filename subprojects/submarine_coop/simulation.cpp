@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <mutex>
+#include <tuple>
 #include <unordered_map>
 #include <utility>
 
@@ -54,24 +56,61 @@ constexpr float lookahead_seconds = 0.7f;
 constexpr int64_t origin_radius_chunks = 4;
 static_assert(chunk_span == gn09_next::chunk_cells);
 
-struct contacts : JPH::ContactListener {
-  bool touched = false;
-
-  void OnContactAdded(const JPH::Body&, const JPH::Body&, const JPH::ContactManifold&,
-                      JPH::ContactSettings&) override {
-    touched = true;
-  }
-
-  void OnContactPersisted(const JPH::Body&, const JPH::Body&, const JPH::ContactManifold&,
-                          JPH::ContactSettings&) override {
-    touched = true;
-  }
-};
-
 JPH::Vec3 fp(const glm::vec3 v) { return {v.x, v.y, v.z}; }
 glm::vec3 vector(const JPH::Vec3Arg v) { return {v.GetX(), v.GetY(), v.GetZ()}; }
 glm::quat rotation(const JPH::QuatArg q) { return {q.GetW(), q.GetX(), q.GetY(), q.GetZ()}; }
 JPH::Quat rotation(const glm::quat& q) { return {q.x, q.y, q.z, q.w}; }
+
+// Blows of the hull against the rock (решение автора 2026-12-09): pressing into the rock faster than ram_speed at a new
+// contact is a ram, sliding along it faster than scrape_speed scrapes once every scrape_spacing metres of the slide.
+constexpr float ram_speed = 1.5f;
+constexpr float scrape_speed = 1.0f;
+constexpr float scrape_spacing = 1.5f;
+// A ram stops the hull or throws it back; contacts made again within this time are the same blow.
+constexpr uint32_t ram_quiet_ticks = 30;
+
+// A contact of the hull with the rock: the mean of the manifold's points on the hull, the normal from the hull into the
+// rock and the velocity of the hull's point, before the solver answers it.
+struct rock_contact {
+  glm::vec3 point{0};
+  glm::vec3 normal{0};
+  glm::vec3 velocity{0};
+  bool added = false;
+};
+
+// Jolt calls it from the threads of the step in any order: the contacts are sorted after the step.
+struct contacts : JPH::ContactListener {
+  JPH::BodyID hull;
+  bool touched = false;
+  std::mutex guard;
+  std::vector<rock_contact> found;
+
+  void note(const JPH::Body& first, const JPH::Body& second, const JPH::ContactManifold& manifold, const bool added) {
+    const bool hull_first = first.GetID() == hull;
+    const auto& body = hull_first ? first : second;
+    const auto& points = hull_first ? manifold.mRelativeContactPointsOn1 : manifold.mRelativeContactPointsOn2;
+    std::lock_guard lock(guard);
+    touched = true;
+    if (body.GetID() != hull || points.empty()) return;
+    JPH::Vec3 sum = JPH::Vec3::sZero();
+    for (uint32_t i = 0; i < points.size(); ++i) sum += points[i];
+    const auto point = manifold.mBaseOffset + sum / float(points.size());
+    // The manifold's normal points from the first body to the second.
+    const auto normal = hull_first ? manifold.mWorldSpaceNormal : -manifold.mWorldSpaceNormal;
+    found.push_back({vector(JPH::Vec3(point)), vector(normal), vector(body.GetPointVelocity(point)), added});
+  }
+
+  void OnContactAdded(const JPH::Body& first, const JPH::Body& second, const JPH::ContactManifold& manifold,
+                      JPH::ContactSettings&) override {
+    note(first, second, manifold, true);
+  }
+
+  void OnContactPersisted(const JPH::Body& first, const JPH::Body& second, const JPH::ContactManifold& manifold,
+                          JPH::ContactSettings&) override {
+    note(first, second, manifold, false);
+  }
+};
+
 
 glm::dvec3 position(const originator::const_field_accessor& field, const size_t i) {
   return {field.get(i, 0), field.get(i, 1), field.get(i, 2)};
@@ -189,6 +228,9 @@ struct simulation::implementation {
   std::vector<std::array<glm::vec3, 3>> triangles;
   std::vector<cooked_chunk> delivered;
   std::vector<chunk_key> published;
+  std::vector<hull_impact> impacts;
+  uint32_t ram_quiet = 0;
+  float slid = 0;
   std::optional<std::vector<chunk_key>> scripted;
   std::unordered_map<chunk_key, JPH::BodyID, chunks::chunk_key_hash> resident;
   bool berthed = false;
@@ -424,6 +466,7 @@ struct simulation::implementation {
     settings.mAngularDamping = 0.0f;
     settings.mFriction = 0.24f;
     hull_id = bodies().CreateAndAddBody(settings, JPH::EActivation::Activate);
+    contact.hull = hull_id;
     if (hull_id.IsInvalid()) utils::error{}("submarine_coop: unable to allocate hull in {} body slots", window.volume() + 1);
     yaw_inertia = 1.0f / bodies().GetInverseInertia(hull_id)(1, 1);
     stats.launched = true;
@@ -437,6 +480,7 @@ struct simulation::implementation {
   }
 
   void step(const helm& command) {
+    impacts.clear();
     publish_chunks();
     if (berthed) {
       state.linear_velocity = state.angular_velocity = glm::vec3(0);
@@ -478,9 +522,12 @@ struct simulation::implementation {
     bodies().AddTorque(hull_id, JPH::Vec3(0, std::clamp(yaw_change * (coasting ? .85f : 4.0f), -1.8f, 1.8f) * yaw_inertia, 0));
 
     contact.touched = false;
+    contact.found.clear();
+    const auto before = bodies().GetCenterOfMassTransform(hull_id).InversedRotationTranslation();
     space.step(stepping, tick_seconds, 1);
     ++state.tick;
     if (contact.touched) ++stats.contact_ticks;
+    find_impacts(before);
     const auto pose = bodies().GetCenterOfMassTransform(hull_id);
     state.position = space.address(vector(pose.GetTranslation()));
     state.rotation = rotation(pose.GetQuaternion());
@@ -491,6 +538,47 @@ struct simulation::implementation {
                      state.tick, state.position.key.x, state.position.key.y, state.position.key.z);
     }
     shift_origin();
+  }
+
+  // The blows of this tick from the contacts the step found, in the hull's axes before the step (the pose the contacts
+  // were found in): the strongest new ram, and a scrape where the fastest slide has gone scrape_spacing metres.
+  void find_impacts(const JPH::Mat44& to_hull) {
+    auto& found = contact.found;
+    std::ranges::sort(found, [](const rock_contact& a, const rock_contact& b) {
+      return std::tie(a.point.x, a.point.y, a.point.z, a.normal.x, a.normal.y, a.normal.z) <
+             std::tie(b.point.x, b.point.y, b.point.z, b.normal.x, b.normal.y, b.normal.z);
+    });
+    const auto hull_point = [&](const glm::vec3 p) { return vector(to_hull * fp(p)); };
+    const auto hull_direction = [&](const glm::vec3 d) { return vector(to_hull.Multiply3x3(fp(d))); };
+    const rock_contact* ram = nullptr;
+    const rock_contact* slide = nullptr;
+    float ram_into = ram_speed, slide_along = scrape_speed;
+    for (const auto& item : found) {
+      const float into = glm::dot(item.velocity, item.normal);
+      const float along = glm::length(item.velocity - item.normal * into);
+      if (item.added && into > ram_into) {
+        ram = &item;
+        ram_into = into;
+      }
+      if (along > slide_along) {
+        slide = &item;
+        slide_along = along;
+      }
+    }
+    if (ram_quiet > 0) --ram_quiet;
+    if (ram && ram_quiet == 0) {
+      impacts.push_back({impact_kind::ram, hull_point(ram->point), hull_direction(ram->normal), ram_into});
+      ram_quiet = ram_quiet_ticks;
+    }
+    if (!slide) {
+      slid = 0;
+      return;
+    }
+    slid += slide_along * tick_seconds;
+    if (slid < scrape_spacing) return;
+    slid = 0;
+    const auto run = slide->velocity - slide->normal * glm::dot(slide->velocity, slide->normal);
+    impacts.push_back({impact_kind::scrape, hull_point(slide->point), hull_direction(glm::normalize(run)), slide_along});
   }
 
   void stop_hull(const JPH::EMotionType type) {
@@ -668,6 +756,7 @@ chunks::generator_factory simulation::factory() {
 
 void simulation::tick(const helm& controls) { impl_->step(controls); }
 const std::vector<chunk_key>& simulation::published() const { return impl_->published; }
+const std::vector<hull_impact>& simulation::impacts() const { return impl_->impacts; }
 void simulation::script_publication(const std::span<const chunk_key> keys) {
   if (impl_->scripted) utils::error{}("submarine_coop tick {}: the publication of the next tick is already scripted", impl_->state.tick);
   impl_->scripted.emplace(keys.begin(), keys.end());

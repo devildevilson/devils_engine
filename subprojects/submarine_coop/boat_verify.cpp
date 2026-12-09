@@ -250,11 +250,40 @@ void verify_hull(const boat::boat_layout& layout) {
   }
   const double each = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count() /
                       double(std::max<size_t>(1, welded));
+
+  // Удар снаружи профилем: точка в метре за обшивкой притягивается к ближайшей ячейке, и та становится дырой.
+  std::string strike_note = "no impact profiles";
+  if (!layout.profiles.empty()) {
+    const auto count_holes = [&] {
+      size_t count = 0;
+      for (size_t i = 0; i < grid.size(); ++i) count += boat::cell_state(w.plating, boat::tile(i)) == boat::plating::holed;
+      return count;
+    };
+    std::optional<boat::tile> target;
+    for (size_t i = 0; i < grid.size() && !target; ++i) {
+      if (boat::cell_state(w.plating, boat::tile(i)) == boat::plating::intact && grid.outward(boat::tile(i)).GetY() < -.9f)
+        target = boat::tile(i);
+    }
+    if (!target) error{}("boat verify '{}': no intact cell of the bottom to strike", layout.name);
+    const auto cell = *target;
+    const auto before = count_holes();
+    boat::plating_hit hit;
+    hit.at = grid.centre(cell) + grid.outward(cell) * 1.0f;
+    hit.profile = 0;
+    hit.seed = 7;
+    w.hull.strike(w.view, hit);
+    const auto after = count_holes();
+    if (boat::cell_state(w.plating, cell) != boat::plating::holed || after <= before)
+      error{}("boat verify '{}': a blow a metre off bottom cell {} left it {} ({} holes before, {} after)", layout.name,
+              uint32_t(cell), int(boat::cell_state(w.plating, cell)), before, after);
+    strike_note = std::format("a '{}' blow off the bottom holes {} cells", layout.profiles[0].id, after - before);
+  }
   const auto stats = w.hull.plating_collision();
   std::cout << std::format("Coastal hull: {} holed cells after the set's hits, spawn settles and crouches, {} repair "
                            "sightlines, {} openings turn, dive lock interlock holds; cut + weld {:.2f} ms a cell over {} "
-                           "cells ({} plating bodies, {} triangles, {:.1f} KB)\n",
-                           holed, sightlines, doors, each, welded, stats.bodies, stats.triangles, double(stats.bytes) / 1024);
+                           "cells ({} plating bodies, {} triangles, {:.1f} KB); {}\n",
+                           holed, sightlines, doors, each, welded, stats.bodies, stats.triangles, double(stats.bytes) / 1024,
+                           strike_note);
 }
 
 void verify_water(const boat::boat_layout& layout) {

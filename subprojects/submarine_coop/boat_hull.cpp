@@ -786,6 +786,24 @@ void hull_bodies::tear_sheet(const hull_view& view, const size_t i) {
   state_->place_sheet(view, i);
 }
 
+void hull_bodies::strike(const hull_view& view, plating_hit hit) {
+  if (!hit.profile || *hit.profile >= layout_.profiles.size())
+    error{}("submarine_coop boat '{}': a strike needs one of the {} declared profiles", layout_.name, layout_.profiles.size());
+  const auto& grid = layout_.plating;
+  if (grid.size() == 0) return;
+  tile nearest = tile(0);
+  float best = std::numeric_limits<float>::max();
+  for (size_t i = 0; i < grid.size(); ++i) {
+    const float distance = (grid.centre(tile(i)) - hit.at).LengthSq();
+    if (distance < best) {
+      best = distance;
+      nearest = tile(i);
+    }
+  }
+  hit.at = grid.centre(nearest);
+  state_->stamp_profile(view, hit, true);
+}
+
 bool hull_bodies::set_patch_stage(const hull_view& view, const size_t i, const uint8_t next, const occupants& around) {
   if (next > last_damage_stage)
     error{}("submarine_coop boat '{}': damage stage {} of '{}' is past the last stage {}", layout_.name, next,
