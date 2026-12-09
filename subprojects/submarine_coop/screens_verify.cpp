@@ -8,6 +8,7 @@
 #include "cabin_resources.h"
 #include "interior_demo.h"
 
+#include <filesystem>
 #include <format>
 #include <functional>
 #include <iostream>
@@ -496,7 +497,8 @@ void verify_captain_drawing(cabin_panels& panels) {
 int main() {
   using namespace submarine_coop::interior;
   const auto faces = headless_faces();
-  cabin_panels panels(faces, fonts().names(), panel_options, load_cabin(SUBMARINE_CABIN_RESOURCES));
+  const auto set = submarine_coop::boat::load_boat(std::filesystem::path(SUBMARINE_BOATS) / "coastal/coastal_boat.tavl");
+  cabin_panels panels(faces, fonts().names(), panel_options, load_cabin(SUBMARINE_CABIN_RESOURCES, set));
   verify_press_edges(panels);
   verify_drawing(panels);
   verify_captain_drawing(panels);

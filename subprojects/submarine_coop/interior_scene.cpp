@@ -1,5 +1,9 @@
 #include "interior_scene.h"
 
+#include <algorithm>
+
+#include "frame.h"
+
 
 #include "interior_models.h"
 
@@ -26,10 +30,10 @@ void painted_box(vertices& mesh, const glm::vec3 centre, const glm::vec3 half, c
 
 } // namespace
 
-optic_pose remote_view(const optics_system& optics) {
+optic_pose remote_view(const optics_system& optics, const optic_mounts& mounts) {
   const auto aim = optics.aim[optics.device()];
   const float cp = std::cos(aim.y);
-  return {optics.periscope ? glm::vec3(3.04f, 2.02f, .72f) : glm::vec3(2.28f, 2.20f, -.76f),
+  return {optics.periscope ? mounts.periscope : mounts.head,
           {-std::cos(aim.x) * cp, std::sin(aim.y), -std::sin(aim.x) * cp}};
 }
 
@@ -43,7 +47,7 @@ surface optic_glass(const optic_pose& optic) {
 static void illuminate_optics(vertices& mesh, const cabin_state& state) {
   const auto& optics = state.ship.optics;
   if (!optics.light[optics.device()]) return;
-  const auto optic = remote_view(optics);
+  const auto optic = remote_view(optics, state.optics);
   for (auto& vertex : mesh) {
     const auto from_eye = glm::vec3(vertex.position) - optic.eye;
     const float distance = glm::length(from_eye);
@@ -57,43 +61,96 @@ static void illuminate_optics(vertices& mesh, const cabin_state& state) {
 cabin_mesh::cabin_mesh()
   : cargo_mesh_(pv::make_box(fp(cargo_half_extent()))),
     cargo_band_(pv::make_box({.034f, .362f, .362f})),
-    actor_mesh_(pv::make_round({phy::primitive::capsule, {.275f, .57f, .275f}, 0})) {
-  const auto& room = room_geometry();
-  const auto& air = room.airlock;
-  const auto paint = [](vertices& mesh, const fixture& item, const bool grid = false) {
-    painted_box(mesh, item.centre, item.half, item.paint, grid);
-  };
-  for (const auto& item : room.fixtures) {
-    if (item.ceiling) paint(overhead_, item);
-    else paint(shell_, item, item.centre.y < 0);
-  }
-  for (const auto& item : air.flange) paint(shell_, item, item.centre.y < 0);
-  for (const auto& item : air.flange) paint(flange_, item);
-  for (const auto& item : air.station_frame) paint(station_frame_, item);
-  for (const auto& item : room.lamps) paint(overhead_, item);
-  for (const auto& item : room.trim) paint(shell_, item);
-  for (const auto& item : room.seams) paint(shell_, item);
+    actor_mesh_(pv::make_round({phy::primitive::capsule, {.275f, .57f, .275f}, 0})) {}
 
+void cabin_mesh::build_structure(const structure_view& view, const bool overview) {
+  const auto& set = view.layout;
+  const auto& grid = set.plating;
+  structure_.clear();
+  const auto cabin = [](const JPH::Vec3 p) { return cabin_from_set(glm::vec3(p.GetX(), p.GetY(), p.GetZ())); };
+  // Shaded like pv::append: the face's normal into the room against a light from above.
+  const auto light = glm::normalize(glm::vec3(-.43f, .82f, .36f));
+  const auto shaded = [&](const glm::vec3 inward, const uint32_t rgb) {
+    const float lit = .46f + .54f * std::max(0.0f, glm::dot(glm::normalize(inward), light));
+    return glm::vec4(pv::tint_from_rgb(rgb) * lit, 0);
+  };
+  const auto triangle = [&](const glm::vec3 a, const glm::vec3 b, const glm::vec3 c, const glm::vec4 color) {
+    for (const auto p : {a, b, c}) structure_.push_back({glm::vec4(p, 1), color});
+  };
+  // The plating: consecutive cells of a row in the same state are one quad, as in the collision. A hole is not drawn.
+  constexpr std::array<uint32_t, 4> plating_paint{0x5f7277, 0x7f8670, 0xc9a957, 0};
+  std::optional<boat::tile> first, last;
+  const auto emit = [&] {
+    if (!first) return;
+    const auto state = boat::cell_state(view.plating, *first);
+    const auto a = grid.corners(*first), b = grid.corners(*last);
+    const auto inward = -cabin(grid.outward(*first));
+    // From above the overview sees into the rooms: the ceiling and the upper hull are left out.
+    if (!(overview && inward.y < -.5f)) {
+      const auto color = shaded(inward, plating_paint[size_t(state)]);
+      const auto p0 = cabin(a[0]), p1 = cabin(b[1]), p2 = cabin(b[2]), p3 = cabin(a[3]);
+      triangle(p0, p1, p2, color);
+      triangle(p0, p2, p3, color);
+    }
+    first.reset();
+  };
+  for (size_t i = 0; i < grid.size(); ++i) {
+    const auto cell = boat::tile(i);
+    const auto state = boat::cell_state(view.plating, cell);
+    const bool continues = first && state == boat::cell_state(view.plating, *first) &&
+                           grid.place(cell).row == grid.place(*last).row && grid.place(cell).strip == grid.place(*last).strip;
+    if (!continues) emit();
+    if (state == boat::plating::holed) continue;
+    if (!first) first = cell;
+    last = cell;
+  }
+  emit();
+  // The deck over the bilge.
+  constexpr uint32_t deck_paint = 0x4a585a;
+  for (const auto& face : set.shell) {
+    const auto a = cabin(face[0]), b = cabin(face[1]), c = cabin(face[2]), d = cabin(face[3]);
+    const auto color = shaded(glm::vec3(0, 1, 0), deck_paint);
+    triangle(a, b, c, color);
+    if (glm::length(glm::cross(c - a, d - a)) > 1e-6f) triangle(a, c, d, color);
+  }
+  const auto box = [&](const boat::box& item, const uint32_t rgb) {
+    const auto centre = cabin(item.centre);
+    const auto rotation = cabin_from_set(glm::quat::wxyz(item.rotation.GetW(), item.rotation.GetX(), item.rotation.GetY(),
+                                                         item.rotation.GetZ()));
+    pv::append(structure_, pv::make_box(item.half), {fp(centre), fp(rotation)}, rgb);
+  };
+  for (const auto& item : set.fixtures) box(item, item.rgb);
+  for (const auto& item : set.devices) {
+    if (item && item->collision) box(item->model, item->model.rgb);
+  }
+  constexpr uint32_t shutter_paint = 0x7b8b8f;
+  for (size_t i = 0; i < set.passages.size(); ++i) {
+    if (!view.openings.open[i]) box(set.passages[i].shutter(), shutter_paint);
+  }
+  constexpr uint32_t sheet_paint = 0x6e7a73;
+  for (size_t i = 0; i < set.panels.size(); ++i) {
+    if (view.sheets.state[i] != boat::panel_state::laid) continue;
+    const auto& contour = set.panels[i].contour;
+    for (size_t k = 1; k + 1 < contour.size(); ++k)
+      triangle(cabin(contour[0]), cabin(contour[k]), cabin(contour[k + 1]), shaded(glm::vec3(0, 1, 0), sheet_paint));
+  }
   for (const auto& face : stations()) {
     if (face.id == station_id::rail || face.id == station_id::breaker || face.id == station_id::optics) continue;
     const auto normal = face.normal();
     const auto bezel = glm::abs(face.across + face.down) * .5f + glm::vec3(.016f) * (1.0f - glm::abs(normal));
-    painted_box(shell_, face.point(glm::vec2(.5f)) - normal * .018f,
-                bezel + glm::abs(normal) * .011f, 0x26363d);
+    painted_box(structure_, face.point(glm::vec2(.5f)) - normal * .018f, bezel + glm::abs(normal) * .011f, 0x26363d);
   }
 }
 
-const vertices& cabin_mesh::update(const cabin_state& state, const operator_state& hands, const bool overview) {
+const vertices& cabin_mesh::update(const cabin_state& state, const structure_view& structure, const operator_state& hands,
+                                   const bool overview) {
   const auto& crew = state.crew;
-  frame_ = shell_;
-  if (!overview) frame_.insert(frame_.end(), overhead_.begin(), overhead_.end());
-  if (state.ship.airlock.hatch_opening < 1.0f) {
-    const auto& hatch = airlock_geometry().shutter;
-    const auto& handle = airlock_geometry().handle;
-    const auto slide = glm::vec3(state.ship.airlock.hatch_opening * (hatch.half.x * 2 + .04f), 0, 0);
-    painted_box(frame_, hatch.centre + slide, hatch.half, hatch.paint);
-    painted_box(frame_, hatch.centre + slide + handle.centre, handle.half, handle.paint);
+  if (built_version_ != structure.version || built_overview_ != overview) {
+    build_structure(structure, overview);
+    built_version_ = structure.version;
+    built_overview_ = overview;
   }
+  frame_ = structure_;
   if (state.cargo_aboard) {
     const phy::transform cargo{fp(state.cargo_centre), fp(state.cargo_rotation)};
     pv::append(frame_, cargo_mesh_, cargo, 0xc9964d);
@@ -108,34 +165,34 @@ const vertices& cabin_mesh::update(const cabin_state& state, const operator_stat
   } else if (crew.remote) {
     illuminate_optics(frame_, state);
   } else if (crew.aboard && (crew.focused == station_id::none || crew.focused == station_id::rail)) {
-    draw_reticle(crew);
+    draw_reticle(crew, crew.aimed_at != station_id::none || state.structure_aim);
   }
   return frame_;
 }
 
-void cabin_mesh::draw_reticle(const crew_state& crew) {
+void cabin_mesh::draw_reticle(const crew_state& crew, const bool aiming) {
   const auto view = crew.view_direction;
   const auto right = glm::normalize(glm::cross(view, glm::vec3(0, 1, 0)));
   const auto up = glm::cross(right, view);
   const auto p = crew.eye + view * .16f;
-  const glm::vec3 across = right * (crew.aimed_at == station_id::none ? .0009f : .002f);
+  const glm::vec3 across = right * (aiming ? .002f : .0009f);
   const glm::vec3 tall = up * .00095f;
   quad(frame_, p - across + tall, p - across - tall, p + across - tall, p + across + tall,
-       crew.aimed_at == station_id::none ? 0xbecbcc : 0xffcd78);
+       aiming ? 0xffcd78 : 0xbecbcc);
 }
 
 
 glm::vec3 station_camera::eye(const bool overview) const { return overview ? overview_eye : eye_; }
 
 glm::vec3 station_camera::direction(const bool overview) const {
-  return glm::normalize((overview ? glm::vec3(.1f, .45f, 0) : target_) - eye(overview));
+  return glm::normalize((overview ? overview_target : target_) - eye(overview));
 }
 
 void station_camera::update(const cabin_state& state, const bool overview, const float dt, const float aspect) {
   if (overview) return;
   const auto& crew = state.crew;
   if (crew.remote) {
-    const auto optic = remote_view(state.ship.optics);
+    const auto optic = remote_view(state.ship.optics, state.optics);
     eye_ = optic.eye;
     target_ = optic.eye + optic.direction;
     return;

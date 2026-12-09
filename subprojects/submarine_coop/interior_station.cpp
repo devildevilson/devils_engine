@@ -17,16 +17,7 @@
 
 namespace submarine_coop::interior {
 namespace {
-struct post_config {
-  std::string id;
-  std::string label;
-  std::array<float, 3> top_left;
-  std::array<float, 3> across;
-  std::array<float, 3> down;
-  std::optional<std::string> screen;
-};
-struct posts_document {
-  std::vector<post_config> posts;
+struct screens_document {
   screen_settings screens;
 };
 
@@ -39,29 +30,31 @@ struct post_table {
 std::optional<post_table> installed;
 
 const post_table& table() {
-  if (!installed) devils_engine::utils::error{}("submarine_coop interior: the post table is not loaded (load_posts)");
+  if (!installed) devils_engine::utils::error{}("submarine_coop interior: the post table is not loaded (load_cabin)");
   return *installed;
 }
 
-glm::vec3 vector_of(const std::array<float, 3>& value) { return {value[0], value[1], value[2]}; }
 
-post_table parse_posts(const std::string_view text, const std::string_view source) {
+post_table parse_posts(const std::span<const post_spec> posts, const std::string_view text, const std::string_view source) {
   using devils_engine::utils::error;
   sol::state lua;
-  const auto document = devils_engine::bindings::from_lua<posts_document>(devils_engine::bindings::tavl_to_lua(lua, text));
+  const auto document = devils_engine::bindings::from_lua<screens_document>(devils_engine::bindings::tavl_to_lua(lua, text));
   post_table result;
   result.text = std::string(text);
-  for (const auto& post : document.posts) {
+  for (const auto& post : posts) {
     const auto id = station_by_name(post.id);
     if (!id) error{}("{}: post '{}' is not a station of the boat", source, post.id);
     if (std::ranges::any_of(result.faces, [&](const surface& face) { return face.id == *id; }))
       error{}("{}: post '{}' appears twice", source, post.id);
-    const surface face{{vector_of(post.top_left), vector_of(post.across), vector_of(post.down)}, *id};
+    const surface face{{post.top_left, post.across, post.down}, *id};
     const auto normal = glm::cross(face.down, face.across);
     if (!std::isfinite(glm::length(normal)) || glm::length(normal) < 1e-6f)
       error{}("{}: post '{}' has a degenerate face (across {}, {}, {} / down {}, {}, {})", source, post.id,
               face.across.x, face.across.y, face.across.z, face.down.x, face.down.y, face.down.z);
     if (post.label.empty()) error{}("{}: post '{}' has an empty label", source, post.id);
+    result.text += std::format("\n{} {} {} {} {} {} {} {} {} {} {} {}", post.id, post.label, post.top_left.x, post.top_left.y,
+                               post.top_left.z, post.across.x, post.across.y, post.across.z, post.down.x, post.down.y,
+                               post.down.z, post.screen.value_or(""));
     result.faces.push_back(face);
     result.labels.push_back(post.label);
     if (post.screen) result.layout.screens.push_back({*id, *post.screen});
@@ -220,13 +213,14 @@ double sonar_height_offset(const float y, const float range) {
   return double((sonar_origin(sonar_view::profile).y - (y - area.y) / area.h) * range);
 }
 
-posts_layout load_posts(const std::string_view tavl, const std::string_view source) {
+posts_layout load_posts(const std::span<const post_spec> posts, const std::string_view tavl, const std::string_view source) {
+  auto table = parse_posts(posts, tavl, source);
   if (installed) {
-    if (installed->text != tavl)
+    if (installed->text != table.text)
       devils_engine::utils::error{}("{}: a different post table is already installed in this process", source);
     return installed->layout;
   }
-  installed = parse_posts(tavl, source);
+  installed = std::move(table);
   return installed->layout;
 }
 

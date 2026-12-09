@@ -6,6 +6,10 @@
 #include "voyage.h"
 
 #include <chrono>
+#include <array>
+#include <vector>
+#include <numbers>
+#include <filesystem>
 #include <cmath>
 #include <format>
 #include <functional>
@@ -25,6 +29,28 @@ using devils_engine::originator::chunk_key;
 using devils_engine::utils::error;
 constexpr uint64_t seed = 7;
 constexpr int64_t delayed_layer = 14; // Water-side boundary at world Z = 240 m.
+// The checks of the hull in the world keep the 10 m test hull they were measured with (octagonal rings scaled to these
+// half sizes): the world's contracts do not follow the boat set, whose outer form the game sails.
+const glm::vec3 test_hull_half{5.0f, 1.45f, 1.85f};
+// The cabin origin of the old 10 m cabin under that hull, for the frame delta check.
+const glm::vec3 test_cabin_origin{0, -1.30f, 0};
+
+std::vector<glm::vec3> test_hull() {
+  struct ring {
+    float along;
+    float scale;
+  };
+  constexpr std::array rings{ring{-1.0f, 0.38f}, ring{-0.58f, 1.0f}, ring{0.58f, 1.0f}, ring{1.0f, 0.38f}};
+  std::vector<glm::vec3> points;
+  for (const auto [along, scale] : rings) {
+    for (int side = 0; side < 8; ++side) {
+      const float angle = float(side) * std::numbers::pi_v<float> / 4;
+      points.emplace_back(along * test_hull_half.x, std::sin(angle) * scale * test_hull_half.y,
+                          std::cos(angle) * scale * test_hull_half.z);
+    }
+  }
+  return points;
+}
 
 class ready_collision {
 public:
@@ -88,7 +114,7 @@ private:
 class sailing_fixture {
 public:
   sailing_fixture(const devils_engine::kinesis::runtime& physics, gn09_next::runtime& world, const launch_site& start, const bool delay = false)
-    : boat(physics, world, seed, start, {start.position.key, 2, 2}), collision_(boat, start, delay) {
+    : boat(physics, world, seed, start, {start.position.key, 2, 2}, test_hull()), collision_(boat, start, delay) {
     boat.tick({});
     if (!boat.stats().launched) error{}("seed {}: unable to launch with the initial collision window", seed);
   }
@@ -157,7 +183,7 @@ void verify_turning_frame() {
   chunks::rebase(after.position, chunk_span);
   after.angular_velocity = {0, .25f, 0};
   after.tick = 1;
-  const auto sample = cabin_sample(before, after);
+  const auto sample = cabin_sample(before, after, test_cabin_origin);
   const auto arm = glm::vec3(2, 0, 0);
   const auto at_bow = sample.frame_delta(sample.hull_centre + arm, glm::vec3(0));
   if (sample.linear_delta_velocity != glm::vec3(0) || sample.yaw_rate != -.25f ||
@@ -173,21 +199,21 @@ namespace submarine_coop {
 namespace {
 
 // The components of the session's world make a snapshot: dump, stage and dump again give the same bytes, and the staged
-// components are what the cabin published. Restoring the physics from it is not checked here.
+// components (the coastal set's structure among them) are what the cabin published. Restoring the physics from it is not checked here.
 void verify_cabin_snapshot(const devils_engine::kinesis::runtime& physics) {
   using namespace interior;
   namespace serial = devils_engine::aesthetics::serial;
-  load_cabin(SUBMARINE_CABIN_RESOURCES);
+  const auto set = boat::load_boat(std::filesystem::path(SUBMARINE_BOATS) / "coastal/coastal_boat.tavl");
+  load_cabin(SUBMARINE_CABIN_RESOURCES, set);
   devils_engine::aesthetics::world ecs;
   const auto boat = ecs.gen_entityid();
   cabin_motion motion;
   motion.heading = .4f;
   motion.position = {10, -40, 5};
-  cabin room(physics, ecs, boat, motion, .32f);
+  cabin room(physics, ecs, boat, set, motion, .32f);
   room.mark_port({12.5, -41, 7.25});
   room.show_dock({2.5, dock_status::align});
   for (int i = 0; i < 40; ++i) {
-    room.update_hatch(true);
     room.step({.forward = 1, .turn_delta = .02f}, {}, motion);
   }
 
@@ -204,6 +230,13 @@ void verify_cabin_snapshot(const devils_engine::kinesis::runtime& physics) {
   const auto* body = staged->get<crew_body>(room.crew());
   const auto* moving = staged->get<crew_motion>(room.crew());
   const auto* load = staged->get<cargo_body>(room.cargo());
+  const auto* plating = staged->get<hull_plating>(boat);
+  const auto* openings = staged->get<boat_openings>(boat);
+  const auto* stance = staged->get<crew_stance>(room.crew());
+  const auto structure = room.structure();
+  if (plating == nullptr || openings == nullptr || stance == nullptr || plating->cells != structure.plating.cells ||
+      openings->open != structure.openings.open)
+    error{}("cabin snapshot: the boat's plating, doors or the crew member's stance differ after loading");
   if (clock == nullptr || sonar == nullptr || airlock == nullptr || body == nullptr || moving == nullptr || load == nullptr)
     error{}("cabin snapshot: a component of the boat, the crew member or the cargo is missing after loading");
   if (clock->tick != state.tick || !sonar->mark || sonar->mark->name != "PORT" ||

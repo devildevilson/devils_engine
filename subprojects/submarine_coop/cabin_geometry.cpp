@@ -11,34 +11,6 @@ namespace {
 
 using devils_engine::utils::error;
 
-struct fixture_document {
-  std::array<float, 3> centre;
-  std::array<float, 3> half;
-  uint32_t paint;
-  std::optional<bool> ceiling;
-};
-
-struct airlock_document {
-  float x;
-  float seam;
-  float half_width;
-  float transfer;
-  fixture_document shutter;
-  fixture_document handle;
-  std::vector<fixture_document> flange;
-  fixture_document approach_floor;
-  fixture_document station_floor;
-  std::vector<fixture_document> station_frame;
-};
-
-struct room_document {
-  std::vector<fixture_document> fixtures;
-  std::vector<fixture_document> lamps;
-  std::vector<fixture_document> trim;
-  std::vector<fixture_document> seams;
-  airlock_document airlock;
-};
-
 struct fault_document {
   std::string module;
   uint32_t paint;
@@ -66,66 +38,7 @@ struct installed {
   std::string text;
   T value;
 };
-std::optional<installed<room_shape>> room;
 std::optional<installed<equipment_shape>> equipment;
-
-bool finite(const std::array<float, 3>& v) { return std::isfinite(v[0]) && std::isfinite(v[1]) && std::isfinite(v[2]); }
-
-// ceiling (hidden in the overview) only belongs to the fixtures; elsewhere the field would be read by nobody.
-fixture fixture_of(const fixture_document& doc, const std::string_view source, const std::string& what,
-                   const bool ceiling_allowed = false) {
-  if (doc.ceiling && !ceiling_allowed) error{}("{}: {} sets ceiling, which only fixtures have", source, what);
-  if (!finite(doc.centre) || !finite(doc.half) || !(doc.half[0] > 0 && doc.half[1] > 0 && doc.half[2] > 0))
-    error{}("{}: {} needs a finite centre and positive half sizes, got half ({}, {}, {})", source, what, doc.half[0],
-            doc.half[1], doc.half[2]);
-  if (doc.paint > 0xffffff) error{}("{}: {} paint {:#x} is not 0xRRGGBB", source, what, doc.paint);
-  return {{doc.centre[0], doc.centre[1], doc.centre[2]}, {doc.half[0], doc.half[1], doc.half[2]}, doc.paint,
-          doc.ceiling.value_or(false)};
-}
-
-std::vector<fixture> list_of(const std::vector<fixture_document>& docs, const std::string_view source, const std::string_view name,
-                             const bool ceiling_allowed = false) {
-  std::vector<fixture> result;
-  for (size_t i = 0; i < docs.size(); ++i)
-    result.push_back(fixture_of(docs[i], source, std::format("{} {}", name, i + 1), ceiling_allowed));
-  return result;
-}
-
-template <size_t N>
-std::array<fixture, N> array_of(const std::vector<fixture_document>& docs, const std::string_view source,
-                                const std::string_view name) {
-  if (docs.size() != N) error{}("{}: airlock {} has {} boxes instead of {}", source, name, docs.size(), N);
-  std::array<fixture, N> result;
-  for (size_t i = 0; i < N; ++i) result[i] = fixture_of(docs[i], source, std::format("airlock {} {}", name, i + 1));
-  return result;
-}
-
-room_shape parse_room(const std::string_view text, const std::string_view source) {
-  sol::state lua;
-  const auto doc = devils_engine::bindings::from_lua<room_document>(devils_engine::bindings::tavl_to_lua(lua, text));
-  room_shape result;
-  result.fixtures = list_of(doc.fixtures, source, "fixture", true);
-  result.lamps = list_of(doc.lamps, source, "lamp");
-  result.trim = list_of(doc.trim, source, "trim");
-  result.seams = list_of(doc.seams, source, "seam");
-  if (result.fixtures.empty()) error{}("{}: the cabin has no fixtures", source);
-  const auto& air = doc.airlock;
-  if (!std::isfinite(air.x) || !std::isfinite(air.seam) || !(air.half_width > 0) || !(air.transfer > 0))
-    error{}("{}: airlock x {} and seam {} must be finite, half_width {} and transfer {} positive", source, air.x, air.seam,
-            air.half_width, air.transfer);
-  auto& shape = result.airlock;
-  shape.x = air.x;
-  shape.seam = air.seam;
-  shape.half_width = air.half_width;
-  shape.transfer = air.transfer;
-  shape.shutter = fixture_of(air.shutter, source, "airlock shutter");
-  shape.handle = fixture_of(air.handle, source, "airlock handle");
-  shape.approach_floor = fixture_of(air.approach_floor, source, "airlock approach_floor");
-  shape.station_floor = fixture_of(air.station_floor, source, "airlock station_floor");
-  shape.flange = array_of<4>(air.flange, source, "flange");
-  shape.station_frame = array_of<3>(air.station_frame, source, "station_frame");
-  return result;
-}
 
 int32_t module_of(const std::string_view name) {
   if (name == "switch") return 0;
@@ -209,17 +122,8 @@ const T& install(std::optional<installed<T>>& slot, const std::string_view tavl,
 
 }
 
-const room_shape& load_room(const std::string_view tavl, const std::string_view source) {
-  return install(room, tavl, source, parse_room);
-}
-
 const equipment_shape& load_equipment(const std::string_view tavl, const std::string_view source) {
   return install(equipment, tavl, source, parse_equipment);
-}
-
-const room_shape& room_geometry() {
-  if (!room) error{}("submarine_coop interior: the cabin room is not loaded (load_room)");
-  return room->value;
 }
 
 const equipment_shape& equipment_geometry() {

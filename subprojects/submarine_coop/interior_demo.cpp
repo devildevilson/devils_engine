@@ -1,7 +1,6 @@
 #include "interior_demo.h"
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <numbers>
 
@@ -27,24 +26,6 @@ actor_input look_at(const cabin_state& state, const glm::vec3 destination, const
 
 actor_input point_at(const operator_state& hands, const glm::vec2 uv, const bool repair) {
   return {.cursor_delta = uv - hands.cursor, .primary = !repair, .repair = repair};
-}
-
-actor_input optic_replay::next(const cabin_state& state, const operator_state& hands) {
-  const static std::array<glm::vec2, 3> path{{{.95f, 0}, {.95f, .82f}, {1.58f, .82f}}};
-  if (waypoint_ < path.size()) {
-    const auto destination = path[waypoint_];
-    if (glm::distance(glm::vec2(state.crew.feet.x, state.crew.feet.z), destination) < .085f) ++waypoint_;
-    return walk_to(state, destination);
-  }
-  if (ticks_ == 0 && state.crew.focused == station_id::none)
-    return look_at(state, station_surface(station_id::optics).point(glm::vec2(.5f)), true);
-  switch (++ticks_) {
-    case 90: return point_at(hands, layout::scope.centre());
-    case 125: return point_at(hands, layout::optic_light.centre());
-    default:
-      if (ticks_ > 145 && ticks_ < 205) return {.turn_delta = .008f, .aim_held = true};
-      return {};
-  }
 }
 
 }

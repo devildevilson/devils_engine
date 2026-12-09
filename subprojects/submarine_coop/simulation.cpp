@@ -52,7 +52,6 @@ constexpr float latch_speed = .12f;
 constexpr uint32_t berth_fixture_slots = 12;
 constexpr float lookahead_seconds = 0.7f;
 constexpr int64_t origin_radius_chunks = 4;
-const glm::vec3 hull_half_extent{5.0f, 1.45f, 1.85f};
 static_assert(chunk_span == gn09_next::chunk_cells);
 
 struct contacts : JPH::ContactListener {
@@ -125,21 +124,19 @@ cooked_chunk cook(const chunk_key& key, const originator::generator_result& chun
   return result;
 }
 
-JPH::RefConst<JPH::ConvexHullShape> build_hull() {
-  struct ring { float along; float scale; };
-  constexpr std::array rings{ring{-1.0f, 0.38f}, ring{-0.58f, 1.0f}, ring{0.58f, 1.0f}, ring{1.0f, 0.38f}};
+// The hull's rough outer form from the boat set, around the hull's centre in the hull's axes.
+JPH::RefConst<JPH::ConvexHullShape> build_hull(const std::span<const glm::vec3> form) {
   JPH::Array<JPH::Vec3> points;
-  for (const auto [along, scale] : rings) {
-    for (int side = 0; side < 8; ++side) {
-      const float angle = float(side) * (JPH::JPH_PI / 4);
-      points.emplace_back(along * hull_half_extent.x,
-                          std::sin(angle) * scale * hull_half_extent.y,
-                          std::cos(angle) * scale * hull_half_extent.z);
-    }
-  }
+  for (const auto p : form) points.emplace_back(p.x, p.y, p.z);
   const auto result = JPH::ConvexHullShapeSettings(points).Create();
-  if (result.HasError()) utils::error{}("submarine_coop hull: {}", result.GetError().c_str());
+  if (result.HasError()) utils::error{}("submarine_coop hull: the outer form of {} points: {}", form.size(), result.GetError().c_str());
   return static_cast<const JPH::ConvexHullShape*>(result.Get().GetPtr());
+}
+
+glm::vec3 half_extent_of(const std::span<const glm::vec3> form) {
+  glm::vec3 half(0);
+  for (const auto p : form) half = glm::max(half, glm::abs(p));
+  return half;
 }
 
 glm::vec3 clamp_length(const glm::vec3 value, const float limit) {
@@ -182,7 +179,8 @@ struct simulation::implementation {
   JPH::PhysicsSystem& physics = space.system();
   kinesis::step_context stepping{8 * 1024 * 1024};
 
-  JPH::RefConst<JPH::ConvexHullShape> shape = build_hull();
+  JPH::RefConst<JPH::ConvexHullShape> shape;
+  glm::vec3 half_extent{0};
   float hull_radius = 0.0f;
   float yaw_inertia = 0.0f;
   JPH::BodyID hull_id;
@@ -204,8 +202,9 @@ struct simulation::implementation {
   std::optional<outpost_walker> walker;
 
   implementation(gn09_next::runtime& world, const uint64_t seed, const launch_site& start,
-                 const chunks::chunk_window window)
-      : world(world), seed(seed), window(window), space(world_desc(window, start.position.key)) {
+                 const chunks::chunk_window window, const std::span<const glm::vec3> form)
+      : world(world), seed(seed), window(window), space(world_desc(window, start.position.key)), shape(build_hull(form)),
+        half_extent(half_extent_of(form)) {
     this->window.centre = space.frame().origin;
     state.position = start.position;
     state.rotation = heading_rotation(start.heading);
@@ -352,7 +351,7 @@ struct simulation::implementation {
     for (int x = -5; x <= 5; ++x) {
       for (int y = -2; y <= 2; ++y) {
         for (int z = -2; z <= 2; ++z) {
-          const auto offset = hull_half_extent * glm::vec3(float(x) / 5, float(y) / 2, float(z) / 2);
+          const auto offset = half_extent * glm::vec3(float(x) / 5, float(y) / 2, float(z) / 2);
           const auto p = centre + glm::dvec3(state.rotation * offset);
           chunks::local_frame frame{{}, p};
           chunks::rebase(frame, chunk_span);
@@ -628,8 +627,8 @@ struct simulation::implementation {
 };
 
 simulation::simulation(const devils_engine::kinesis::runtime&, gn09_next::runtime& world, const uint64_t seed, const launch_site& start,
-                       const chunks::chunk_window window)
-    : impl_(std::make_unique<implementation>(world, seed, start, window)) {}
+                       const chunks::chunk_window window, const std::span<const glm::vec3> hull_form)
+    : impl_(std::make_unique<implementation>(world, seed, start, window, hull_form)) {}
 simulation::~simulation() = default;
 
 chunks::generator_factory simulation::factory() {

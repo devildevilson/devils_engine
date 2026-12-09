@@ -1,5 +1,6 @@
 #include "cabin_resources.h"
 
+#include <format>
 #include <string>
 #include <vector>
 
@@ -9,6 +10,7 @@
 #include "devils_engine/utils/error.h"
 
 #include "cabin_geometry.h"
+#include "frame.h"
 
 namespace submarine_coop::interior {
 namespace {
@@ -40,7 +42,7 @@ std::shared_ptr<resource_session> load_screen_modules(const std::filesystem::pat
   return session;
 }
 
-cabin_sources load_cabin(const std::filesystem::path& module) {
+cabin_sources load_cabin(const std::filesystem::path& module, const boat::boat_layout& set) {
   auto session = std::make_shared<resource_session>(module);
   session->register_text("posts");
   session->register_text("layouts");
@@ -49,9 +51,15 @@ cabin_sources load_cabin(const std::filesystem::path& module) {
   session->parse({module});
   load_screens(*session, module);
   const std::string posts_id = "posts/cabin:1";
-  const auto layout = load_posts(session->text(posts_id), (module / "posts/cabin.tavl").generic_string());
+  const auto glm_of = [](const boat::Vec3 v) { return glm::vec3(v.GetX(), v.GetY(), v.GetZ()); };
+  std::vector<post_spec> posts;
+  for (const auto& post : set.posts) {
+    posts.push_back({post.id, post.label, cabin_from_set(glm_of(post.top_left)), cabin_from_set(glm_of(post.across)),
+                     cabin_from_set(glm_of(post.down)), post.screen});
+  }
+  const auto layout = load_posts(posts, session->text(posts_id),
+                                 std::format("{} + boat set '{}'", (module / "posts/cabin.tavl").generic_string(), set.name));
   load_captain_layout(session->text("layouts/captain:1"), (module / "layouts/captain.tavl").generic_string());
-  load_room(session->text("scene/room:1"), (module / "scene/room.tavl").generic_string());
   load_equipment(session->text("scene/equipment:1"), (module / "scene/equipment.tavl").generic_string());
   cabin_sources result{layout.settings, {}, session};
   for (const auto& binding : layout.screens) {

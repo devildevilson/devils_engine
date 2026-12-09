@@ -22,4 +22,13 @@ inline glm::dvec3 starboard_of(const glm::dvec3 forward) { return {-forward.z, 0
 inline glm::quat heading_rotation(const float heading) { return glm::angleAxis(-heading, glm::vec3(0, 1, 0)); }
 inline float heading_rate(const glm::vec3 angular_velocity) { return -angular_velocity.y; }
 
+// The boat set's axes (boat_design.h: +Z forward, +X port, +Y up, floor at 0) turned into the axes above: a quarter turn
+// about +Y keeps the handedness and the floor. The set's physics runs in its own axes; the cabin's state, the posts and
+// the drawing are in these.
+inline glm::vec3 cabin_from_set(const glm::vec3 p) { return {p.z, p.y, -p.x}; }
+inline glm::vec3 set_from_cabin(const glm::vec3 p) { return {-p.z, p.y, p.x}; }
+inline glm::quat cabin_from_set(const glm::quat rotation) {
+  return glm::angleAxis(1.57079632679489661923f, glm::vec3(0, 1, 0)) * rotation;
+}
+
 }

@@ -1,0 +1,186 @@
+// Малая 31-метровая лодка (копия комплекта PHY05). Меши и опорные точки в GLB, игровые роли в этом файле.
+name = "Coastal boat"
+// Посты игры на узлах GLB: лицо поста относительно узла в осях комплекта (+Z нос, +X левый борт,
+// +Y верх, метры). top_left — левый верхний угол, across — вправо по экрану, down — вниз; лицо
+// смотрит туда, где cross(down, across) положителен. screen — скрипт экрана из модуля cabin.
+posts = [
+  // Пульт капитана — на носовой переборке рубки, левее двери в кладовую; под ним корпус пульта (boxes).
+  { id = captain, label = HELM, node = HelmMount, top_left = [0.7425, 1.96, 0], across = [-1.485, 0, 0],
+    down = [0, -0.90, 0], screen = "screens/captain" },
+  { id = status, label = STATUS, node = StatusMount, top_left = [0.17, 1.745, 0], across = [-0.34, 0, 0],
+    down = [0, -0.21, 0], screen = "screens/status" },
+  { id = rail, label = GRAB, node = RailMount, top_left = [0, 1.25, 0.11], across = [0, 0, -0.22], down = [0, -0.19, 0] },
+  { id = radio, label = RADIO, node = RadioMount, top_left = [0, 1.85, 0.36], across = [0, 0, -0.72],
+    down = [0, -0.40, 0], screen = "screens/radio" },
+  // Оптика — на правой стороне тумбы оптического поста.
+  { id = optics, label = OPTICS, node = BridgeMount, top_left = [-0.565, 1.40, -0.52], across = [0, 0, 1.04],
+    down = [0, -0.78, 0] },
+  // Шкафы с костюмами в кубрике.
+  { id = locker, label = LOCKER, node = LockerMount, top_left = [0, 1.70, -0.52], across = [0, 0, 1.04],
+    down = [0, -0.66, 0], screen = "screens/locker" },
+  // Щиток и машинный пульт — в электрощитовой, на кормовой и носовой переборках.
+  { id = breaker, label = BREAKER, node = BreakerMount, top_left = [-0.39, 2.0, 0], across = [0.78, 0, 0],
+    down = [0, -0.74, 0] },
+  { id = engineering, label = ENGINEERING, node = EngineeringMount, top_left = [0.445, 1.96, 0], across = [-0.89, 0, 0],
+    down = [0, -0.49, 0], screen = "screens/engineering" },
+  // Над внутренней дверью водолазного шлюза, со стороны прохода.
+  { id = airlock, label = AIRLOCK, node = AirlockMount, top_left = [0, 2.45, -0.61], across = [0, 0, 1.22],
+    down = [0, -0.27, 0], screen = "screens/airlock" }
+]
+// Грубая наружная форма для мира: выпуклая оболочка сечений-прямоугольников вдоль хода
+// (полуширина по x, полувысота по y вокруг оси на высоте y), как корпус HullSkin.
+outer = {
+  y = 1.12
+  sections = [
+    { z = -15.5, half = [0.67, 1.54] }, { z = -13.5, half = [2.24, 1.54] },
+    { z = 13.5, half = [2.24, 1.54] }, { z = 15.5, half = [0.81, 1.54] }
+  ]
+}
+imported = {
+  file = "coastal_boat.glb", hull = HullSkin
+  // Настил: ровный пол над днищем; объёмы отсеков доходят до обшивки под ним.
+  decks = [{ id = main, name = "Main deck", node = MainDeck }]
+  // Весь корпус и переборки — ячейки 0,125 м. Удар делает дыру в радиусе и трещины вокруг;
+  // `crack = true` оставляет только трещины.
+  plating = {
+    step = 0.125
+    // Профили ударов: узор пробоины. Ядро — дыра с радиусом, меняющимся по углу (`wobble` —
+    // доля среднего `core`, `lobes` — старшая гармоника края), пояс трещин `rim`, лучи трещин
+    // `rays` длиной около `ray_length`; `follow` — доля лучей вдоль шпангоутов и стрингеров.
+    // Лепестки по краю загнуты внутрь, у внутреннего взрыва (`outward`) — наружу.
+    profiles = [
+      { id = near_blast, name = "Near blast", core = 0.35, wobble = 0.45, lobes = 6, rim = 0.15,
+        rays = 7, ray_length = 0.9, follow = 0.6 },
+      { id = ram, name = "Ram", core = 0.5, wobble = 0.15, lobes = 3, rim = 0.25,
+        rays = 10, ray_length = 0.5, follow = 0.9 },
+      { id = inner_blast, name = "Internal blast", core = 0.3, wobble = 0.5, lobes = 7, rim = 0.1,
+        rays = 5, ray_length = 0.7, follow = 0.5, outward = true },
+      // Скребок о скалу: длинная узкая полоса вдоль хода, больше трещин, чем дыр.
+      { id = scrape, name = "Rock scrape", core = 0.09, wobble = 0.6, lobes = 4, stretch = 2.4, rim = 0.1,
+        rays = 4, ray_length = 0.3, follow = 0.9 }
+    ]
+    hits = [
+      // Пробоина левого борта машинного: в приседе пройти можно, стоя — нет.
+      { at = [-2.24, 0.55, -11.18], radius = 0.6 },
+      // Сочащийся шов правого борта носового склада.
+      { at = [2.24, 1.24, 10.8], radius = 0.3, crack = true }
+    ]
+  }
+}
+// Экипаж. Костюмы: предел избыточного давления воды в барах. Без костюма человек выдерживает около
+// 20 м воды; на глубине в залитый отсек идут только в костюме.
+crew = {
+  bare_limit = 2.0
+  // Поток импульса струи на теле, который сбивает с ног, Н.
+  knockdown = 300
+  // Вода на человеке — игровые ручки; суффикс — единица: _s секунды, _f доля силы потока,
+  // _p проценты, _mps м/с, _m метры. Первичный напор surge_s бьёт в полную силу и сбивает; потом
+  // поток сносит долей: сухо dry_f, по шею neck_f, вплавь swimming_f, а в отсеке, заполненном на
+  // open_sea_p процентов, не сносит. Руками человек продвигается хотя бы на grip_mps. По дну идут,
+  // пока вода не выше neck_m, по шею со скоростью neck_mps; глубже плывут. Вода отсека гасит
+  // затопленную струю: на каждые jet_fade_m пути под водой её сила падает в e раз.
+  water = { surge_s = 3.0, dry_f = 0.35, neck_f = 0.05, swimming_f = 0.1, open_sea_p = 90, grip_mps = 0.5,
+            neck_m = 1.45, neck_mps = 0.5,
+            jet_fade_m = 1.0 }
+  suits = [
+    { id = diving, name = "Diving suit", limit = 12 },
+    { id = hard, name = "Hard suit", limit = 40 }
+  ]
+}
+// Метры воды над поверхностью бассейна; ключ запуска --depth меняет её без правки файла.
+depth = 0
+discharge = 0.6
+item_spawn = [0.6, 0.3, -10.4]
+spawn = [-0.36, 0, -0.75]
+cargo_spawn = [1.31, 0.3, 10.32]
+section_z = -9.5
+section_wall = 0
+section_headroom = 2.66
+lower_floor = 0
+outer_water = 2.10
+pool = { min = [2.24, -0.56, -2.6], max = [7.6, 2.66, 8.6] }
+media = [
+  { room = outside, area = { min = [2.24, -0.57, -2.6], max = [7.6, 3.5, 8.6] } },
+  { room = outside, area = { min = [-5.8, -0.57, -12.65], max = [-2.24, 3.5, -9.1] } }
+]
+reserved = []
+
+compartments = [
+  { id = engine, name = "Engine and power plant", volume_node = EngineSpace, paint = 0x626e64, in_hull = true, service = true },
+  { id = electrical, name = "Electrical bay", volume_node = ElectricalSpace, paint = 0x566e76, in_hull = true, service = true },
+  { id = berths, name = "Crew and suits", volume_node = BerthsSpace, paint = 0x6e705e, in_hull = true },
+  { id = transit, name = "Central passage", volume_node = TransitSpace, paint = 0x4b6872, in_hull = true },
+  { id = wet, name = "Dive lock", volume_node = WetLockSpace, paint = 0x417670, in_hull = true },
+  { id = bridge, name = "Bridge", volume_node = BridgeSpace, paint = 0x4f6d8b, in_hull = true },
+  { id = stores, name = "Bow stores", volume_node = StoresSpace, paint = 0x776e55, in_hull = true }
+]
+passages = [
+  { id = engine_door, name = "Engine bulkhead", kind = inner_hatch, a = electrical, b = engine,
+    normal = z, centre = [-0.36, 0, -8.3], width = 1.36, clearance = 2.13, open = false },
+  { id = electrics_door, name = "Electrical bay door", kind = door, a = berths, b = electrical,
+    normal = z, centre = [-0.36, 0, -5.5], width = 1.36, clearance = 2.13, open = true },
+  { id = aft_passage, name = "Aft bulkhead", kind = inner_hatch, a = transit, b = berths,
+    normal = z, centre = [-0.36, 0, -1.65], width = 1.36, clearance = 2.13, open = true },
+  { id = bridge_door, name = "Bridge bulkhead", kind = inner_hatch, a = transit, b = bridge,
+    normal = z, centre = [-0.36, 0, 1.65], width = 1.36, clearance = 2.13, open = true },
+  { id = stores_door, name = "Stores door", kind = door, a = bridge, b = stores,
+    normal = z, centre = [-0.36, 0, 8.9], width = 1.36, clearance = 2.13, open = true },
+  { id = wet_inner, name = "Dive lock inner hatch", kind = inner_hatch, a = transit, b = wet,
+    normal = x, centre = [0.68, 0, 0], width = 1.22, clearance = 2.10, open = false,
+    interlock = wet_outer, dry = wet, draining = true },
+  { id = wet_outer, name = "Small exterior hatch", kind = outer_hatch, a = wet, b = outside,
+    normal = x, centre = [2.24, 0, 0], width = 1.15, clearance = 1.20, open = false,
+    interlock = wet_inner, filled = wet }
+]
+repairs = [
+  { id = bridge_window, name = "Bridge porthole", room = bridge, panel_node = BridgeGlass,
+    access_node = BridgeGlassAccess, deck = main
+    panel = { centre = [0, 0, 0], half = [0.12, 0.28, 0.36], paint = 0x74b0c2 }
+    aperture = { kind = glass, node = BridgeGlass, size = [0.72, 0.56]
+      stages = [[0, 0], [0, 0], [0.28, 0.23], [0.72, 0.56]]
+    } }
+]
+equipment = [
+  { kind = reactor, name = "Power plant", anchor = PlantMount, collision = true
+    model = { centre = [0, 0.8, 0], half = [0.66, 0.80, 0.84], paint = 0xa88454 } },
+  { kind = pump, name = "Engine bilge pump", anchor = PumpMount, collision = true
+    model = { centre = [0, 0.45, 0], half = [0.41, 0.45, 0.45], paint = 0x527c83 } },
+  { kind = local, name = "Cabinet pump feed", anchor = CabinetMount, collision = false,
+    room = electrical, access_node = CabinetAccess, deck = main, initial_fault = true
+    model = { centre = [0.17, 1.22, -0.28], half = [0.14, 0.24, 0.23], paint = 0x9b7042 } },
+  { kind = relay, name = "Cabinet bridge feed", anchor = CabinetMount, collision = false,
+    room = electrical, access_node = CabinetAccess, deck = main
+    model = { centre = [0.17, 1.22, 0.28], half = [0.14, 0.24, 0.23], paint = 0x9b7042 } },
+  { kind = optics, name = "Captain optics post", anchor = BridgeMount, collision = true
+    model = { centre = [0, 0.73, 0], half = [0.56, 0.73, 0.52], paint = 0x738792 } },
+  { kind = head, name = "External optical head", anchor = OpticMount, collision = false
+    model = { centre = [0, 0, 0], half = [0.31, 0.22, 0.26], paint = 0x738792 } },
+  { kind = dive_cycle, name = "Dive lock fill or drain", anchor = FloodControl, collision = false
+    model = { centre = [0, 1.17, 0], half = [0.19, 0.25, 0.11], paint = 0x69a49c } }
+]
+indicators = [
+  { centre = [-1.44, 2.54, -9.35], source = pump },
+  { centre = [-0.40, 2.54, -7], source = local },
+  { centre = [1.14, 2.54, 6], source = optics },
+  { centre = [1.43, 2.52, -0.4], source = dive_cycle }
+]
+// Стенки и дно опытного бассейна PHY05 вокруг лодки в игре не нужны: снаружи — мир GN09. Сам бассейн
+// (pool) пока остаётся: по нему шлюз проверяет, что за наружной дверью вода (срез P3).
+slabs = []
+walls = []
+frames = []
+boxes = [
+  // Стойка щита, койки, шкафы с костюмами и стеллажи; корпус пульта капитана под его лицом (posts).
+  { centre = [1.28, 0.99, 8.75], half = [0.82, 0.99, 0.15], paint = 0x4b5a60 },
+  { centre = [-2.01, 0.77, -7.10], half = [0.16, 0.77, 0.75], paint = 0x576568 },
+  { centre = [-1.70, 0.31, -4.04], half = [0.42, 0.31, 0.94], paint = 0x707553 },
+  { centre = [-1.70, 1.28, -4.04], half = [0.42, 0.10, 0.94], paint = 0x777d58 },
+  { centre = [1.76, 0.89, -3.61], half = [0.36, 0.89, 1.17], paint = 0x687e6d },
+  { centre = [-1.68, 0.72, 11.16], half = [0.46, 0.72, 1.47], paint = 0x8a765c },
+  { centre = [1.67, 0.70, 12.34], half = [0.49, 0.70, 0.47], paint = 0x8a765c }
+]
+systems = {
+  pump_power = [reactor, local], optic_power = [reactor, relay]
+  pump = { room = engine, rate = 2.20 }
+  wet_lock = { room = wet, inner = wet_inner, outer = wet_outer, rate = 4.0 }
+}

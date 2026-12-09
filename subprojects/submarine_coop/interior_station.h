@@ -22,7 +22,7 @@ struct surface : devils_engine::utils::world_surface {
   station_id id = station_id::none;
 };
 
-// The cabin's posts come from configuration (cabin/posts/cabin.tavl): face, label and screen script.
+// The posts come from the boat set (face, label and screen script) and the screen settings from cabin/posts/cabin.tavl.
 struct screen_binding {
   station_id post = station_id::none;
   std::string script;
@@ -35,8 +35,18 @@ struct posts_layout {
   std::vector<screen_binding> screens;
   screen_settings settings;
 };
-// Installs the post table for the process. Every post appears once; a second call must bring the same table.
-posts_layout load_posts(std::string_view tavl, std::string_view source);
+// A post of the boat set (boat_design.h post_place) in the cabin's axes.
+struct post_spec {
+  std::string id;
+  std::string label;
+  glm::vec3 top_left{0};
+  glm::vec3 across{0};
+  glm::vec3 down{0};
+  std::optional<std::string> screen;
+};
+// Installs the post table for the process: the posts of the boat set and the screen settings of the cabin module
+// (posts/cabin.tavl). Every post appears once; a second call must bring the same table.
+posts_layout load_posts(std::span<const post_spec> posts, std::string_view screens_tavl, std::string_view source);
 
 std::span<const surface> stations();
 const surface& station_surface(station_id);

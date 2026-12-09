@@ -63,8 +63,9 @@ launch_site starting_site(gn09_next::runtime& world, uint64_t seed);
 
 class simulation {
 public:
+  // hull_form: the boat's rough outer form around the hull's centre in the hull's axes (convex hull of the points).
   simulation(const devils_engine::kinesis::runtime&, gn09_next::runtime& world, uint64_t seed, const launch_site& start,
-             chunks::chunk_window window);
+             chunks::chunk_window window, std::span<const glm::vec3> hull_form);
   ~simulation();
 
   // The streamer and all delivered chunks must retire before this simulation. Cooking runs on

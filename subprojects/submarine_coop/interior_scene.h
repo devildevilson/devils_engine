@@ -13,24 +13,25 @@ struct optic_pose {
   glm::vec3 direction;
 };
 
-optic_pose remote_view(const optics_system&);
+optic_pose remote_view(const optics_system&, const optic_mounts&);
 surface optic_glass(const optic_pose&);
 
+// The cabin drawn from the boat set (the plating by cell state, the deck, the furniture, the equipment, closed doors and
+// deck sheets) and from the published state (the crate, the crew member in the overview, the reticle, the posts'
+// equipment). The structure's mesh is rebuilt only when its version changes.
 class cabin_mesh {
 public:
   cabin_mesh();
-  const vertices& update(const cabin_state&, const operator_state&, bool overview);
-  const vertices& flange() const { return flange_; }
-  const vertices& station_frame() const { return station_frame_; }
+  const vertices& update(const cabin_state&, const structure_view&, const operator_state&, bool overview);
 
 private:
-  void draw_reticle(const crew_state&);
+  void build_structure(const structure_view&, bool overview);
+  void draw_reticle(const crew_state&, bool aiming);
 
-  vertices shell_;
-  vertices overhead_;
+  vertices structure_;
+  std::optional<uint64_t> built_version_;
+  bool built_overview_ = false;
   vertices frame_;
-  vertices flange_;
-  vertices station_frame_;
   std::vector<devils_engine::phy03::primitive_view::triangle> cargo_mesh_;
   std::vector<devils_engine::phy03::primitive_view::triangle> cargo_band_;
   std::vector<devils_engine::phy03::primitive_view::triangle> actor_mesh_;
@@ -44,7 +45,8 @@ public:
   void update(const cabin_state&, bool overview, float dt, float aspect);
 
 private:
-  inline static const glm::vec3 overview_eye{-4.2f, 7.6f, 5.6f};
+  inline static const glm::vec3 overview_eye{-13.0f, 15.0f, 11.0f};
+  inline static const glm::vec3 overview_target{1.0f, 0.0f, 0.0f};
   glm::vec3 eye_{-4, 1.59f, 0};
   glm::vec3 target_{-3, 1.59f, 0};
 };

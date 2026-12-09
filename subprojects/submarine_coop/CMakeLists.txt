@@ -6,11 +6,18 @@ target_link_libraries(submarine_coop_simulation PUBLIC gn09_world devils_engine:
 add_library(submarine_coop_exterior_view STATIC exterior_view.cpp)
 target_link_libraries(submarine_coop_exterior_view PUBLIC submarine_coop_simulation devils_engine::playground_chunk_viewer)
 
+# The boat set from disk: TAVL + GLB, rooms, openings and the plating grid (copied from PHY05, which stays frozen), and
+# its structure and walk in the interior physics world (boat_hull).
+add_library(submarine_coop_boat_design STATIC boat_design.cpp boat_import.cpp boat_plating.cpp boat_hull.cpp)
+target_link_libraries(submarine_coop_boat_design PUBLIC Jolt::Jolt devils_engine::kinesis glm::glm
+  PRIVATE devils_engine::utils devils_engine::bindings_base devils_engine::cgltf)
+target_compile_definitions(submarine_coop_boat_design PUBLIC SUBMARINE_BOATS="${CMAKE_CURRENT_SOURCE_DIR}/resources/boats")
+
 set(submarine_coop_bin_dir "${devils_engine_BINARY_DIR}/subprojects/submarine_coop/bin")
 
 add_library(submarine_coop_interior_model STATIC components.h ship.cpp interior.cpp interior_station.cpp cabin_geometry.cpp console.cpp
   interior_demo.cpp sonar.cpp)
-target_link_libraries(submarine_coop_interior_model PUBLIC glm::glm devils_engine::aesthetics devils_engine::kinesis Jolt::Jolt devils_engine::utils
+target_link_libraries(submarine_coop_interior_model PUBLIC submarine_coop_boat_design glm::glm devils_engine::aesthetics devils_engine::kinesis Jolt::Jolt devils_engine::utils
   PRIVATE devils_engine::options devils_engine::bindings_base)
 
 # The cabin module: post table and screen scripts, read through the playground resource registry.
@@ -51,6 +58,12 @@ if (DEVILS_ENGINE_BUILD_TESTS)
   set_target_properties(submarine_coop_verify PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${submarine_coop_bin_dir}")
   devils_add_test(NAME submarine_coop_world_verify COMMAND submarine_coop_verify)
   set_tests_properties(submarine_coop_world_verify PROPERTIES LABELS devils_engine TIMEOUT 120)
+
+  add_executable(submarine_coop_boat_verify boat_verify.cpp)
+  target_link_libraries(submarine_coop_boat_verify PRIVATE submarine_coop_boat_design devils_engine::utils)
+  set_target_properties(submarine_coop_boat_verify PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${submarine_coop_bin_dir}")
+  devils_add_test(NAME submarine_coop_boat_verify COMMAND submarine_coop_boat_verify)
+  set_tests_properties(submarine_coop_boat_verify PROPERTIES LABELS devils_engine TIMEOUT 30)
 
   add_executable(submarine_coop_screens_verify screens_verify.cpp)
   target_link_libraries(submarine_coop_screens_verify PRIVATE submarine_coop_panels devils_engine::playground_resources
