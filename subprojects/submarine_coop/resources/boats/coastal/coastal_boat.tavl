@@ -23,8 +23,8 @@ posts = [
     down = [0, -0.74, 0] },
   { id = engineering, label = ENGINEERING, node = EngineeringMount, top_left = [0.445, 1.96, 0], across = [-0.89, 0, 0],
     down = [0, -0.49, 0], screen = "screens/engineering" },
-  // Над внутренней дверью водолазного шлюза, со стороны прохода.
-  { id = airlock, label = AIRLOCK, node = AirlockMount, top_left = [0, 2.45, -0.61], across = [0, 0, 1.22],
+  // Над внутренним люком стыковочного шлюза, со стороны прохода: лампа — наружный люк открыт к аванпосту.
+  { id = airlock, label = AIRLOCK, node = DockMount, top_left = [0, 2.45, 0.61], across = [0, 0, -1.22],
     down = [0, -0.27, 0], screen = "screens/airlock" }
 ]
 // Грубая наружная форма для мира: выпуклая оболочка сечений-прямоугольников вдоль хода
@@ -105,6 +105,8 @@ compartments = [
   { id = berths, name = "Crew and suits", volume_node = BerthsSpace, paint = 0x6e705e, in_hull = true },
   { id = transit, name = "Central passage", volume_node = TransitSpace, paint = 0x4b6872, in_hull = true },
   { id = wet, name = "Dive lock", volume_node = WetLockSpace, paint = 0x417670, in_hull = true },
+  // Стыковочный шлюз у правого борта: наружный люк открывается только пристыкованной лодке.
+  { id = dock, name = "Dock lock", volume_node = DockLockSpace, paint = 0x4b6476, in_hull = true },
   { id = bridge, name = "Bridge", volume_node = BridgeSpace, paint = 0x4f6d8b, in_hull = true },
   { id = stores, name = "Bow stores", volume_node = StoresSpace, paint = 0x776e55, in_hull = true }
 ]
@@ -124,7 +126,15 @@ passages = [
     interlock = wet_outer, dry = wet, draining = true },
   { id = wet_outer, name = "Small exterior hatch", kind = outer_hatch, a = wet, b = outside,
     normal = x, centre = [2.24, 0, 0], width = 1.15, clearance = 1.20, open = false,
-    interlock = wet_inner, filled = wet }
+    interlock = wet_inner, filled = wet },
+  // Внутренний люк — только сухой камере; наружный — только при захвате дока (аванпост за ним сухой) и пока закрыт
+  // внутренний. Наружный ниже роста: проходят присев.
+  { id = dock_inner, name = "Dock lock inner hatch", kind = inner_hatch, a = transit, b = dock,
+    normal = x, centre = [-1.2, 0, 0], width = 1.2, clearance = 2.10, open = false,
+    interlock = dock_outer, dry = dock },
+  { id = dock_outer, name = "Dock lock outer hatch", kind = outer_hatch, a = dock, b = outside,
+    normal = x, centre = [-2.24, 0, 0], width = 1.15, clearance = 1.45, open = false,
+    interlock = dock_inner, dock = true }
 ]
 repairs = [
   { id = bridge_window, name = "Bridge porthole", room = bridge, panel_node = BridgeGlass,
@@ -150,13 +160,17 @@ equipment = [
   { kind = head, name = "External optical head", anchor = OpticMount, collision = false
     model = { centre = [0, 0, 0], half = [0.31, 0.22, 0.26], paint = 0x738792 } },
   { kind = dive_cycle, name = "Dive lock fill or drain", anchor = FloodControl, collision = false
-    model = { centre = [0, 1.17, 0], half = [0.19, 0.25, 0.11], paint = 0x69a49c } }
+    model = { centre = [0, 1.17, 0], half = [0.19, 0.25, 0.11], paint = 0x69a49c } },
+  // Замок стыковочного воротника над наружным люком: держит лодку у дока, пока капитан не отстыкуется.
+  { kind = dock, name = "Dock collar latch", collision = false
+    model = { centre = [-1.98, 1.62, -0.85], half = [0.1, 0.12, 0.16], paint = 0x9d7a52 } }
 ]
 indicators = [
   { centre = [-1.44, 2.54, -9.35], source = pump },
   { centre = [-0.40, 2.54, -7], source = local },
   { centre = [1.14, 2.54, 6], source = optics },
-  { centre = [1.43, 2.52, -0.4], source = dive_cycle }
+  { centre = [1.43, 2.52, -0.4], source = dive_cycle },
+  { centre = [-1.4, 2.52, 0.4], source = dock }
 ]
 // Стенки и дно опытного бассейна PHY05 вокруг лодки в игре не нужны: снаружи — мир GN09.
 slabs = []
@@ -173,7 +187,10 @@ boxes = [
   { centre = [1.67, 0.70, 12.34], half = [0.49, 0.70, 0.47], paint = 0x8a765c }
 ]
 systems = {
+  // Питание пока одно: насос и оптика работают, пока работает установка (реактор); фидеры шкафа (local, relay)
+  // в submarine_coop не подключены — решение автора 2026-12-09, до дизайна щитка.
   pump_power = [reactor, local], optic_power = [reactor, relay]
   pump = { room = engine, rate = 2.20 }
   wet_lock = { room = wet, inner = wet_inner, outer = wet_outer, rate = 4.0 }
+  dock_lock = { room = dock, inner = dock_inner, outer = dock_outer, rate = 4.0 }
 }

@@ -179,7 +179,7 @@ float ordered_course(const helm_system& helm, const cabin_motion& motion) {
 }
 
 helm steer(const helm_system& helm, const power_system& power, const cabin_motion& motion) {
-  if (!power.engines) return {.powered = false};
+  if (!power.driving()) return {.powered = false};
   const float rudder = turn_command(ordered_course(helm, motion), motion);
   if (!helm.automatic())
     return {.thrust = helm.thrust, .rudder = rudder, .vertical_thrust = helm.vertical,
@@ -218,15 +218,15 @@ command_result apply(const ship_view ship, const crew_view crew, const command& 
     case verb::heave_to: heave_to(helm, motion); return applied;
     case verb::set_auto: set_auto(helm, motion, on); return applied;
     case verb::set_thrust:
-      if (!ship.power.engines || helm.automatic() || !lever(value.x)) return refused;
+      if (!ship.power.driving() || helm.automatic() || !lever(value.x)) return refused;
       helm.thrust = float(value.x);
       return applied;
     case verb::set_vertical:
-      if (!ship.power.engines || helm.automatic() || !lever(value.x)) return refused;
+      if (!ship.power.driving() || helm.automatic() || !lever(value.x)) return refused;
       helm.vertical = float(value.x);
       return applied;
     case verb::set_depth:
-      if (!ship.power.engines || !helm.automatic() || !std::isfinite(value.x)) return refused;
+      if (!ship.power.driving() || !helm.automatic() || !std::isfinite(value.x)) return refused;
       helm.target_position.y = value.x;
       return applied;
     case verb::set_course:
@@ -240,7 +240,7 @@ command_result apply(const ship_view ship, const crew_view crew, const command& 
       return applied;
     case verb::cruise: {
       const auto destination = ship.sonar.destination();
-      if (!helm.automatic() || !ship.power.engines || !destination) return refused;
+      if (!helm.automatic() || !ship.power.driving() || !destination) return refused;
       cruise_to(helm, *destination, motion);
       return applied;
     }
@@ -263,7 +263,7 @@ command_result apply(const ship_view ship, const crew_view crew, const command& 
       ship.sonar.target_y = ship.radio.mark->position.y;
       return applied;
     case verb::set_engines:
-      if (ship.power.engines && !on) heave_to(helm, motion);
+      if (ship.power.driving() && !on) heave_to(helm, motion);
       ship.power.engines = on;
       return applied;
     case verb::repair: return begin_work(ship, crew, index, work_kind::repair);
@@ -304,11 +304,15 @@ command_result apply(const ship_view ship, const crew_view crew, const command& 
     }
     case verb::optics_open:
       // The captain's console reaches only the bow periscope.
-      if (index < 0 || index > 1 || (order.station == station_id::captain && index != 0)) return refused;
+      if (!ship.power.reactor || index < 0 || index > 1 || (order.station == station_id::captain && index != 0))
+        return refused;
       ship.optics.periscope = index == 0;
       crew.remote = true;
       return applied;
-    case verb::set_optics_light: ship.optics.light[ship.optics.device()] = on; return applied;
+    case verb::set_optics_light:
+      if (on && !ship.power.reactor) return refused;
+      ship.optics.light[ship.optics.device()] = on;
+      return applied;
     case verb::optics_aim:
       if (!finite(value)) return refused;
       ship.optics.aim_target[ship.optics.device()] =
@@ -326,6 +330,15 @@ command_result apply(const ship_view ship, const crew_view crew, const command& 
       return applied;
   }
   return refused;
+}
+
+void switch_reactor(const ship_view ship, const bool on, const cabin_motion& motion) {
+  if (ship.power.reactor == on) return;
+  if (!on) {
+    if (ship.power.driving()) heave_to(ship.helm, motion);
+    ship.optics.light = {};
+  }
+  ship.power.reactor = on;
 }
 
 void advance(const ship_view ship) {

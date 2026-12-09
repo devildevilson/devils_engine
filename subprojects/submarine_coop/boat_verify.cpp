@@ -3,7 +3,8 @@
 // interior physics (boat_hull.h): the crew member settles on the floor at the spawn and crouches, every declared repair
 // is in sight from its access point, the lock doors keep their interlock, and a cut plating cell welds back. Its water
 // (boat_water.h): water poured between rooms is kept, a holed room under the sea fills to the sea's head while a shut
-// door keeps its neighbour dry, and the dive lock fills and drains with its doors following the water.
+// door keeps its neighbour dry, and the dive lock fills and drains with its doors following the water. The dock lock's
+// outer hatch opens only with the dock latched, past a shut inner hatch, and lets no sea in.
 
 #include "boat_crew.h"
 #include "boat_design.h"
@@ -216,6 +217,24 @@ void verify_hull(const boat::boat_layout& layout) {
       error{}("boat verify '{}': the dive lock did not close its inner door", layout.name);
   }
 
+  // Стыковочный шлюз: наружный люк не открывается без захвата дока даже при сухой камере; при захвате открывается, пока
+  // закрыт внутренний, и держит внутренний закрытым.
+  if (const auto& lock = layout.dock_lock) {
+    const auto inner = lock->inner, outer = lock->outer;
+    const boat::lock_conditions free{}, latched{.docked = true};
+    if (w.openings.open[size_t(inner)] || w.openings.open[size_t(outer)])
+      error{}("boat verify '{}': the dock lock starts with a hatch open", layout.name);
+    if (w.hull.toggle_opening(w.view, outer, w.around(), free))
+      error{}("boat verify '{}': the dock lock opened its outer hatch without the dock latched", layout.name);
+    if (!w.hull.toggle_opening(w.view, outer, w.around(), latched))
+      error{}("boat verify '{}': the latched dock lock did not open its outer hatch", layout.name);
+    if (w.hull.toggle_opening(w.view, inner, w.around(), latched))
+      error{}("boat verify '{}': the dock lock opened its inner hatch past the open outer one", layout.name);
+    if (!w.hull.toggle_opening(w.view, outer, w.around(), latched) || !w.hull.toggle_opening(w.view, inner, w.around(), free) ||
+        !w.hull.toggle_opening(w.view, inner, w.around(), free))
+      error{}("boat verify '{}': the dock lock did not shut its outer hatch and turn its inner one", layout.name);
+  }
+
   // Разрез одной ячейки (с поиском отпавшего куска) и шов обратно, по 64 ячейкам вразброс.
   const auto& grid = layout.plating;
   const size_t samples = std::min<size_t>(64, grid.size());
@@ -335,6 +354,18 @@ void verify_water(const boat::boat_layout& layout) {
     w.hull.toggle_opening(w.view, lock->inner, w.around(), model.lock(controls, false));
     lock_note = std::format("dive lock '{}' fills in {:.1f} s and drains in {:.1f} s, its doors follow the water",
                             layout.compartments[chamber].id, ticks * boat::tick_seconds, drained * boat::tick_seconds);
+  }
+  // Стыковочный шлюз: открытый при захвате наружный люк выходит в сухой аванпост, моря за ним нет.
+  if (const auto& lock = layout.dock_lock) {
+    model.start(state);
+    model.advance(w.view, state, w.hull, deep_sea, false);
+    if (!w.hull.toggle_opening(w.view, lock->outer, w.around(), model.lock(controls, true)))
+      error{}("boat verify '{}': the latched dock lock did not open its outer hatch under the sea", layout.name);
+    for (int tick = 0; tick < 300; ++tick) model.advance(w.view, state, w.hull, deep_sea, false);
+    if (model.level(lock->chamber) > 0)
+      error{}("boat verify '{}': the dock lock open to the outpost took {:.3f} m of sea", layout.name, model.level(lock->chamber));
+    w.hull.toggle_opening(w.view, lock->outer, w.around(), model.lock(controls, true));
+    lock_note += std::format("; dock lock '{}' open to the outpost stays dry", layout.compartments[size_t(lock->chamber)].id);
   }
   std::cout << std::format("Coastal water: {:.2f} m³ kept while spreading ({:.3f} m³ left the passage); '{}' fills to the sea's "
                            "head under {:.0f} m, {} shut doors keep their neighbours dry; {}\n",

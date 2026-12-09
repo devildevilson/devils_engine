@@ -618,6 +618,12 @@ void crew_walker::settle(kinesis::character& actor, JPH::Ragdoll& doll, crew_sta
   body.recover(disabled);
 }
 
+void crew_walker::board(kinesis::character& actor, crew_stance& stance, const context& c) const {
+  const auto feet = Vec3(actor->GetPosition());
+  if (c.hull.fits(standing_.get(), feet, Quat::sIdentity()) || !c.hull.fits(crouching_.get(), feet, Quat::sIdentity())) return;
+  if (actor.set_shape(c.stepping, crouching_.get(), FLT_MAX)) stance.low = true;
+}
+
 void crew_walker::leave(JPH::Ragdoll& doll, crew_stance& stance) {
   if (stance.mode == crew_mode::fallen) doll.RemoveFromPhysicsSystem();
   stance = {};

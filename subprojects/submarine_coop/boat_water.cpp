@@ -123,7 +123,17 @@ void water_model::start(const water_view& view) const {
   view.controls = {};
 }
 
-region water_model::where(const Vec3 point) const { return layout_.locate(point); }
+region water_model::where(const Vec3 point) const {
+  const auto room = layout_.locate(point);
+  return room == region::outside && pocket_ && pocket_->contains(point) ? pocket_room_ : room;
+}
+
+void water_model::join(const std::optional<bounds> space, const region room) {
+  if (space && !room_of(layout_, room))
+    error{}("submarine_coop boat '{}': a dry space joined to {}, not a compartment", layout_.name, int(room));
+  pocket_ = space;
+  pocket_room_ = space ? room : region::outside;
+}
 
 float water_model::level(const region where) const {
   if (where == region::outside) return sea_;
@@ -528,7 +538,8 @@ bool water_model::advance(const hull_view& view, const water_view& state, hull_b
   for (size_t i = 0; i < layout_.passages.size(); ++i) {
     door_flows_[i] = 0;
     const auto& door = layout_.passages[i];
-    if (!view.openings.open[i] || !flows(layout_, door)) continue;
+    // Стыковочный люк открыт только при захвате дока: за ним сухой аванпост, воротник держит воду.
+    if (!view.openings.open[i] || !flows(layout_, door) || door.require_dock) continue;
     const auto f = orifice(door.a, door.b, door.area(), door.sill(), door.lintel());
     auto mouth = door.centre;
     if (door.normal != axis::y) mouth.SetY(f.middle);

@@ -51,6 +51,15 @@ constexpr float exposure_limit_s = .5f;
 // The room of the feet is looked for this high over them: feet on the deck stand on the room's floor.
 constexpr float ground_probe_rise = .2f;
 
+// The dock collar reaches this far out of the hull to the outpost's hatch: the hull's outer form stays clear of the
+// outpost's wall by as much.
+constexpr float dock_collar_gap = .25f;
+// The collar's floor reaches this far past the seam in the cabin's world: the crew member is still standing on it when
+// the voyage hands them to the outpost.
+constexpr float dock_collar_reach = .62f;
+// In the cabin's world the collar's floor starts just inside the sill, on the deck.
+constexpr float dock_collar_inside = .1f;
+
 const glm::vec3 crate_half{.36f, .36f, .36f};
 // A loose body this far outside the boat's outer form has fallen out where nothing holds it: it is removed.
 constexpr float cargo_lost_margin = 2.0f;
@@ -102,6 +111,9 @@ struct cabin::world {
   // What the structure must not close over this tick.
   std::array<const kinesis::character*, 1> crew_bodies{};
   std::array<kinesis::body_handle, 1> loose_bodies{};
+  // The dock lock's outer hatch, and the collar's bodies while the boat is latched.
+  std::optional<dock_hatch> dock;
+  std::vector<kinesis::body_handle> collar;
 
   world(devils_engine::aesthetics::world& ecs, const entityid_t boat, const boat::boat_layout& set,
         const cabin_motion& initial, const float cargo_friction)
@@ -139,6 +151,7 @@ struct cabin::world {
     ecs.create<cargo_body>(cargo);
 
     hull.emplace(set, space, registry, structure());
+    dock = dock_hatch_of(set);
     water.start(waters());
     for (const auto& suit : set.suits) published.suits.push_back(suit.name);
     outer_low = Vec3::sReplicate(std::numeric_limits<float>::max());
@@ -194,6 +207,57 @@ struct cabin::world {
   // The sea's surface in the set's frame: the hull turns only about +Y, so the set's height is the world's less the
   // height of the set's origin, which lies the outer centre below the hull's centre.
   float sea_level() const { return float(sea_surface_y - motion.position.y) + motion.hull_centre.y; }
+
+  // The collar holds the boat at an outpost: its boxes stand in the cabin's world while latched.
+  bool latch(const bool latched) {
+    auto& airlock = part<airlock_system>(boat);
+    if (airlock.latched == latched) return true;
+    if (!dock) error{}("submarine_coop boat '{}': the dock collar latched without a dock lock in the set", set.name);
+    if (!latched) {
+      if (part<boat_openings>(boat).open[size_t(set.dock_lock->outer)]) return false;
+      for (auto& handle : collar) release(handle, "the dock collar");
+      collar.clear();
+    } else {
+      for (const auto& box : dock_collar(*dock, dock_collar_inside, dock_collar_reach)) {
+        kinesis::body_desc desc;
+        desc.shape = new JPH::BoxShape(fp(glm::abs(set_from_cabin(box.half))));
+        desc.position = set_from_cabin(box.centre);
+        desc.kind = kinesis::motion::fixed;
+        desc.layer = boat::fixture_layer;
+        collar.push_back(admit(desc, "the dock collar"));
+      }
+    }
+    airlock.latched = latched;
+    // The collar's space is the dock lock's while latched: dry, at the chamber's water and air.
+    std::optional<boat::bounds> space;
+    if (latched) {
+      const auto box = dock_collar(*dock, dock_collar_inside, dock_collar_reach).front();
+      const auto low = set_from_cabin(box.centre - box.half), high = set_from_cabin(box.centre + box.half);
+      // From the floor's underside to a little over the hatch's lintel.
+      space = boat::bounds{fp(glm::min(low, high)), fp(glm::max(low, high)) + Vec3(0, dock->clearance + .3f, 0)};
+    }
+    water.join(space, set.dock_lock->chamber);
+    return true;
+  }
+
+  // Whether a device the set's indicator lamps watch is running (PHY05's lamps; power is the plant alone).
+  bool running(const boat::device which) const {
+    const auto& power = part<power_system>(boat);
+    const auto& controls = part<water_controls>(boat);
+    switch (which) {
+      case boat::device::reactor: case boat::device::relay: case boat::device::local:
+      case boat::device::optics: case boat::device::head: return power.reactor;
+      case boat::device::pump: return power.reactor && controls.pump && set.pump;
+      case boat::device::dock: return part<airlock_system>(boat).latched;
+      case boat::device::dive_cycle: return controls.fill;
+      case boat::device::light: {
+        const auto& optics = part<optics_system>(boat);
+        return power.reactor && (optics.light[0] || optics.light[1]);
+      }
+      case boat::device::count: break;
+    }
+    return false;
+  }
 
   ~world() {
     if (physics.GetBodyInterface().IsAdded(doll->GetBodyID(0))) doll->RemoveFromPhysicsSystem();
@@ -260,6 +324,8 @@ struct cabin::world {
     boarded.body.heading = pose.heading;
     boarded.body.pitch = pose.pitch;
     boarded.body.aboard = true;
+    // Boarding under something lower than the standing body (the dock collar's lintel), the crew member crouches.
+    if (hull) walker.board(actor, boarded.stance, walking());
   }
 
   JPH::BodyInterface& bodies() { return physics.GetBodyInterface(); }
@@ -356,7 +422,8 @@ struct cabin::world {
       }
       const bool turned =
         item.kind == boat::target_kind::door ?
-          hull->toggle_opening(structure(), boat::passage(item.index), around(), water.lock(controls, false)) :
+          hull->toggle_opening(structure(), boat::passage(item.index), around(),
+                               water.lock(controls, part<airlock_system>(boat).latched)) :
         item.kind == boat::target_kind::panel ? hull->turn_sheet(structure(), item.index, around()) : false;
       if (turned) ++version;
       return;
@@ -373,11 +440,12 @@ struct cabin::world {
     }
   }
 
-  // The water's controls on the boat's equipment: the pump switch, and the dive lock's fill or drain while both its doors
-  // are shut. Slice P5 joins them with the boat's systems (ship.h).
+  // `E` on the boat's equipment: the plant on and off (ship.h, power), the pump switch, and the dive lock's fill or drain
+  // while both its doors are shut.
   void use_device(const boat::device which, boat::water_controls& controls) {
     const auto& open = part<boat_openings>(boat).open;
     switch (which) {
+      case boat::device::reactor: switch_reactor(ship(), !part<power_system>(boat).reactor, motion); break;
       case boat::device::pump: controls.pump = !controls.pump; break;
       case boat::device::dive_cycle:
         if (set.wet_lock && !open[size_t(set.wet_lock->inner)] && !open[size_t(set.wet_lock->outer)])
@@ -491,7 +559,8 @@ struct cabin::world {
     const auto found = hull->aim(structure(), to_set(body.eye), to_set(body.view_direction), false);
     const auto water_control = [&](const boat::target item) {
       return item.kind == boat::target_kind::device &&
-             (boat::device(item.index) == boat::device::pump || boat::device(item.index) == boat::device::dive_cycle);
+             (boat::device(item.index) == boat::device::pump || boat::device(item.index) == boat::device::dive_cycle ||
+              boat::device(item.index) == boat::device::reactor);
     };
     if (found && (found->kind == boat::target_kind::door || found->kind == boat::target_kind::panel || water_control(*found)))
       member.post.structure = found;
@@ -569,6 +638,10 @@ struct cabin::world {
       wet.pressure = water.pressure(water.where(chest), chest.GetY());
     }
     published.structure_aim = shown.post.structure;
+    published.collar.clear();
+    if (dock && part<airlock_system>(boat).latched) published.collar = dock_collar(*dock, dock_collar_inside, dock_collar_reach);
+    published.lamps.resize(set.indicators.size());
+    for (size_t i = 0; i < set.indicators.size(); ++i) published.lamps[i] = running(set.indicators[i].source);
     const auto& load = part<cargo_body>(cargo);
     published.cargo_centre = load.centre;
     published.cargo_rotation = load.rotation;
@@ -584,7 +657,7 @@ struct cabin::world {
     input = received;
     const auto aboard = member(crew);
     // Water first, as in PHY05: the walk and the pressure see this tick's levels and jets.
-    if (water.advance(structure(), waters(), *hull, sea_level(), part<power_system>(boat).engines)) ++version;
+    if (water.advance(structure(), waters(), *hull, sea_level(), part<power_system>(boat).reactor)) ++version;
     if (actor) feel_pressure(aboard);
     const bool able = !aboard.pressure.disabled;
     look(aboard, input);
@@ -596,10 +669,53 @@ struct cabin::world {
     drop_lost_cargo();
     sense();
     if (actor && able && !lying(aboard) && !input.leave) operate(aboard, input, commands);
+    // Without the plant the optics are dark: the view through them closes.
+    if (!part<power_system>(boat).reactor) aboard.post.remote = false;
+    auto& airlock = part<airlock_system>(boat);
+    airlock.hatch_opening = set.dock_lock && part<boat_openings>(boat).open[size_t(set.dock_lock->outer)] ? 1.0f : 0.0f;
     advance(ship());
     project();
   }
 };
+
+std::optional<dock_hatch> dock_hatch_of(const boat::boat_layout& set) {
+  if (!set.dock_lock) return std::nullopt;
+  const auto& door = set.passages[size_t(set.dock_lock->outer)];
+  if (door.normal == boat::axis::y)
+    error{}("submarine_coop boat '{}': the dock lock's outer hatch '{}' must be in a wall, not a floor", set.name, door.id);
+  const auto outward = -boat::water_model(set).into_a(door);
+  const auto across = Vec3::sAxisY().Cross(outward);
+  return dock_hatch{to_cabin(Vec3(door.centre.GetX(), door.sill(), door.centre.GetZ())), to_cabin(outward), to_cabin(across),
+                    door.width / 2, door.clearance, dock_collar_gap};
+}
+
+float dock_hatch::past_seam(const glm::vec3 feet) const { return glm::dot(feet - sill, outward) - collar; }
+
+bool dock_hatch::in_collar(const glm::vec3 feet, const float floor_band) const {
+  return std::abs(glm::dot(feet - sill, across)) < half_width && std::abs(feet.y - sill.y) < floor_band;
+}
+
+std::vector<fixture> dock_collar(const dock_hatch& hatch, const float inside, const float reach, const bool lintel) {
+  // Along the hull's outward axis: the floor from `inside` in from the sill to `reach` past the seam; the walls and the
+  // lintel from the hull to the seam. The boxes are axis-aligned: the hatch is in a wall along an axis.
+  constexpr float floor_half = .12f, wall_half = .06f;
+  constexpr uint32_t collar_paint = 0xa7844d, floor_paint = 0x576b67;
+  const auto box = [&](const float out_from, const float out_to, const float side, const float side_half, const float low,
+                       const float high, const uint32_t paint) {
+    const auto centre = hatch.sill + hatch.outward * ((out_from + out_to) / 2) + hatch.across * side +
+                        glm::vec3(0, (low + high) / 2, 0);
+    const auto half = glm::abs(hatch.outward) * ((out_to - out_from) / 2) + glm::abs(hatch.across) * side_half +
+                      glm::vec3(0, (high - low) / 2, 0);
+    return fixture{centre, half, paint};
+  };
+  const float side = hatch.half_width + wall_half;
+  std::vector<fixture> boxes{box(-inside, hatch.collar + reach, 0, hatch.half_width + 2 * wall_half, -2 * floor_half, 0, floor_paint),
+                             box(0, hatch.collar, side, wall_half, 0, hatch.clearance, collar_paint),
+                             box(0, hatch.collar, -side, wall_half, 0, hatch.clearance, collar_paint)};
+  if (lintel)
+    boxes.push_back(box(0, hatch.collar, 0, side + wall_half, hatch.clearance, hatch.clearance + 2 * wall_half, collar_paint));
+  return boxes;
+}
 
 cabin::cabin(const kinesis::runtime&, devils_engine::aesthetics::world& ecs, const entityid_t boat,
              const boat::boat_layout& set, const cabin_motion& initial, const float cargo_friction)
@@ -612,6 +728,12 @@ std::span<const command> cabin::outside() const noexcept { return world_->outsid
 void cabin::show_dock(const dock_panel dock) {
   world_->part<airlock_system>(world_->boat).docking = dock;
   world_->project();
+}
+const std::optional<dock_hatch>& cabin::dock() const { return world_->dock; }
+bool cabin::latch_dock(const bool latched) {
+  const bool done = world_->latch(latched);
+  world_->project();
+  return done;
 }
 void cabin::mark_port(const glm::dvec3 position) {
   auto& sonar = world_->part<sonar_system>(world_->boat);

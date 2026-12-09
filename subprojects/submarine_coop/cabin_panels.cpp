@@ -42,7 +42,8 @@ struct view_helm {
   bool coast;
 };
 struct view_power {
-  bool engines;
+  bool engines; // The engine switch.
+  bool reactor; // The plant: without it nothing runs, whatever the switch.
 };
 struct view_mark {
   std::string name;
@@ -155,7 +156,7 @@ screen_view make_view(const cabin_state& state) {
     .motion = {motion.forward_speed, motion.vertical_speed, motion.heading, point_of(motion.position)},
     .helm = {std::string(helm_mode_name(helm.mode)), helm.automatic(), helm.thrust, helm.vertical,
              ordered_course(helm, motion), point_of(helm.target_position), command.thrust, command.coast},
-    .power = {ship.power.engines},
+    .power = {ship.power.engines, ship.power.reactor},
     .sonar = {sonar.active, int64_t(sonar.scale) + 1, {}, std::nullopt, sonar.target_y,
               sonar.destination().has_value()},
     .breaker = {},

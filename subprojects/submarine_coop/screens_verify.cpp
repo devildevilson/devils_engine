@@ -2,7 +2,7 @@
 // change is checked: the host's guarantees with small scripts (the closed vocabulary of a post, argument checks, the
 // command budget of a draw, setpoint folding, the operator table's lifetime, passers-by without cmd, the instruction
 // budget and script errors), the console's press latch against lagging frames, and that every shipped screen draws in
-// a spread of states without a script error and inside its window.
+// a spread of states without a script error and inside its window; and the plant's hold on the helm and the optics.
 
 #include "cabin_panels.h"
 #include "cabin_resources.h"
@@ -339,6 +339,7 @@ void verify_drawing(cabin_panels& panels) {
       state.ship.status.faults_only = variant & 1;
       if (variant & 2) state.ship.breaker.condition.fill(fault::fixed);
       state.ship.power.engines = !(variant & 4);
+      state.ship.power.reactor = variant != 6;
       state.motion.preview_contacts = !(variant & 4);
       state.ship.status.module = variant % 3 - 1;
       state.ship.locker.slot = size_t(variant % 2);
@@ -390,6 +391,7 @@ std::vector<cabin_state> captain_states() {
     state.motion.forward_speed = 1.25f * float(variant % 3) - .5f;
     auto& ship = state.ship;
     ship.power.engines = variant != 3;
+    ship.power.reactor = variant != 2;
     ship.sonar.scale = size_t(variant % 3);
     ship.sonar.active = variant % 2 == 0;
     if (variant >= 4) {
@@ -491,6 +493,41 @@ void verify_captain_drawing(cabin_panels& panels) {
                            frames, primitives);
 }
 
+// The plant feeds the engines and the optics: off, the helm heaves to and refuses thrust, the optics do not open and their
+// light does not come on; on again, the helm takes thrust.
+void verify_power_rules() {
+  ship_state ship;
+  ship_view view{ship.helm, ship.power, ship.sonar, ship.radio, ship.breaker, ship.status, ship.locker, ship.optics,
+                 ship.airlock};
+  station_id focused = station_id::captain;
+  bool remote = false;
+  crew_work work;
+  std::array<uint8_t, 2> pockets{};
+  std::optional<uint8_t> suit;
+  crew_view crew{focused, remote, work, pockets, suit, 0};
+  cabin_motion motion;
+  const command thrust{station_id::captain, verb::set_thrust, 0, {.5, 0, 0}};
+  if (apply(view, crew, thrust, motion) != command_result::applied || ship.helm.thrust != .5f)
+    error{}("screens verify: the powered helm refused thrust");
+  ship.optics.light[0] = true;
+  switch_reactor(view, false, motion);
+  if (ship.helm.thrust != 0 || ship.optics.light[0] || steer(ship.helm, ship.power, motion).powered)
+    error{}("screens verify: the plant went off and the helm kept thrust, the light or power");
+  if (apply(view, crew, thrust, motion) != command_result::refused ||
+      apply(view, crew, {station_id::captain, verb::optics_open, 0, {}}, motion) != command_result::refused)
+    error{}("screens verify: without the plant the helm took thrust or the periscope opened");
+  focused = station_id::optics;
+  remote = true;
+  if (apply(view, crew, {station_id::optics, verb::set_optics_light, 1, {}}, motion) != command_result::refused)
+    error{}("screens verify: without the plant the optics' light came on");
+  remote = false;
+  focused = station_id::captain;
+  switch_reactor(view, true, motion);
+  if (apply(view, crew, thrust, motion) != command_result::applied)
+    error{}("screens verify: the plant came back and the helm still refused thrust");
+  std::cout << "Power: without the plant the helm heaves to and refuses thrust, the optics stay shut and dark\n";
+}
+
 } // namespace
 } // namespace submarine_coop::interior
 
@@ -504,5 +541,6 @@ int main() {
   verify_captain_drawing(panels);
   verify_vocabulary();
   verify_failures();
+  verify_power_rules();
   return 0;
 }

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <optional>
 #include <vector>
 
 #include "devils_engine/aesthetics/world.h"
@@ -21,16 +22,32 @@ std::vector<glm::vec3> hull_form_of(const boat::boat_layout&);
 
 interior::cabin_motion cabin_sample(const hull_state& before, const hull_state& after, glm::vec3 cabin_origin);
 
-// One boat in GN09 with its cabin. Docking at an outpost waits for the boat set's lock (slice P5 of the PHY05 port):
-// until then the voyage has no dock.
+// A side dock of a GN09 outpost for the boat's dock lock: the pose where the boat's collar seam meets the outpost's
+// hatch (`mate`, the hull's centre and heading), a point off it to come from, and the outpost's beacon.
+struct outpost_dock {
+  launch_site mate;
+  glm::dvec3 approach;
+  glm::dvec3 beacon;
+};
+
+// The first outpost of the sectors around the start whose dock is on its side, mated to the boat's dock lock.
+std::optional<outpost_dock> local_outpost(gn09_next::runtime&, uint64_t seed, const interior::dock_hatch&,
+                                          glm::vec3 cabin_origin);
+// Just off the dock, with a small offset and yaw error: where a docking test starts.
+launch_site dock_approach(const outpost_dock&);
+
+// One boat in GN09 with its cabin. With a dock the captain's DOCK captures the boat at it; the latched dock lock's outer
+// hatch then opens onto the outpost, and a crew member walking out past the collar's seam walks in the outpost.
 class voyage {
 public:
   voyage(const devils_engine::kinesis::runtime&, gn09_next::runtime&, const boat::boat_layout&,
-         const interior::cabin_sources&, uint64_t seed, const launch_site&, chunks::chunk_window);
+         const interior::cabin_sources&, uint64_t seed, const launch_site&, chunks::chunk_window,
+         std::optional<outpost_dock> dock = std::nullopt);
   void tick(const interior::actor_input&);
   glm::dvec3 to_world(glm::vec3 cabin_point) const;
   glm::vec3 to_cabin(glm::dvec3 world_point) const;
   glm::vec3 cabin_origin() const { return cabin_origin_; }
+  const std::optional<outpost_dock>& dock() const { return dock_; }
 
 private:
   // Declared first: the hull and the cabin are built from it.
@@ -50,8 +67,13 @@ public:
 private:
   void step_cabin(const interior::actor_input&, const interior::cabin_motion&);
 
+  void dock_cabin(const interior::cabin_motion&);
+  void walk_outpost(const interior::actor_input&, const interior::cabin_motion&);
+
   glm::dvec3 beacon_;
   std::vector<interior::command> commands_;
+  std::optional<outpost_dock> dock_;
+  bool release_pending_ = false;
 };
 
 }

@@ -61,7 +61,8 @@ static void illuminate_optics(vertices& mesh, const cabin_state& state) {
 cabin_mesh::cabin_mesh()
   : cargo_mesh_(pv::make_box(fp(cargo_half_extent()))),
     cargo_band_(pv::make_box({.034f, .362f, .362f})),
-    actor_mesh_(pv::make_round({phy::primitive::capsule, {.275f, .57f, .275f}, 0})) {
+    actor_mesh_(pv::make_round({phy::primitive::capsule, {.275f, .57f, .275f}, 0})),
+    lamp_mesh_(pv::make_box(JPH::Vec3::sReplicate(.04f))) {
   const auto& shapes = devils_engine::kinesis::prototype_doll::shapes();
   for (size_t i = 0; i < boat::limb_count; ++i) {
     const auto& shape = shapes[i];
@@ -170,6 +171,7 @@ const vertices& cabin_mesh::update(const cabin_state& state, const structure_vie
   }
   draw_equipment(frame_, state, hands, overview);
   draw_water(structure);
+  draw_lamps(structure, state);
   if (overview && crew.aboard) {
     draw_figure(state.figure, crew.feet);
   } else if (crew.remote) {
@@ -191,6 +193,17 @@ void cabin_mesh::draw_figure(const interior::crew_figure& figure, const glm::vec
   constexpr std::array<uint32_t, boat::limb_count> paint{leg, cloth, skin, cloth, skin, cloth, skin, leg, leg, leg, leg};
   for (size_t i = 0; i < boat::limb_count; ++i)
     pv::append(frame_, limb_meshes_[i], {fp(figure.limbs[i].position), fp(figure.limbs[i].rotation)}, paint[i]);
+}
+
+// The set's indicator lamps, lit while their device runs, and the dock collar while the boat is latched.
+void cabin_mesh::draw_lamps(const structure_view& structure, const interior::cabin_state& state) {
+  constexpr uint32_t lit = 0x9cf2b0, dark = 0x2d3a36;
+  const auto& lamps = structure.layout.indicators;
+  for (size_t i = 0; i < lamps.size() && i < state.lamps.size(); ++i) {
+    const auto at = cabin_from_set(glm::vec3(lamps[i].centre.GetX(), lamps[i].centre.GetY(), lamps[i].centre.GetZ()));
+    pv::append(frame_, lamp_mesh_, {fp(at)}, state.lamps[i] ? lit : dark);
+  }
+  for (const auto& box : state.collar) pv::append(frame_, pv::make_box(fp(box.half)), {fp(box.centre)}, box.paint);
 }
 
 void cabin_mesh::draw_water(const structure_view& structure) {

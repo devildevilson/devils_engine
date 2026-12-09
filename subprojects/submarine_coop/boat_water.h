@@ -118,6 +118,9 @@ public:
 
   // The room a point is in; outside the compartments it is the sea.
   region where(Vec3 point) const;
+  // A dry space outside the hull joined to a compartment, or none: the dock collar while the boat is latched belongs to
+  // the dock lock's chamber (its air, its water), not to the sea.
+  void join(std::optional<bounds> space, region room);
   // Water over the floor of a compartment, m.
   float level(region) const;
   float head(region) const;
@@ -133,6 +136,8 @@ public:
   // The flow through an open door, m³/s, positive towards `a`.
   float door_flow(passage) const;
   float sea_level() const noexcept { return sea_; }
+  // The direction into side `a` through a passage, along its normal.
+  Vec3 into_a(const doorway&) const;
   // What opens the lock doors this tick.
   lock_conditions lock(const water_controls&, bool docked) const;
   std::span<const jet> jets() const noexcept { return jets_; }
@@ -153,7 +158,6 @@ private:
   float equalize(const compartment_water&, region from, region to) const;
   float full(size_t room) const;
   float surface_of(region) const;
-  Vec3 into_a(const doorway&) const;
   void trace(jet&, const hull_bodies&) const;
   bool tear_sheets(const hull_view&, hull_bodies&) const;
 
@@ -161,6 +165,8 @@ private:
   float sea_ = 0;
   std::vector<float> levels_;
   std::vector<float> fullness_;
+  std::optional<bounds> pocket_;
+  region pocket_room_ = region::outside;
   std::vector<float> goals_;
   std::vector<float> heads_;
   std::vector<uint8_t> filled_;

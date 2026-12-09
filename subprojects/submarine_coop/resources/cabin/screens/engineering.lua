@@ -4,7 +4,7 @@ local style = require("screens/style")
 -- Строки экрана (позже — ключи локализации).
 local text = {
   title = "PROPULSION",
-  online = "ENGINES ONLINE", offline = "ENGINES OFFLINE",
+  online = "ENGINES ONLINE", offline = "ENGINES OFFLINE", no_plant = "PLANT OFFLINE",
   cut = "CUT POWER", restore = "RESTORE POWER",
 }
 
@@ -16,9 +16,12 @@ local cut_colour = 0x713d2b                          -- кнопка, котор
 
 local function draw(view, operator, cmd)
   style.begin(operator)
+  -- Переключатель — положение рубильника; без установки двигатели стоят при любом его положении.
   local powered = view.power.engines
+  local running = powered and view.power.reactor
+  local state = not view.power.reactor and text.no_plant or running and text.online or text.offline
   style.title(text.title)
-  style.text(state_place, powered and text.online or text.offline, state_size, powered and style.mint or style.amber)
+  style.text(state_place, state, state_size, running and style.mint or style.amber)
   if style.button(switch, powered and text.cut or text.restore, powered and cut_colour or style.selected, switch_size) then
     cmd:send("set_engines", not powered)
   end

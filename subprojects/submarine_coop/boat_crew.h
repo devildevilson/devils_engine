@@ -100,6 +100,8 @@ public:
             std::span<const devils_engine::kinesis::body_handle> pushed, bool disabled, const context&) const;
   // After the world's physics step: the lying doll's rest and the try to rise.
   void settle(devils_engine::kinesis::character&, JPH::Ragdoll&, crew_stance&, bool disabled, const context&) const;
+  // The crew member comes into the world standing; where the standing body does not fit, crouched.
+  void board(devils_engine::kinesis::character&, crew_stance&, const context&) const;
   // The crew member leaves the world (the cabin's actor goes): a lying doll is taken out of it.
   static void leave(JPH::Ragdoll&, crew_stance&);
 

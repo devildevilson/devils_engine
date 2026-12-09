@@ -38,8 +38,9 @@ enum class viewpoint { cabin, deck, chase, optics, outpost };
 constexpr float pascals_per_bar = 1e5f;
 
 // The state of a water control under the eye: the pump's switch, the dive lock filling or draining.
-std::string control_state(const boat::target item, const water_readout& water) {
+std::string control_state(const boat::target item, const water_readout& water, const power_system& power) {
   if (item.kind != boat::target_kind::device) return {};
+  if (boat::device(item.index) == boat::device::reactor) return power.reactor ? " (running)" : " (stopped)";
   if (boat::device(item.index) == boat::device::pump) return water.pump ? " (on)" : " (off)";
   if (boat::device(item.index) == boat::device::dive_cycle) return water.fill ? " (filling)" : " (draining)";
   return {};
@@ -219,7 +220,7 @@ public:
     else if (state.crew.aimed_at != station_id::none) result.title_suffix = std::format("E {}", station_label(state.crew.aimed_at));
     else if (state.structure_aim)
       result.title_suffix = std::format("E {}{}", trip_.room.structure().layout.name_of(*state.structure_aim),
-                                        control_state(*state.structure_aim, state.water));
+                                        control_state(*state.structure_aim, state.water, state.ship.power));
     else result.title_suffix = trip_.boat.stats().launched ? "WASD | C crouch | Space jump | Tab chase | V deck"
                                                            : "Preparing world collision";
     // The water where the crew member stands and the pressure at the chest against the worn suit's limit.
@@ -318,6 +319,8 @@ int main(int argc, char** argv) {
   bool fall = false;
   app.add_flag("--fall", fall, "Drop the crew member as the ragdoll on the first tick");
   app.add_option("--boat", boat_set, "The boat set: its TAVL with the GLB next to it");
+  bool start_near_dock = false;
+  app.add_flag("--dock-approach", start_near_dock, "Start just off a side dock, with a small offset and yaw error");
   app.add_option("--view", first_view, "The first view: from the crew member's eye, the deck from above or the chase camera")
     ->check(CLI::IsMember({"cabin", "deck", "chase"}));
   if (const auto code = pg::parse_cli(app, argc, argv)) return *code;
@@ -327,14 +330,19 @@ int main(int argc, char** argv) {
   const auto set = boat::load_boat(boat_set);
   boat::check_layout(set);
   const auto cabin_module = interior::load_cabin(SUBMARINE_CABIN_RESOURCES, set);
-  const auto start = starting_site(world, options.seed);
+  // A boat with a dock lock may dock at the first side dock of the sectors around the start.
+  const auto hatch = interior::dock_hatch_of(set);
+  auto dock = hatch ? local_outpost(world, options.seed, *hatch, cabin_origin_of(set)) : std::nullopt;
+  if (start_near_dock && !hatch) devils_engine::utils::error{}("submarine_coop: the boat set '{}' has no dock lock", set.name);
+  if (start_near_dock && !dock) devils_engine::utils::error{}("submarine_coop seed {}: no side dock in the local sectors", options.seed);
+  const auto start = start_near_dock ? dock_approach(*dock) : starting_site(world, options.seed);
   options.start = start.position.key;
   options.start_offset_valid = true;
   options.start_offset = start.position.position;
   chunks::world_memory memory;
   options.memory = &memory;
   const devils_engine::kinesis::runtime physics;
-  voyage trip(physics, world, set, cabin_module, options.seed, start, options.window);
+  voyage trip(physics, world, set, cabin_module, options.seed, start, options.window, std::move(dock));
   voyage_view view(trip, first_view == "deck" ? viewpoint::deck : first_view == "chase" ? viewpoint::chase : viewpoint::cabin, fall);
   options.control = [&](const pg::camera_motion& input, const float dt, const float aspect) {
     return view.frame(input, dt, aspect);

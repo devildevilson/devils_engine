@@ -271,7 +271,7 @@ local function depth_control(view)
   else
     y = cabin.manual_lift_y(helm.vertical)
   end
-  local colour = not view.power.engines and s.unpowered or helm.automatic and autopilot_ink or engraved_ink
+  local colour = not (view.power.engines and view.power.reactor) and s.unpowered or helm.automatic and autopilot_ink or engraved_ink
   local opening = profile_opening
   if y >= opening.y and y <= opening.y + opening.h then
     local pitch = opening.w / s.dashes
@@ -445,7 +445,7 @@ end
 local function operate(view, operator, cmd, x, y)
   local helm = view.helm
   local sonar = view.sonar
-  local powered = view.power.engines
+  local powered = view.power.engines and view.power.reactor
   if style.press() then
     operator.press = nil
     operator.dragging = nil
@@ -512,7 +512,7 @@ local function draw(view, operator, cmd)
   local x, y = style.cursor()
   if operator then operate(view, operator, cmd, x, y) end
   local helm = view.helm
-  local powered = view.power.engines
+  local powered = view.power.engines and view.power.reactor
   local motion = view.motion
   local sonar = view.sonar
   style.fill(R(0, 0, 1, 1), console_face)

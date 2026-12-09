@@ -62,8 +62,14 @@ struct helm_system {
   bool automatic() const { return mode != helm_mode::manual; }
 };
 
+// The boat's power: the plant (the PHY05 reactor, `E` on it in the engine room) feeds everything that runs on power —
+// the engines, the bilge pump and the optics with their lights; the engine switch (the engineering post) cuts the
+// engines alone. The cabinet feeds of PHY05 are not wired yet (the author's decision of 2026-12-09).
 struct power_system {
+  bool reactor = true;
   bool engines = true;
+
+  bool driving() const { return reactor && engines; }
 };
 
 struct sonar_system {
@@ -117,8 +123,12 @@ struct dock_panel {
   dock_status status = dock_status::far;
 };
 
+// The dock lock: `latched` while the dock collar holds the boat at an outpost (the voyage sets it at the end of the
+// capture and clears it on release); the dock lock's outer hatch opens only then. `hatch_opening` is 1 while that
+// hatch is open (the sign over the inner hatch lights). `docking` is the captain's dock readout near an outpost.
 struct airlock_system {
   float hatch_opening = 0;
+  bool latched = false;
   std::optional<dock_panel> docking;
 };
 
@@ -244,6 +254,9 @@ void cancel_work(crew_work&);
 
 // Helm actions that also have system triggers, such as a power cut or the docking clamp.
 void heave_to(helm_system&, const cabin_motion&);
+// The plant on or off. Off, the engines stop (the helm heaves to), the optics' lights go out; the crew member's optic
+// view closes in the cabin.
+void switch_reactor(ship_view, bool on, const cabin_motion&);
 // engage: hold the current position; release: manual. Engaging an automatic helm changes nothing.
 void set_auto(helm_system&, const cabin_motion&, bool engage);
 void cruise_to(helm_system&, glm::dvec3 destination, const cabin_motion&);

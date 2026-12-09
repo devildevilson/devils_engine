@@ -17,6 +17,7 @@
 #include "boat_hull.h"
 #include "boat_water.h"
 #include "cabin_geometry.h"
+#include "fixture.h"
 #include "frame.h"
 #include "interior_station.h"
 #include "devils_engine/kinesis/runtime.h"
@@ -74,6 +75,31 @@ struct water_readout {
   bool fill = false;
 };
 
+// The dock lock's outer hatch, in the cabin's axes: the middle of its sill on the hull, the direction out of the boat
+// (along an axis), across the hatch, its half width and clearance, and the seam: the plane, `collar` metres out of
+// the hull, where the dock collar meets an outpost's hatch.
+struct dock_hatch {
+  glm::vec3 sill{0};
+  glm::vec3 outward{0};
+  glm::vec3 across{0};
+  float half_width = 0;
+  float clearance = 0;
+  float collar = 0;
+
+  glm::vec3 seam() const { return sill + outward * collar; }
+  // How far past the seam (negative: short of it) the feet are, and whether they are within the hatch's width and on
+  // its floor.
+  float past_seam(glm::vec3 feet) const;
+  bool in_collar(glm::vec3 feet, float floor_band) const;
+};
+// The collar's boxes while the boat is latched: a floor from `inside` metres in from the sill out past the seam (`reach`
+// metres onto the outpost's side), the walls and, with `lintel`, the lintel between the hull and the seam. Cabin's axes.
+// The outpost's walker cannot crouch and looks for the floor ahead: its world gets the collar without the lintel and
+// with the floor deeper under the hull, and a crew member boarding under the lintel crouches.
+std::vector<fixture> dock_collar(const dock_hatch&, float inside, float reach, bool lintel = true);
+// The set's dock lock hatch, if it has a dock lock.
+std::optional<dock_hatch> dock_hatch_of(const boat::boat_layout&);
+
 // The crew member's body for drawing from outside, in the cabin's axes: the doll's limbs (lying, rising, or posed after the
 // standing, crouching or swimming body), the stance, and the jet's force on the body this tick, N.
 struct crew_figure {
@@ -101,6 +127,8 @@ struct cabin_state {
   optic_mounts optics;
   water_readout water;
   std::vector<std::string> suits; // Names of the suits the boat's locker holds.
+  std::vector<uint8_t> lamps;      // The set's indicator lamps (its `indicators`), lit while their device runs.
+  std::vector<fixture> collar;     // The dock collar's boxes while the boat is latched (dock_collar).
 
   helm command() const { return steer(ship.helm, ship.power, motion); }
 };
@@ -136,6 +164,11 @@ public:
   // Valid commands of the last step that the owner of the hull carries out, such as the docking clamp.
   std::span<const command> outside() const noexcept;
   void show_dock(dock_panel);
+  // The boat's dock lock, if the set has one.
+  const std::optional<dock_hatch>& dock() const;
+  // The collar holds the boat at an outpost or lets go: the dock lock's outer hatch may open only while latched; the
+  // collar's floor and walls stand in the cabin's world meanwhile. Letting go needs the outer hatch shut.
+  bool latch_dock(bool latched);
   void mark_port(glm::dvec3 position);
   void secure_helm();
   actor_pose actor() const;

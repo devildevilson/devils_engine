@@ -1,7 +1,7 @@
 // The hull in GN09 without the cabin: chunk streaming with a collision layer held back and released, the slide across
 // a chunk seam with origin shifts, and the cabin's frame delta on a turning, rebased hull; the session's ECS world as a
-// snapshot. Scenarios of the helm, the voyage and docking are left to the replays (panel, dock, optics): new content
-// changes them on every step.
+// snapshot; the boat's dock lock mated to an outpost's side dock. Scenarios of the helm, the voyage and docking are left
+// to the replays (panel, dock, optics): new content changes them on every step.
 
 #include "voyage.h"
 
@@ -261,6 +261,36 @@ void verify_cabin_snapshot(const devils_engine::kinesis::runtime& physics) {
     error{}("cabin snapshot: the loaded components differ from the cabin's published state at tick {}", state.tick);
 }
 
+// The boat's dock lock mated to the first side dock: the collar's seam lies on the outpost's hatch and the hatch looks into
+// the outpost. Read independently of local_outpost: the same station is found again by its hatch.
+void verify_dock_mate(gn09_next::runtime& world) {
+  const auto set = boat::load_boat(std::filesystem::path(SUBMARINE_BOATS) / "coastal/coastal_boat.tavl");
+  const auto hatch = interior::dock_hatch_of(set);
+  if (!hatch) error{}("dock mate: the coastal set has no dock lock");
+  const auto dock = local_outpost(world, seed, *hatch, cabin_origin_of(set));
+  if (!dock) error{}("dock mate: seed {} has no side dock in the local sectors", seed);
+  const auto rotation = heading_rotation(dock->mate.heading);
+  const auto seam = chunks::absolute_position(dock->mate.position, chunk_span) +
+                    glm::dvec3(rotation * (hatch->seam() + cabin_origin_of(set)));
+  const auto outward = rotation * hatch->outward;
+  for (int x = -1; x <= 1; ++x) {
+    for (int z = -1; z <= 1; ++z) {
+      const auto station = world.chain().get("outpost", seed, gn09_next::key(x, z));
+      const auto& meta = station->field("station_meta", "hatch");
+      const glm::dvec3 point{meta.get(0, 0), meta.get(0, 1), meta.get(0, 2)};
+      if (std::hypot(point.x - seam.x, point.z - seam.z) > 1e-3) continue;
+      const double c = station->field("station_meta", "yaw_c").get(0), s = station->field("station_meta", "yaw_s").get(0);
+      if (glm::distance(glm::dvec3(outward), glm::dvec3(-s, 0, c)) > 1e-4)
+        error{}("dock mate: the boat's dock hatch looks along ({:.3f}, {:.3f}), the outpost's hatch along ({:.3f}, {:.3f})",
+                outward.x, outward.z, -s, c);
+      std::cout << std::format("Dock mate: the collar's seam lies on the outpost's hatch at ({:.2f}, {:.2f}, {:.2f}), heading "
+                               "{:.3f}\n", seam.x, seam.y, seam.z, dock->mate.heading);
+      return;
+    }
+  }
+  error{}("dock mate: no outpost hatch at the collar's seam ({:.2f}, {:.2f}, {:.2f})", seam.x, seam.y, seam.z);
+}
+
 }
 }
 
@@ -272,5 +302,6 @@ int main() {
   verify_streaming_and_seam(physics, world, start);
   verify_turning_frame();
   verify_cabin_snapshot(physics);
+  verify_dock_mate(world);
   return 0;
 }

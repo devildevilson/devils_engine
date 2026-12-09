@@ -155,7 +155,7 @@ void prepare_sonars(sonar_packet& packet, std::vector<sonar_return>& returns, co
   const auto& nav = state.ship.sonar;
   const auto& motion = state.motion;
   const auto& helm = state.ship.helm;
-  const bool powered = state.ship.power.engines;
+  const bool powered = state.ship.power.driving();
   const float range = nav.range();
   packet.display = glm::vec4(1, 0, 0, 0);
   for (const auto view : sonar_views) {
